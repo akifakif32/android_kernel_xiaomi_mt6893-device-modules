@@ -242,6 +242,9 @@ mediatek-drm-y := mtk_drm_drv.o \
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
 ccflags-y += -I$(src) -I$(src)/oplus_drm
+# oplus_adfr.h is not part of the snapshot. mode.hskew is only compared against these two
+# variable-refresh-rate markers, so give them values no real mode uses.
+ccflags-y += -DOPLUS_ADFR=65001 -DOPLUS_MFR=65002
 # Bazel tanimindaki copts -I + header_deps dizinleri
 MTK_PLATFORM := mt6893
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/dramc/$(MTK_PLATFORM) \
