@@ -242,7 +242,50 @@ mediatek-drm-y := mtk_drm_drv.o \
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
 ccflags-y += -I$(src) -I$(src)/oplus_drm
-ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/interconnect/mediatek
+# Bazel tanimindaki copts -I + header_deps dizinleri
+MTK_PLATFORM := mt6893
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/dramc/$(MTK_PLATFORM) \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/smi \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mminfra \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmp \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/spi_slave_drv \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq/bridge \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/clkbuf/src \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/base/power/include \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmdvfs \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/pmic \
+	-I$(DEVICE_MODULES_PATH)/drivers/iommu \
+	-I$(DEVICE_MODULES_PATH)/drivers/devfreq \
+	-I$(srctree)/drivers/gpu/drm \
+	-I$(srctree)/drivers/gpu/drm/display \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include/mach \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/leds \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/leds/$(MTK_PLATFORM) \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq/mailbox \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/iommu \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mtk-interconnect \
+	-I$(DEVICE_MODULES_PATH)/sound/soc/mediatek/common \
+	-I$(srctree)/drivers/gpu/drm/mediatek \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/slbc \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/tinysys_scmi \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/vcp/rv_v2 \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/vcp/include \
+	-I$(DEVICE_MODULES_PATH)/drivers/dma-buf/heaps \
+	-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mml \
+	-I$(DEVICE_MODULES_PATH)/drivers/iommu/arm/arm-smmu-v3 \
+	-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/dpc \
+	-I$(DEVICE_MODULES_PATH)/drivers/clk/mediatek \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/extcon \
+	-I$(DEVICE_MODULES_PATH)/drivers/tee/gud \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/aee/aed \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/include \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/hwccf/include \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mdp \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mme \
+	-I$(DEVICE_MODULES_PATH)/drivers/interconnect/mediatek
 ccflags-y += -Wno-unused-but-set-parameter -Wno-dangling-else -Wno-unused-variable \
 	-Wno-unused-label -Wno-uninitialized -Wno-shift-op-parentheses -Wno-format \
 	-Wno-format-insufficient-args -Wno-unused-function -Wno-missing-braces \
