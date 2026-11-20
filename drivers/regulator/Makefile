@@ -9,6 +9,7 @@ obj-$(CONFIG_DEVICE_MODULES_REGULATOR_MT6357) += mt6357-regulator.o
 obj-$(CONFIG_REGULATOR_WL28681C) += wl28681c-regulator.o
 #obj-$(CONFIG_DEVICE_MODULES_REGULATOR_MT6358) += mt6358-regulator.o
 obj-$(CONFIG_REGULATOR_MT6362) += mt6362-regulator.o
+obj-$(CONFIG_REGULATOR_MT6359P) += mt6359p-regulator.o
 #obj-$(CONFIG_REGULATOR_MTK_VMM_ISP71) += mtk-vmm-isp71-regulator.o
 
 ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
