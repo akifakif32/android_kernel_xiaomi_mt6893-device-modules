@@ -162,8 +162,6 @@ obj-$(CONFIG_DRM_MEDIATEK_HDMI) += mediatek-drm-hdmi.o
 #obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
 # --- Kbuild ile derleme (OPPO/MTK Bazel BUILD.bazel'deki mediatek-drm tanimindan uretildi) ---
-# CMDQ/GCE modulu henuz yok: komutlari GCE yerine CPU yazmaclariyla uygulayan dummy yol
-ccflags-y += -DDRM_CMDQ_DISABLE
 mediatek-drm-y := mtk_drm_drv.o \
 	mtk_disp_tdshp.o \
 	mtk_disp_color.o \
@@ -241,10 +239,10 @@ mediatek-drm-y := mtk_drm_drv.o \
 	mtk_dvo.o \
 	mtk_dsi_lpc.o \
 	mtk_disp_dbgtp.o
-mediatek-drm-y += mtk_cmdq_dummy.o
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
 ccflags-y += -I$(src) -I$(src)/oplus_drm
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/interconnect/mediatek
 ccflags-y += -Wno-unused-but-set-parameter -Wno-dangling-else -Wno-unused-variable \
 	-Wno-unused-label -Wno-uninitialized -Wno-shift-op-parentheses -Wno-format \
 	-Wno-format-insufficient-args -Wno-unused-function -Wno-missing-braces \
