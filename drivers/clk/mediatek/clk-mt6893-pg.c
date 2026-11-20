@@ -4486,7 +4486,7 @@ static struct subsys_ops VPU_sys_ops = {
 
 static struct provider_clk *__clk_dbg_lookup_pvdck(const char *name)
 {
-	struct provider_clk *pvdck = get_all_provider_clks();
+	struct provider_clk *pvdck = get_all_provider_clks(true);
 
 	for (; pvdck->ck != NULL; pvdck++) {
 		if (!strcmp(pvdck->ck_name, name))

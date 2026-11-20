@@ -47,7 +47,7 @@ mcDrvModule-y := \
 
 # add our ffa modules to kernel.
 ifneq ($(filter y m,$(CONFIG_ARM64)),)
-obj-$(CONFIG_TRUSTONIC_TEE_SUPPORT) += mcDrvModule-ffa.o
+obj-$(CONFIG_TRUSTONIC_TEE_FFA_VARIANT) += mcDrvModule-ffa.o
 
 mcDrvModule-ffa-y := \
 	admin.o \

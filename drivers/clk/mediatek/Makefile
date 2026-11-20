@@ -4,6 +4,13 @@ ccflags-y += \
 	-I$(DEVICE_MODULES_PATH)/drivers/clk/mediatek \
 	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/dramc/$(MTK_PLATFORM) \
 
+# clk-common.ko (BUILD.bazel: clk-mtk, clk-pll, clk-gate, clk-mux, clkchk, clk-fmeter, mtk-pd-chk, clkdbg)
+obj-$(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK) += clk-common.o
+clk-common-y := clk-mtk.o clk-pll.o clk-gate.o clk-mux.o clkchk.o clk-fmeter.o mtk-pd-chk.o clkdbg.o
+obj-$(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK) += aee-common.o
+aee-common-y := aee-common-wrap.o
+CFLAGS_aee-common-wrap.o += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/aee/aed -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/aee/mrdump -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/aee -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/log_store
+
 ifneq ($(wildcard $(src)/clk-mt6781.c),)
 obj-$(CONFIG_COMMON_CLK_MT6781) += clk-mt6781.o
 obj-$(CONFIG_COMMON_CLK_MT6781) += clkdbg-mt6781.o
@@ -90,37 +97,37 @@ endif
 #obj-$(CONFIG_COMMON_CLK_MT6886_SCP) += clk-mt6886-scp.o
 #obj-$(CONFIG_COMMON_CLK_MT6886_VCODEC) += clk-mt6886-vcodec.o
 #endif
-#ifneq ($(wildcard $(src)/clk-mt6893.c),)
-#obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893.o
-#obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893-pg.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU0) += clk-mt6893-apu0.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU1) += clk-mt6893-apu1.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU2) += clk-mt6893-apu2.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU_VCORE) += clk-mt6893-apuv.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU_CONN) += clk-mt6893-apuc.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU_MDLA0) += clk-mt6893-apum0.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_APU_MDLA1) += clk-mt6893-apum1.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_AUDIOSYS) += clk-mt6893-audsys.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_MAIN) += clk-mt6893-cam_m.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_RAWA) += clk-mt6893-cam_ra.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_RAWB) += clk-mt6893-cam_rb.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_RAWC) += clk-mt6893-cam_rc.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IMGSYS1) += clk-mt6893-imgsys1.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IMGSYS2) += clk-mt6893-imgsys2.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_C) += clk-mt6893-impc.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_E) += clk-mt6893-impe.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_N) += clk-mt6893-impn.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_S) += clk-mt6893-imps.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_IPESYS) += clk-mt6893-ipe.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_MDPSYS) += clk-mt6893-mdp.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_MFGCFG) += clk-mt6893-mfgcfg.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_MMSYS) += clk-mt6893-mm.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_SCP_ADSP) += clk-mt6893-scp_adsp.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_VDECSYS) += clk-mt6893-vde2.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_VDECSYS_SOC) += clk-mt6893-vde1.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_VENCSYS_C1) += clk-mt6893-ven2.o
-#obj-$(CONFIG_COMMON_CLK_MT6893_VENCSYS) += clk-mt6893-ven1.o
-#endif
+ifneq ($(wildcard $(src)/clk-mt6893.c),)
+obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893.o
+obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893-pg.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU0) += clk-mt6893-apu0.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU1) += clk-mt6893-apu1.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU2) += clk-mt6893-apu2.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU_VCORE) += clk-mt6893-apuv.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU_CONN) += clk-mt6893-apuc.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU_MDLA0) += clk-mt6893-apum0.o
+obj-$(CONFIG_COMMON_CLK_MT6893_APU_MDLA1) += clk-mt6893-apum1.o
+obj-$(CONFIG_COMMON_CLK_MT6893_AUDIOSYS) += clk-mt6893-audsys.o
+obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_MAIN) += clk-mt6893-cam_m.o
+obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_RAWA) += clk-mt6893-cam_ra.o
+obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_RAWB) += clk-mt6893-cam_rb.o
+obj-$(CONFIG_COMMON_CLK_MT6893_CAMSYS_RAWC) += clk-mt6893-cam_rc.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IMGSYS1) += clk-mt6893-imgsys1.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IMGSYS2) += clk-mt6893-imgsys2.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_C) += clk-mt6893-impc.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_E) += clk-mt6893-impe.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_N) += clk-mt6893-impn.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IMP_IIC_WRAP_S) += clk-mt6893-imps.o
+obj-$(CONFIG_COMMON_CLK_MT6893_IPESYS) += clk-mt6893-ipe.o
+obj-$(CONFIG_COMMON_CLK_MT6893_MDPSYS) += clk-mt6893-mdp.o
+obj-$(CONFIG_COMMON_CLK_MT6893_MFGCFG) += clk-mt6893-mfgcfg.o
+obj-$(CONFIG_COMMON_CLK_MT6893_MMSYS) += clk-mt6893-mm.o
+obj-$(CONFIG_COMMON_CLK_MT6893_SCP_ADSP) += clk-mt6893-scp_adsp.o
+obj-$(CONFIG_COMMON_CLK_MT6893_VDECSYS) += clk-mt6893-vde2.o
+obj-$(CONFIG_COMMON_CLK_MT6893_VDECSYS_SOC) += clk-mt6893-vde1.o
+obj-$(CONFIG_COMMON_CLK_MT6893_VENCSYS_C1) += clk-mt6893-ven2.o
+obj-$(CONFIG_COMMON_CLK_MT6893_VENCSYS) += clk-mt6893-ven1.o
+endif
 #ifneq ($(wildcard $(src)/clk-mt6983.c),)
 #obj-$(CONFIG_COMMON_CLK_MT6983) += clk-mt6983.o
 #obj-$(CONFIG_COMMON_CLK_MT6983_ADSP) += clk-mt6983-adsp_grp.o
@@ -262,17 +269,17 @@ endif
 #endif
 #endif
 
-#ifneq ($(wildcard $(src)/clk-mt6893.c),)
-#obj-$(CONFIG_COMMON_CLK_MT6893) += clk-chk-mt6893.o
-#clk-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clkchk-mt6893.o
-#obj-$(CONFIG_COMMON_CLK_MT6893) += clk-fmeter-mt6893.o
-#obj-$(CONFIG_COMMON_CLK_MT6893) += pd-chk-mt6893.o
-#pd-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += mtk-pd-chk-mt6893.o
-#ifeq ($(CONFIG_DEBUG_FS), y)
-#obj-$(CONFIG_COMMON_CLK_MT6893) += clk-dbg-mt6893.o
-#clk-dbg-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clkdbg-mt6893.o
-#endif
-#endif
+ifneq ($(wildcard $(src)/clk-mt6893.c),)
+obj-$(CONFIG_COMMON_CLK_MT6893) += clk-chk-mt6893.o
+clk-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clkchk-mt6893.o
+obj-$(CONFIG_COMMON_CLK_MT6893) += clk-fmeter-mt6893.o
+obj-$(CONFIG_COMMON_CLK_MT6893) += pd-chk-mt6893.o
+pd-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += mtk-pd-chk-mt6893.o
+ifeq ($(CONFIG_DEBUG_FS), y)
+obj-$(CONFIG_COMMON_CLK_MT6893) += clk-dbg-mt6893.o
+clk-dbg-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clkdbg-mt6893.o
+endif
+endif
 
 #ifneq ($(wildcard $(src)/clk-mt6897.c),)
 #obj-$(CONFIG_COMMON_CLK_MT6897) += clk-chk-mt6897.o
