@@ -252,6 +252,9 @@ ccflags-y += -Wno-unused-but-set-parameter -Wno-dangling-else -Wno-unused-variab
 	-Wno-implicit-function-declaration -Wno-switch -Wno-misleading-indentation \
 	-Wno-int-conversion -Wno-visibility -Wno-c23-extensions -Wno-implicit-fallthrough \
 	-Wno-compare-distinct-pointer-types -Wno-logical-op-parentheses -Wno-error
+# kernel Makefile'in -Werror=<ozel> bayraklari genel -Wno-error'i gecersiz kilar
+ccflags-y += -Wno-error=incompatible-pointer-types -Wno-error=incompatible-function-pointer-types \
+	-Wno-error=int-conversion -Wno-error=return-type
 
 #ifneq ($(CONFIG_MTK_TINYSYS_SCP_CM4_SUPPORT), y)
 #obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_aod_scp.o
