@@ -2657,6 +2657,10 @@ static int mtk_tphy_probe(struct platform_device *pdev)
 		struct device *subdev;
 		struct phy *phy;
 
+		/* the vendor overlay adds a tuning node here that has no registers */
+		if (of_node_name_eq(child_np, "usb_phy_tuning"))
+			continue;
+
 		instance = devm_kzalloc(dev, sizeof(*instance), GFP_KERNEL);
 		if (!instance) {
 			retval = -ENOMEM;
