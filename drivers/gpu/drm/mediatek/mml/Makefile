@@ -203,6 +203,7 @@ mtk-mml-y := DpTileScaler.o \
 	mtk-mml-hdr.o \
 	mtk-mml-m2m-adaptor.o \
 	mtk-mml-merge.o \
+	mtk-mml-mmp.o \
 	mtk-mml-monitor.o \
 	mtk-mml-mutex.o \
 	mtk-mml-pq-birsz.o \

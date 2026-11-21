@@ -26,8 +26,8 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/l3c_part
 endif
 
 ifneq (strip $(CONFIG_MTK_SLBC),)
-#obj-${CONFIG_MTK_SLBC} += mtk_slbc.o
-#mtk_slbc-y += slbc.o
+obj-${CONFIG_MTK_SLBC} += mtk_slbc.o
+mtk_slbc-y += slbc.o
 endif
 
 ifneq ($(wildcard $(src)/slbc_mt6895.c),)
