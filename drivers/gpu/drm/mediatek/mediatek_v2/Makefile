@@ -241,6 +241,9 @@ mediatek-drm-y := mtk_drm_drv.o \
 	mtk_disp_dbgtp.o
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
+# Separate Bazel targets that mediatek-drm links against (find_panel_ext, disp notifiers, sync fences)
+obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_panel_ext.o mtk_sync.o mtk_disp_notify.o
+
 ccflags-y += -I$(src) -I$(src)/oplus_drm
 # oplus_adfr.h is not part of the snapshot. mode.hskew is only compared against these two
 # variable-refresh-rate markers, so give them values no real mode uses.
