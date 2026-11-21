@@ -7,6 +7,15 @@ int aee_get_mode(void)
 {
 	return AEE_MODE_NOT_INIT;
 }
+EXPORT_SYMBOL(aee_get_mode);
+
+/* mrdump is Bazel-only and stays off too: behave like mrdump_mini_add_extra_file() does before aee is ready. */
+int mrdump_mini_add_extra_file(unsigned long vaddr, unsigned long paddr,
+	unsigned long size, const char *name)
+{
+	return -1;
+}
+EXPORT_SYMBOL(mrdump_mini_add_extra_file);
 
 #include <linux/module.h>
 MODULE_LICENSE("GPL");
