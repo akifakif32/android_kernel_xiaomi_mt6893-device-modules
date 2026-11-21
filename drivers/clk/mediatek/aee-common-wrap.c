@@ -17,6 +17,26 @@ int mrdump_mini_add_extra_file(unsigned long vaddr, unsigned long paddr,
 }
 EXPORT_SYMBOL(mrdump_mini_add_extra_file);
 
+#include <mt-plat/mrdump.h>
+#include <linux/soc/mediatek/devapc_public.h>
+
+/* Same story for the other mrdump/devapc/GIC hooks the display chain links against. */
+void mrdump_set_extra_dump(enum AEE_EXTRA_FILE_ID id,
+	void (*fn)(unsigned long *vaddr, unsigned long *size))
+{
+}
+EXPORT_SYMBOL(mrdump_set_extra_dump);
+
+void register_devapc_vio_callback(struct devapc_vio_callbacks *viocb)
+{
+}
+EXPORT_SYMBOL(register_devapc_vio_callback);
+
+void mt_irq_dump_status(unsigned int irq)
+{
+}
+EXPORT_SYMBOL(mt_irq_dump_status);
+
 #include <linux/module.h>
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MediaTek aee-common (printk-too-much / warning helpers used by clk-common)");
