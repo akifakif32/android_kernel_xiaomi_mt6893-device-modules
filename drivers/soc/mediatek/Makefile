@@ -27,3 +27,4 @@ obj-$(CONFIG_DEVICE_MODULES_MTK_MMSYS_MUTEX) += mtk-mutex.o
 
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmp
 obj-$(CONFIG_MTK_MMDVFS) += mtk-mmdvfs.o
+obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o
