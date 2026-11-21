@@ -22,3 +22,11 @@ ccflags-y += -DMMDVFS_HOOK
 ccflags-y += -DMMDVFS_QOS_SUPPORT
 mtk-smi-bwc-objs += mmdvfs_mgr_v3.o mmdvfs_profile_adaptor.o mmdvfs_mgr_util.o
 endif
+
+ccflags-y += -I$(DEVICE_MODULES_PATH)/include/soc/mediatek
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/hw_sem/
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/iommu
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/iommu/arm/arm-smmu-v3
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/clk/mediatek
+obj-$(CONFIG_DEVICE_MODULES_MTK_SMI) += mtk-smi-dbg.o
