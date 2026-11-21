@@ -163,6 +163,7 @@ obj-$(CONFIG_DRM_MEDIATEK_HDMI) += mediatek-drm-hdmi.o
 
 # --- Kbuild ile derleme (OPPO/MTK Bazel BUILD.bazel'deki mediatek-drm tanimindan uretildi) ---
 mediatek-drm-y := mtk_drm_drv.o \
+	mtk_oplus_stub.o \
 	mtk_disp_tdshp.o \
 	mtk_disp_color.o \
 	mtk_disp_ccorr.o \
