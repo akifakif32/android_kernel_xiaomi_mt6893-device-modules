@@ -150,3 +150,78 @@
 #ifeq ($(strip $(MGK_INTERNAL)),true)
 #ccflags-y += -DMML_IR_SUPPORT
 #endif
+
+# --- Kbuild ile derleme (BUILD.bazel 'mtk-mml' ve platform hedeflerinden uretildi) ---
+# Bazel'in platform listesinde (6878/6895/6991/6993) mt6893 yok, ama mtk-mml-tp-mt6893.c depoda var.
+ccflags-y += -DMML_STASH_SUPPORT=1 -DMML_DL_SUPPORT=1
+ccflags-y += -I$(src) \
+	-I$(DEVICE_MODULES_PATH)/drivers/devfreq \
+	-I$(DEVICE_MODULES_PATH)/drivers/dma-buf/heaps \
+	-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/dpc \
+	-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2 \
+	-I$(DEVICE_MODULES_PATH)/drivers/iommu \
+	-I$(DEVICE_MODULES_PATH)/drivers/iommu/arm/arm-smmu-v3 \
+	-I$(DEVICE_MODULES_PATH)/drivers/media/platform/mtk-vcodec \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq/mailbox \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mme \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmdvfs \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mminfra \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmp \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mtk-interconnect \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/slbc \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/smi \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/tinysys_scmi
+ccflags-y += -Wno-unused-but-set-parameter -Wno-dangling-else -Wno-unused-variable \
+	-Wno-unused-label -Wno-uninitialized -Wno-shift-op-parentheses -Wno-format \
+	-Wno-format-insufficient-args -Wno-unused-function -Wno-missing-braces \
+	-Wno-macro-redefined -Wno-frame-larger-than -Wno-undefined-internal \
+	-Wno-implicit-function-declaration -Wno-switch -Wno-misleading-indentation \
+	-Wno-int-conversion -Wno-visibility -Wno-c23-extensions -Wno-implicit-fallthrough \
+	-Wno-compare-distinct-pointer-types -Wno-logical-op-parentheses -Wno-error
+ccflags-y += -Wno-error=incompatible-pointer-types -Wno-error=incompatible-function-pointer-types \
+	-Wno-error=int-conversion -Wno-error=return-type
+
+obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk-mml.o
+mtk-mml-y := DpTileScaler.o \
+	mtk-mml-aal.o \
+	mtk-mml-adaptor.o \
+	mtk-mml-buf.o \
+	mtk-mml-c3d.o \
+	mtk-mml-chist.o \
+	mtk-mml-color.o \
+	mtk-mml-core.o \
+	mtk-mml-dbgtp.o \
+	mtk-mml-dle-adaptor.o \
+	mtk-mml-dpc.o \
+	mtk-mml-driver.o \
+	mtk-mml-drm-adaptor.o \
+	mtk-mml-fg.o \
+	mtk-mml-fg-fw.o \
+	mtk-mml-hdr.o \
+	mtk-mml-m2m-adaptor.o \
+	mtk-mml-merge.o \
+	mtk-mml-monitor.o \
+	mtk-mml-mutex.o \
+	mtk-mml-pq-birsz.o \
+	mtk-mml-pq-birsz-fw.o \
+	mtk-mml-pq-core.o \
+	mtk-mml-pq-rdma.o \
+	mtk-mml-rdma.o \
+	mtk-mml-rrot.o \
+	mtk-mml-rsz.o \
+	mtk-mml-rsz-fw.o \
+	mtk-mml-scmi.o \
+	mtk-mml-sys.o \
+	mtk-mml-tcc.o \
+	mtk-mml-tdshp.o \
+	mtk-mml-tile.o \
+	mtk-mml-wdma.o \
+	mtk-mml-wrot.o \
+	tile_core.o \
+	tile_mdp_func.o
+
+obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk-mml-mt6893.o
+mtk-mml-mt6893-y := mtk-mml-tp-mt6893.o
