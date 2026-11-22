@@ -8,19 +8,17 @@ subdir-ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/power/supply/ufcs
 
 ifeq ($(CONFIG_CHARGER_SGM41516D),m)
 obj-$(CONFIG_CHARGER_SGM41516D) +=  mtk_chg_det.o
-#else
-#obj-$(CONFIG_MTK_CHARGER) += mtk_charger_framework.o mtk_pd_charging.o  mtk_pd_adapter.o mtk_ufcs_adapter.o
+else
+obj-$(CONFIG_MTK_CHARGER) += mtk_charger_framework.o mtk_pd_charging.o charger_class.o adapter_class.o mtk_charger_algorithm_class.o mtk_pd_adapter.o mtk_ufcs_adapter.o
 endif
-#mtk_charger_framework-objs := mtk_charger.o mtk_charger_intf.o mtk_basic_charger.o mtk_pulse_charger.o mtk_adapter_switch.o
+mtk_charger_framework-objs := mtk_charger.o mtk_charger_intf.o mtk_basic_charger.o mtk_pulse_charger.o mtk_adapter_switch.o
 
 mtk_pd_charging-objs := mtk_pd.o mtk_pd_hal.o
 #obj-$(CONFIG_CHARGER_RT9465)	+= rt9465.o
 #obj-$(CONFIG_BATTERY_MT6359P) += mt6359p_battery.o
-# The simple power supply driver: the MediaTek one (mt6360_pmu_chg) needs the
-# charger manager to kick its watchdog.
 obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360) += mt6360_charger.o
 #obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6370)	+= mt6370-charger.o
-#obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360)	+= mt6360_pmu_chg.o
+obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360)	+= mt6360_pmu_chg.o
 #obj-$(CONFIG_CHARGER_MT6362)	+= mt6362-chg.o
 #obj-$(CONFIG_CHARGER_MT6375)	+= mt6375-charger.o
 #obj-$(CONFIG_CHARGER_MT6379)	+= mt6379-chg.o
@@ -34,7 +32,7 @@ obj-$(CONFIG_CHARGER_GAUGE_MAX17332) += max1720x_battery.o
 #obj-$(CONFIG_BATTERY_MM8013) += mm8013.o
 
 obj-$(CONFIG_CHARGER_TYPE_MT6357) += mt6357-charger-type.o
-#obj-$(CONFIG_MTK_CHARGER_TYPE_DETECT)	+= mtk_chg_type_det.o
+obj-$(CONFIG_MTK_CHARGER_TYPE_DETECT)	+= mtk_chg_type_det.o
 #obj-$(CONFIG_MTK_HVBP_SUPPORT) += mtk_hvbpc.o
 #mtk_hvbpc-objs := mtk_hvbp.o mtk_hvbp_hal.o
 #obj-$(CONFIG_MTK_PUMP_EXPRESS_PLUS_20_SUPPORT) += mtk_pep20.o
