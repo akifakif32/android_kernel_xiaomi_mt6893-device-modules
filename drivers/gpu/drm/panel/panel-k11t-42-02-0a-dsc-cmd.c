@@ -506,6 +506,14 @@ static int lcm_unprepare(struct drm_panel *panel)
 	return 0;
 }
 
+/*
+ * Last level sent with DCS 0x51. The panel forgets it when it is powered down
+ * and the init sequence does not set one, so it is restored after the init
+ * sequence: an ESD recovery re-initializes the panel without telling anyone
+ * who would set the brightness again.
+ */
+static unsigned int lcm_bl_level;
+
 static int lcm_prepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
@@ -522,6 +530,14 @@ static int lcm_prepare(struct drm_panel *panel)
 
 	lcm_panel_reset(ctx);
 	push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
+
+	if (lcm_bl_level) {
+		u8 bl[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+			    (lcm_bl_level >> 8) & 0xff, lcm_bl_level & 0xff };
+
+		lcm_dcs_write(ctx, bl, ARRAY_SIZE(bl));
+		dev_info(ctx->dev, "restored brightness %u\n", lcm_bl_level);
+	}
 
 	ret = ctx->error;
 	if (ret < 0) {
@@ -556,8 +572,16 @@ static const struct drm_display_mode default_mode = {
 };
 
 static struct mtk_panel_params ext_params = {
-	.cust_esd_check = 0,
-	.esd_check_enable = 0,
+	/*
+	 * Check the DCS power mode: booster on, sleep out, normal mode, display
+	 * on. The stock driver also checked 0xFA and 0x91, which it read only
+	 * after setting a Novatek command page and parameter offset.
+	 */
+	.cust_esd_check = 1,
+	.esd_check_enable = 1,
+	.lcm_esd_check_table[0] = {
+		.cmd = 0x0A, .count = 1, .para_list[0] = 0x9C,
+	},
 	.physical_width_um = 70200,
 	.physical_height_um = 152100,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
@@ -610,6 +634,7 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 	bl_tb[1] = (level >> 8) & 0xFF;
 	bl_tb[2] = level & 0xFF;
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	lcm_bl_level = level;
 
 	return 0;
 }
