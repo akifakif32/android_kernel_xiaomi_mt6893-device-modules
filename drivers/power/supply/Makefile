@@ -16,7 +16,9 @@ endif
 mtk_pd_charging-objs := mtk_pd.o mtk_pd_hal.o
 #obj-$(CONFIG_CHARGER_RT9465)	+= rt9465.o
 #obj-$(CONFIG_BATTERY_MT6359P) += mt6359p_battery.o
-#obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360) += mt6360_charger.o
+# The simple power supply driver: the MediaTek one (mt6360_pmu_chg) needs the
+# charger manager to kick its watchdog.
+obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360) += mt6360_charger.o
 #obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6370)	+= mt6370-charger.o
 #obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360)	+= mt6360_pmu_chg.o
 #obj-$(CONFIG_CHARGER_MT6362)	+= mt6362-chg.o

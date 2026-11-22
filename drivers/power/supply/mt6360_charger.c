@@ -785,6 +785,43 @@ static int mt6360_chg_init_setting(struct mt6360_chg_info *mci)
 	return 0;
 }
 
+/*
+ * The charger node of the MediaTek DT gives the charging limits in the
+ * properties the MediaTek charger driver reads. Without the MediaTek charger
+ * manager nothing else programs them, and the charger keeps its reset values:
+ * it ends charging at VOREG 4.35 V while the battery asks for 4.45 V.
+ */
+static void mt6360_chg_apply_dt_setting(struct mt6360_chg_info *mci)
+{
+	static const struct {
+		const char *name;
+		int (*set)(struct mt6360_chg_info *mci,
+			   const union power_supply_propval *val);
+	} props[] = {
+		{ "cv", mt6360_charger_set_cv },
+		{ "ichg", mt6360_charger_set_ichg },
+		{ "aicr", mt6360_charger_set_aicr },
+		{ "mivr", mt6360_charger_set_mivr },
+		{ "ieoc", mt6360_charger_set_ieoc },
+	};
+	union power_supply_propval val;
+	u32 uval;
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(props); i++) {
+		if (device_property_read_u32(mci->dev, props[i].name, &uval))
+			continue;
+
+		val.intval = uval;
+		ret = props[i].set(mci, &val);
+		if (ret)
+			dev_warn(mci->dev, "Failed to set %s to %u: %d\n",
+				 props[i].name, uval, ret);
+		else
+			dev_info(mci->dev, "%s = %u\n", props[i].name, uval);
+	}
+}
+
 static int mt6360_charger_probe(struct platform_device *pdev)
 {
 	struct mt6360_chg_info *mci;
@@ -813,6 +850,8 @@ static int mt6360_charger_probe(struct platform_device *pdev)
 	ret = mt6360_chg_init_setting(mci);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Failed to initial setting\n");
+
+	mt6360_chg_apply_dt_setting(mci);
 
 	memcpy(&mci->psy_desc, &mt6360_charger_desc, sizeof(mci->psy_desc));
 	mci->psy_desc.name = dev_name(&pdev->dev);
