@@ -551,6 +551,15 @@ static int _mtk_esd_check_eint(struct drm_crtc *crtc)
 		DDPPR_ERR("%s:invalid ESD context\n", __func__);
 		return -EINVAL;
 	}
+
+	/*
+	 * Without a TE interrupt in the DT there is nothing to wait for. Let the
+	 * register read decide instead of failing every check and recovering
+	 * the panel every few seconds.
+	 */
+	if (esd_ctx->eint_irq < 0)
+		return 0;
+
 	CRTC_MMP_MARK(0, esd_check, 1, 1);
 	if (mtk_drm_helper_get_opt(priv->helper_opt,
 			MTK_DRM_OPT_DUAL_TE) &&
@@ -625,11 +634,17 @@ static int mtk_drm_request_eint(struct drm_crtc *crtc)
 
 	of_property_read_u32_array(node, "debounce", ints, ARRAY_SIZE(ints));
 	esd_ctx->eint_irq = irq_of_parse_and_map(node, 0);
+	if (!esd_ctx->eint_irq) {
+		DDPPR_ERR("%s: no interrupt in ESD TE node %s\n", __func__, compat_str);
+		esd_ctx->eint_irq = -1;
+		return -EINVAL;
+	}
 
 	ret = request_irq(esd_ctx->eint_irq, _esd_check_ext_te_irq_handler,
 			  IRQF_TRIGGER_RISING, "ESD_TE-eint", esd_ctx);
 	if (ret) {
 		DDPPR_ERR("eint irq line %u not available! %d\n", esd_ctx->eint_irq, ret);
+		esd_ctx->eint_irq = -1;
 		return ret;
 	}
 
