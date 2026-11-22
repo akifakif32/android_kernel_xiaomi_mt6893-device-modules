@@ -29,7 +29,12 @@
 #include <linux/mfd/mt6661/core.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/atomic.h>
+#if IS_ENABLED(CONFIG_OPLUS_SYSTEM_PROJECT)
 #include <soc/oplus/boot/oplus_project.h>
+#define kpd_eng_version_is(v)	(get_eng_version() == (v))
+#else
+#define kpd_eng_version_is(v)	false
+#endif
 //#ifdef OPLUS_BUG_STABILITY
 #include <linux/proc_fs.h>
 #include <asm/uaccess.h>
@@ -908,7 +913,7 @@ static ssize_t aee_kpd_enable_write(struct file *filp, const char __user *buff,
 	}
 
 	//#ifdef OPLUS_BUG_STABILITY
-	if( get_eng_version() == PREVERSION ) {
+	if (kpd_eng_version_is(PREVERSION)) {
 		pr_err("%s force to enable volumekey dump in preversion build\n", __func__);
 		aee_kpd_enable = 1;
 	}
@@ -1147,10 +1152,10 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
 	voldown_timer.function = voldown_timer_func;
 
 	init_proc_aee_kpd_enable();
-	if(get_eng_version() == AGING ||
-	   get_eng_version() == PREVERSION ||
-	   get_eng_version() == HIGH_TEMP_AGING ||
-	   get_eng_version() == FACTORY) {
+	if (kpd_eng_version_is(AGING) ||
+	    kpd_eng_version_is(PREVERSION) ||
+	    kpd_eng_version_is(HIGH_TEMP_AGING) ||
+	    kpd_eng_version_is(FACTORY)) {
 		aee_kpd_enable = 1;
 	} else {
 		aee_kpd_enable = 0;
