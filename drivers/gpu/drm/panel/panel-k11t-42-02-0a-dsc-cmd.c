@@ -737,6 +737,26 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		return ret;
 	}
 
+	/*
+	 * The LK leaves the panel powered and initialized, and the MediaTek DRM
+	 * driver takes it over without calling prepare. Take over that state:
+	 * hold the supplies so they are not switched off as unused, and let
+	 * unprepare power the panel down and balance them. Done last so that no
+	 * error path above drops a supply the panel is running on.
+	 */
+	ret = regulator_enable(ctx->vddi);
+	if (!ret) {
+		ret = regulator_enable(ctx->vci);
+		if (ret)
+			regulator_disable(ctx->vddi);
+	}
+	if (ret) {
+		dev_warn(dev, "cannot take over the panel supplies: %d\n", ret);
+	} else {
+		ctx->prepared = true;
+		ctx->enabled = true;
+	}
+
 	return 0;
 }
 
@@ -746,6 +766,8 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
+	if (ctx->prepared)
+		lcm_power_off(ctx);
 }
 
 static const struct of_device_id lcm_of_match[] = {
