@@ -31,7 +31,7 @@ struct boot_log_rb {
 	uint32_t get;
 	uint32_t put;
 	uint32_t sz;
-	char data[0];
+	char data[];
 } __packed;
 
 struct tz_log_state {

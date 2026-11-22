@@ -38,10 +38,7 @@ uint32_t get_imsg_log_level(void);
 
 static inline unsigned long now_ms(void)
 {
-	struct timeval now_time;
-
-	do_gettimeofday(&now_time);
-	return ((now_time.tv_sec * 1000000) + now_time.tv_usec)/1000;
+	return ktime_to_ms(ktime_get_real());
 }
 
 #define IMSG_PRINTK(fmt, ...)           pr_info(fmt, ##__VA_ARGS__)

@@ -347,6 +347,5 @@ RESERVEDMEM_OF_DECLARE(soter_shared_mem, "microtrust,shared_mem",
 
 MODULE_AUTHOR("Microtrust");
 MODULE_DESCRIPTION("Soter driver");
-MODULE_SUPPORTED_DEVICE("");
 MODULE_VERSION("1.0");
 MODULE_LICENSE("GPL v2");

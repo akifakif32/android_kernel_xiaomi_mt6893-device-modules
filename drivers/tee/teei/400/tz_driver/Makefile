@@ -31,3 +31,6 @@ ccflags-$(CONFIG_MTK_ENG_BUILD) += -DENABLED_TEEI_BOOT_LOG
 ccflags-y += -D DEBUG_DO
 ccflags-y += -Wno-error
 ccflags-y += -D UT_DMA_ZONE
+
+# Stock 4.14 vendor code, built without UBSAN there; keep 4.14 behaviour.
+UBSAN_SANITIZE := n

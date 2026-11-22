@@ -14,3 +14,6 @@ obj-$(CONFIG_MICROTRUST_KEYMASTER_DRIVER) += ut_keymaster.o
 #EXTRA_CFLAGS += -D DEBUG_DO -fno-pic
 ccflags-y += -D DEBUG_DO
 ccflags-y += -Wno-error
+
+# Stock 4.14 vendor code, built without UBSAN there; keep 4.14 behaviour.
+UBSAN_SANITIZE := n

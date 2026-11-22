@@ -79,11 +79,6 @@ static void tee_shm_op_release(struct dma_buf *dmabuf)
 	tee_shm_release(shm);
 }
 
-static void *tee_shm_op_kmap(struct dma_buf *dmabuf, unsigned long pgnum)
-{
-	return NULL;
-}
-
 static int tee_shm_op_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
 	struct tee_shm *shm = dmabuf->priv;
@@ -102,15 +97,6 @@ static struct dma_buf_ops tee_shm_dma_buf_ops = {
 	.map_dma_buf = tee_shm_op_map_dma_buf,
 	.unmap_dma_buf = tee_shm_op_unmap_dma_buf,
 	.release = tee_shm_op_release,
-#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
-	.map = tee_shm_op_kmap,
-#elif KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
-	.map_atomic = tee_shm_op_kmap_atomic,
-	.map = tee_shm_op_kmap,
-#else
-	.kmap_atomic = tee_shm_op_kmap_atomic,
-	.kmap = tee_shm_op_kmap,
-#endif
 	.mmap = tee_shm_op_mmap,
 };
 

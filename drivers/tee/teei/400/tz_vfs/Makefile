@@ -12,3 +12,6 @@
 
 obj-$(CONFIG_MICROTRUST_VFS_DRIVER) += vfsFun.o fp_vendor.o
 ccflags-y += -D DEBUG_DO -fno-pic
+
+# Stock 4.14 vendor code, built without UBSAN there; keep 4.14 behaviour.
+UBSAN_SANITIZE := n

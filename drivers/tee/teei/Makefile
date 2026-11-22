@@ -14,3 +14,9 @@ ifneq ($(CONFIG_MICROTRUST_TEE_SUPPORT),)
 $(info "CONFIG_MICROTRUST_TEE_VERSION=$(CONFIG_MICROTRUST_TEE_VERSION)")
 #obj-$(CONFIG_MICROTRUST_TEE_SUPPORT) += $(subst ",,$(CONFIG_MICROTRUST_TEE_VERSION))/
 endif
+
+# Bazel builds the 5.x drivers as modules. Kbuild builds the driver in only
+# when it is built in, as the 4.x drivers need (subsys_initcall tee core).
+ifeq ($(CONFIG_MICROTRUST_TEE_SUPPORT),y)
+obj-y += $(subst ",,$(CONFIG_MICROTRUST_TEE_VERSION))/
+endif

@@ -15,3 +15,6 @@ ccflags-y += -D DEBUG_DO -fno-pic
 
 MTK_PLATFORM := $(shell echo $(CONFIG_MTK_PLATFORM) | grep -o "[0-9]\+")
 ccflags-y += -D MTK_PLATFORM=$(MTK_PLATFORM)
+
+# Stock 4.14 vendor code, built without UBSAN there; keep 4.14 behaviour.
+UBSAN_SANITIZE := n

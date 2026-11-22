@@ -10,6 +10,7 @@
 
 #include <linux/platform_device.h>
 #include <linux/notifier.h>
+#include <linux/panic_notifier.h>
 #include <linux/slab.h>
 #include <linux/mm.h>
 #include <linux/log2.h>

@@ -13,3 +13,6 @@
 obj-$(CONFIG_MICROTRUST_VFS_DRIVER) += tz_dcih.o
 obj-$(CONFIG_MICROTRUST_VFS_DRIVER) += tz_dcih_test.o
 ccflags-y += -D DEBUG_DO -fno-pic -Werror
+
+# Stock 4.14 vendor code, built without UBSAN there; keep 4.14 behaviour.
+UBSAN_SANITIZE := n

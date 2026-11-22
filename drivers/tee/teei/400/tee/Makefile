@@ -21,3 +21,6 @@ tee-objs += capi_proxy.o
 endif
 
 obj-y += soter/
+
+# Stock 4.14 vendor code, built without UBSAN there; keep 4.14 behaviour.
+UBSAN_SANITIZE := n

@@ -189,8 +189,6 @@ static dev_t teei_config_device_no;
 static struct cdev teei_config_cdev;
 static struct class *config_driver_class;
 
-struct timeval stime;
-struct timeval etime;
 struct task_struct *teei_switch_task;
 struct task_struct *teei_bdrv_task;
 struct task_struct *teei_log_task;
@@ -198,8 +196,6 @@ static struct cpumask mask = { CPU_BITS_NONE };
 static struct class *driver_class;
 static dev_t teei_client_device_no;
 static struct cdev teei_client_cdev;
-
-DEFINE_KTHREAD_WORKER(ut_fastcall_worker);
 
 
 static struct tz_driver_state *tz_drv_state;
@@ -885,7 +881,7 @@ static int teei_config_init(void)
 		return retVal;
 	}
 
-	config_driver_class = class_create(THIS_MODULE, TEEI_CONFIG_DEV);
+	config_driver_class = class_create(TEEI_CONFIG_DEV);
 	if (IS_ERR(config_driver_class)) {
 		retVal = -ENOMEM;
 		IMSG_ERROR("class_create failed %x\n", retVal);
@@ -1030,10 +1026,9 @@ static int teei_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int teei_remove(struct platform_device *pdev)
+static void teei_remove(struct platform_device *pdev)
 {
 	remove_sysfs(pdev);
-	return 0;
 }
 
 static const struct of_device_id teei_of_ids[] = {
@@ -1106,7 +1101,7 @@ static int teei_client_init(void)
 		goto del_pdev;
 	}
 
-	driver_class = class_create(THIS_MODULE, TEEI_CLIENT_DEV);
+	driver_class = class_create(TEEI_CLIENT_DEV);
 	if (IS_ERR(driver_class)) {
 		ret_code = -ENOMEM;
 		IMSG_ERROR("class_create failed %x\n", ret_code);
