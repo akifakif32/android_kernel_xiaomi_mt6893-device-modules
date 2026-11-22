@@ -17905,6 +17905,14 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 		priv->data->mmsys_id == MMSYS_MT6993) && crtc_id == 0)
 		mtk_crtc_start_bwm_ratio_loop(crtc);
 
+	/*
+	 * 11. enable ESD check, as mtk_drm_crtc_enable() does. The CRTC taken
+	 * over from the LK is never enabled through it, and the check otherwise
+	 * depends on the first atomic commit touching this CRTC.
+	 */
+	if (mtk_drm_lcm_is_connect(mtk_crtc))
+		mtk_disp_esd_check_switch(crtc, true);
+
 	/* move power off mtcmos to kms init flow for multiple display in LK */
 }
 
