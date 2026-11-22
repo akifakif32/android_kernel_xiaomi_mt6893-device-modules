@@ -168,12 +168,8 @@ enum {
 #endif
 	TCP_NOTIFY_PS_CHANGE,
 	TCP_NOTIFY_CC_HI,
-#ifdef OPLUS_FEATURE_CHG_BASIC
 	TCP_NOTIFY_ALERT_RATELIMITED,
 	TCP_NOTIFY_MISC_END = TCP_NOTIFY_ALERT_RATELIMITED,
-#else
-	TCP_NOTIFY_MISC_END = TCP_NOTIFY_CC_HI,
-#endif
 };
 
 struct tcp_ny_pd_state {
@@ -428,9 +424,7 @@ struct tcp_notify {
 		int vsc_status;
 		int vbus_level;
 		int cc_hi;
-#ifdef OPLUS_FEATURE_CHG_BASIC
 		bool alert_ratelimited;
-#endif
 	};
 };
 
