@@ -5,10 +5,10 @@
  * Copyright (c) 2015 MediaTek Inc.
  * Copyright (c) Xiaomi Inc.
  *
- * Ported from the 4.14 driver (panel-k11t-42-02-0a-dsc-cmd.c). Only the
- * pieces needed to light the panel are carried over: the power sequence,
- * the initialisation table, one 60 Hz mode and the backlight command. The
- * MIUI display features (doze, CRC, DC dimming, GIR, BIST, 120 Hz) are left out.
+ * Ported from the 4.14 driver (panel-k11t-42-02-0a-dsc-cmd.c): the power
+ * sequence, the initialisation table, the 60 and 120 Hz modes, the backlight
+ * command and the ESD check. The MIUI display features (doze, CRC, DC
+ * dimming, GIR, BIST) are left out.
  */
 
 #include <linux/backlight.h>
@@ -571,6 +571,23 @@ static const struct drm_display_mode default_mode = {
 	.vtotal = 2400 + 20 + 2 + 8,
 };
 
+/*
+ * The same timings at twice the pixel clock. The stock driver used 327060
+ * and a separate 120 Hz refresh field, which no longer exists: the rate is
+ * now derived from the clock.
+ */
+static const struct drm_display_mode performance_mode = {
+	.clock = 335340,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 40,
+	.hsync_end = 1080 + 40 + 10,
+	.htotal = 1080 + 40 + 10 + 20,
+	.vdisplay = 2400,
+	.vsync_start = 2400 + 20,
+	.vsync_end = 2400 + 20 + 2,
+	.vtotal = 2400 + 20 + 2 + 8,
+};
+
 static struct mtk_panel_params ext_params = {
 	/*
 	 * Check the DCS power mode: booster on, sleep out, normal mode, display
@@ -648,13 +665,80 @@ static int panel_ext_reset(struct drm_panel *panel, int on)
 	return 0;
 }
 
+/* 120 Hz is ext_params with a faster link, filled in at probe. */
+static struct mtk_panel_params ext_params_120hz;
+
+/* Mode indices follow lcm_get_modes(): 0 is 60 Hz, 1 is 120 Hz. */
+static struct mtk_panel_params *lcm_mode_params(unsigned int mode)
+{
+	switch (mode) {
+	case 0:
+		return &ext_params;
+	case 1:
+		return &ext_params_120hz;
+	default:
+		return NULL;
+	}
+}
+
 static int mtk_panel_ext_param_set(struct drm_panel *panel,
 				   struct drm_connector *connector,
 				   unsigned int mode)
 {
 	struct mtk_panel_ext *ext = find_panel_ext(panel);
+	struct mtk_panel_params *params = lcm_mode_params(mode);
 
-	ext->params = &ext_params;
+	if (!ext || !params)
+		return 1;
+
+	ext->params = params;
+
+	return 0;
+}
+
+static int mtk_panel_ext_param_get(struct drm_panel *panel,
+				   struct drm_connector *connector,
+				   struct mtk_panel_params **ext_param,
+				   unsigned int mode)
+{
+	struct mtk_panel_params *params = lcm_mode_params(mode);
+
+	if (!params)
+		return 1;
+
+	*ext_param = params;
+
+	return 0;
+}
+
+/*
+ * The panel picks its refresh rate from DCS 0x2F (1: 60 Hz, 2: 120 Hz; 3 and
+ * 4 in the stock driver are the same with GIR on) and needs matching timing
+ * in page 1 register 0xC3. The stock driver sends both once the link runs at
+ * the new rate.
+ */
+static int mode_switch(struct drm_panel *panel, struct drm_connector *connector,
+		       unsigned int cur_mode, unsigned int dst_mode,
+		       enum MTK_PANEL_MODE_SWITCH_STAGE stage)
+{
+	struct lcm *ctx = panel_to_lcm(panel);
+
+	if (cur_mode == dst_mode || !lcm_mode_params(dst_mode))
+		return 1;
+
+	if (stage != AFTER_DSI_POWERON)
+		return 0;
+
+	if (dst_mode == 1) {
+		lcm_dcs_write_seq_static(ctx, 0x2F, 0x02);
+		lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x01);
+		lcm_dcs_write_seq_static(ctx, 0xC3, 0x94, 0x01, 0x90, 0xD0, 0x20, 0x01, 0x00);
+	} else {
+		lcm_dcs_write_seq_static(ctx, 0x2F, 0x01);
+		lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x01);
+		lcm_dcs_write_seq_static(ctx, 0xC3, 0x8A, 0x01, 0x8C, 0xD0, 0x20, 0x01, 0x00);
+	}
+	dev_info(ctx->dev, "switched to %u Hz\n", dst_mode == 1 ? 120 : 60);
 
 	return 0;
 }
@@ -663,27 +747,38 @@ static struct mtk_panel_funcs ext_funcs = {
 	.reset = panel_ext_reset,
 	.set_backlight_cmdq = lcm_setbacklight_cmdq,
 	.ext_param_set = mtk_panel_ext_param_set,
+	.ext_param_get = mtk_panel_ext_param_get,
+	.mode_switch = mode_switch,
 };
 
 static int lcm_get_modes(struct drm_panel *panel, struct drm_connector *connector)
 {
+	static const struct drm_display_mode *const modes[] = {
+		&default_mode, &performance_mode,
+	};
 	struct drm_display_mode *mode;
+	unsigned int i;
 
-	mode = drm_mode_duplicate(connector->dev, &default_mode);
-	if (!mode) {
-		dev_err(panel->dev, "failed to add mode %ux%u\n",
-			default_mode.hdisplay, default_mode.vdisplay);
-		return -ENOMEM;
+	for (i = 0; i < ARRAY_SIZE(modes); i++) {
+		mode = drm_mode_duplicate(connector->dev, modes[i]);
+		if (!mode) {
+			dev_err(panel->dev, "failed to add mode %ux%u@%d\n",
+				modes[i]->hdisplay, modes[i]->vdisplay,
+				drm_mode_vrefresh(modes[i]));
+			return -ENOMEM;
+		}
+
+		drm_mode_set_name(mode);
+		mode->type = DRM_MODE_TYPE_DRIVER;
+		if (i == 0)
+			mode->type |= DRM_MODE_TYPE_PREFERRED;
+		drm_mode_probed_add(connector, mode);
 	}
-
-	drm_mode_set_name(mode);
-	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
-	drm_mode_probed_add(connector, mode);
 
 	connector->display_info.width_mm = 71;
 	connector->display_info.height_mm = 153;
 
-	return 1;
+	return ARRAY_SIZE(modes);
 }
 
 static const struct drm_panel_funcs lcm_drm_funcs = {
@@ -745,6 +840,9 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->dvdd_gpio = devm_gpiod_get(dev, "dvdd", GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->dvdd_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->dvdd_gpio), "dvdd-gpios\n");
+
+	ext_params_120hz = ext_params;
+	ext_params_120hz.data_rate = 820;
 
 	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
 	drm_panel_add(&ctx->panel);
