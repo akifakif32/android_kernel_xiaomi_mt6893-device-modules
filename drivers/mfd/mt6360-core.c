@@ -532,6 +532,44 @@ static const struct regmap_config mt6360_regmap_config = {
 	.readable_reg		= mt6360_is_readwrite_reg,
 };
 
+static int mt6360_match_addr(struct device *dev, void *data)
+{
+	struct i2c_client *slave = i2c_verify_client(dev);
+
+	return slave && slave->addr == *(u16 *)data;
+}
+
+static void mt6360_put_slave(void *data)
+{
+	put_device(data);
+}
+
+/*
+ * Some bootloaders apply a dtbo that still describes the older sub-PMIC
+ * layout, with separate I2C devices at the PMIC and LDO addresses. The
+ * address is then busy; use the existing client instead (no driver binds
+ * to it) rather than failing the whole probe.
+ */
+static struct i2c_client *mt6360_get_slave(struct i2c_client *client, u16 addr)
+{
+	struct i2c_client *slave;
+	struct device *dev;
+
+	slave = devm_i2c_new_dummy_device(&client->dev, client->adapter, addr);
+	if (!IS_ERR(slave) || PTR_ERR(slave) != -EBUSY)
+		return slave;
+
+	dev = device_find_child(&client->adapter->dev, &addr, mt6360_match_addr);
+	if (!dev)
+		return ERR_PTR(-EBUSY);
+	if (devm_add_action_or_reset(&client->dev, mt6360_put_slave, dev))
+		return ERR_PTR(-ENOMEM);
+
+	dev_info(&client->dev, "using existing I2C device %s for address 0x%x\n",
+		 dev_name(dev), addr);
+	return i2c_verify_client(dev);
+}
+
 static int mt6360_probe(struct i2c_client *client)
 {
 	struct mt6360_ddata *ddata;
@@ -548,9 +586,7 @@ static int mt6360_probe(struct i2c_client *client)
 	ddata->i2c[MT6360_SLAVE_TCPC] = NULL;
 
 	for (i = MT6360_SLAVE_PMIC; i < MT6360_SLAVE_MAX - 1; i++) {
-		ddata->i2c[i] = devm_i2c_new_dummy_device(&client->dev,
-							  client->adapter,
-							  mt6360_slave_addr[i]);
+		ddata->i2c[i] = mt6360_get_slave(client, mt6360_slave_addr[i]);
 		if (IS_ERR(ddata->i2c[i])) {
 			dev_dbg(&client->dev,
 				"Failed to get new dummy I2C device for address 0x%x",
