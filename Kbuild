@@ -62,6 +62,8 @@ obj-y += drivers/gpu/drm/mediatek/
 
 obj-y += drivers/input/touchscreen/
 
+obj-y += drivers/input/misc/
+
 obj-y += drivers/gpu/drm/panel/
 
 obj-y += drivers/gpu/drm/bridge/

@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_INPUT_AW8697_HAPTIC) += aw8697_haptic/
