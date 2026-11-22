@@ -1449,6 +1449,13 @@ int teei_tee_init(void)
 }
 EXPORT_SYMBOL_GPL(teei_tee_init);
 
+/*
+ * ISEE 5.x calls teei_tee_init() from teei_client_init(). The 4.0 driver
+ * needs the tee core before soter_driver_init(), as the stock 4.14 tee_core.c
+ * did with subsys_initcall(tee_init).
+ */
+subsys_initcall(teei_tee_init);
+
 void teei_tee_exit(void)
 {
 	class_destroy(tee_class);
