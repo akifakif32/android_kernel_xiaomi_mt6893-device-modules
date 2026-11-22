@@ -8639,7 +8639,7 @@ static int fts_probe(struct spi_device *client)
 	fts_info->enable_touch_delta = 1;
 #endif
 
-#ifndef FW_UPDATE_ON_PROBE
+#if defined(FTS_FW_UPDATE) && !defined(FW_UPDATE_ON_PROBE)
 	queue_delayed_work(info->fwu_workqueue, &info->fwu_work,
 			   msecs_to_jiffies(EXP_FN_WORK_DELAY_MS));
 #endif
@@ -8761,7 +8761,7 @@ static void fts_remove(struct spi_device *client)
 
 	/* Remove the work thread */
 	destroy_workqueue(info->event_wq);
-#ifndef FW_UPDATE_ON_PROBE
+#if defined(FTS_FW_UPDATE) && !defined(FW_UPDATE_ON_PROBE)
 	destroy_workqueue(info->fwu_workqueue);
 #endif
 #ifdef FTS_XIAOMI_TOUCHFEATURE
