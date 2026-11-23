@@ -9,5 +9,9 @@
 # GCOV_PROFILE_mtk_bp_thl.o := y
 # endif
 
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/power_throttling/
+
+obj-$(CONFIG_PMIC_LBAT_SERVICE) += pmic_lbat_service.o
+obj-$(CONFIG_PMIC_LBAT_SERVICE) += pmic_lvsys_notify.o
 # obj-$(CONFIG_MTK_MD_POWER_THROTTLING) += mtk_md_power_throttling.o
 
