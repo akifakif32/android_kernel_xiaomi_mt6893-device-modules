@@ -379,6 +379,7 @@ config EXT_MODULES
 endmenu # Config
 
 menu "Misc configs"
+source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/boot_common/Kconfig"
 config FPGA_EARLY_PORTING
 	bool "MTK FPGA EARLY PORTING"
 	help

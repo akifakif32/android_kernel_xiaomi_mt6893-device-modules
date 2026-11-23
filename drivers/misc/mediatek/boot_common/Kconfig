@@ -1,0 +1,5 @@
+config MTK_BOOT_COMMON
+	tristate "MediaTek boot mode"
+	help
+	  Exports get_boot_mode() and friends, from the boot mode the
+	  bootloader passes in /chosen (atag,boot).
