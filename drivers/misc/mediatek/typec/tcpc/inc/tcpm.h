@@ -963,6 +963,9 @@ extern int tcpm_typec_set_usb_sink_curr(
 extern int tcpm_typec_set_rp_level(
 	struct tcpc_device *tcpc, uint8_t level);
 
+extern int tcpm_typec_set_custom_hv(
+	struct tcpc_device *tcpc, bool en);
+
 extern int tcpm_typec_role_swap(
 	struct tcpc_device *tcpc);
 
@@ -1448,6 +1451,12 @@ static inline int tcpm_typec_set_usb_sink_curr(
 
 static inline int tcpm_typec_set_rp_level(
 	struct tcpc_device *tcpc, uint8_t level)
+{
+	return TCPM_ERROR_NO_IMPLEMENT;
+}
+
+static inline int tcpm_typec_set_custom_hv(
+	struct tcpc_device *tcpc, bool en)
 {
 	return TCPM_ERROR_NO_IMPLEMENT;
 }

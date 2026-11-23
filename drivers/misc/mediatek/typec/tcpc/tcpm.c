@@ -304,6 +304,17 @@ int tcpm_typec_set_rp_level(struct tcpc_device *tcpc, uint8_t level)
 }
 EXPORT_SYMBOL(tcpm_typec_set_rp_level);
 
+/*
+ * 4.14 API, used by the Xiaomi 11T (agate) QC3 policy. Agate builds it
+ * without CONFIG_TYPEC_CAP_CUSTOM_HV, where it only reports that there is
+ * no support; 6.12 dropped it along with the custom HV support.
+ */
+int tcpm_typec_set_custom_hv(struct tcpc_device *tcpc, bool en)
+{
+	return TCPM_ERROR_NO_SUPPORT;
+}
+EXPORT_SYMBOL(tcpm_typec_set_custom_hv);
+
 int tcpm_typec_role_swap(struct tcpc_device *tcpc)
 {
 #if CONFIG_TYPEC_CAP_ROLE_SWAP
