@@ -382,6 +382,7 @@ struct mtk_i2c {
 	bool use_push_pull;		/* IO config push-pull mode */
 	bool wake_scp_check_en;
 	bool fifo_use_polling;
+	bool fifo_only;		/* no AP DMA channel (mediatek,fifo_only) */
 	atomic_t clk_count;
 	atomic_t suspend_clk_state;
 	unsigned int auto_suspend_delay;
@@ -1078,13 +1079,19 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 	intr_stat_reg = mtk_i2c_read(i2c, OFFSET_INTR_STAT);
 	mtk_i2c_write(i2c, intr_stat_reg, OFFSET_INTR_STAT);
 
-	if (i2c->dev_comp->apdma_sync) {
+	if (i2c->fifo_only) {
+		/*
+		 * No AP DMA channel to reset or hand shake with: reset the
+		 * controller alone, as the 4.14 i2c-mtk.c driver does for the
+		 * mediatek,fifo_only controllers.
+		 */
+		mtk_i2c_write(i2c, I2C_SOFT_RST, OFFSET_SOFTRESET);
+	} else if (i2c->dev_comp->apdma_sync) {
 		writel(I2C_DMA_WARM_RST, i2c->pdmabase + OFFSET_RST);
 		udelay(2);
 		writel(I2C_DMA_CLR_FLAG, i2c->pdmabase + OFFSET_RST);
 		udelay(2);
-		writel(I2C_DMA_HANDSHAKE_RST | I2C_DMA_HARD_RST,
-		       i2c->pdmabase + OFFSET_RST);
+		writel(I2C_DMA_HANDSHAKE_RST | I2C_DMA_HARD_RST, i2c->pdmabase + OFFSET_RST);
 		mtk_i2c_write(i2c, I2C_HANDSHAKE_RST | I2C_SOFT_RST,
 			       OFFSET_SOFTRESET);
 		udelay(2);
@@ -1153,10 +1160,13 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 	if (i2c->have_pmic)
 		mtk_i2c_write(i2c, I2C_CONTROL_WRAPPER, OFFSET_PATH_DIR);
 
-	control_reg = I2C_CONTROL_ACKERR_DET_EN |
-		      I2C_CONTROL_CLK_EXT_EN | I2C_CONTROL_DMA_EN;
-	if (i2c->dev_comp->dma_sync)
-		control_reg |= I2C_CONTROL_DMAACK_EN | I2C_CONTROL_ASYNC_MODE;
+	control_reg = I2C_CONTROL_ACKERR_DET_EN | I2C_CONTROL_CLK_EXT_EN;
+	/* 4.14 sets the DMA bits only for DMA transfers, none on FIFO-only */
+	if (!i2c->fifo_only) {
+		control_reg |= I2C_CONTROL_DMA_EN;
+		if (i2c->dev_comp->dma_sync)
+			control_reg |= I2C_CONTROL_DMAACK_EN | I2C_CONTROL_ASYNC_MODE;
+	}
 
 	if (i2c->ctrl_irq_sel == true)
 		control_reg |= I2C_CONTROL_IRQ_SEL;
@@ -1720,6 +1730,8 @@ static void mtk_i2c_dump_reg(struct mtk_i2c *i2c)
 		dev_info(i2c->dev, "I2C register: TRANSFER_LEN_AUX=0x%x\n",
 			mtk_i2c_read(i2c, OFFSET_TRANSFER_LEN_AUX));
 
+	if (i2c->fifo_only)
+		return;
 	dev_info(i2c->dev, "DMA register:\n"
 		"INT_FLAG=0x%x,INT_EN=0x%x,EN=0x%x,\n"
 		"CON=0x%x,TX_MEM_ADDR=0x%x,RX_MEM_ADDR=0x%x,\n"
@@ -1952,7 +1964,7 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 			kfree(msgs->buf);
 		return -EPERM;
 	}
-	if (i2c->dev_comp->apdma_sync &&
+	if (i2c->dev_comp->apdma_sync && !i2c->fifo_only &&
 	    i2c->op == I2C_MASTER_RD && num > 1) {
 		writel(I2C_DMA_HANDSHAKE_RST | I2C_DMA_WARM_RST,
 		       i2c->pdmabase + OFFSET_RST);
@@ -1979,6 +1991,12 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 			if (i2c->op == I2C_MASTER_CONTINUOUS_WR)
 				kfree(msgs->buf);
 			return -EPERM;
+		}
+		if (i2c->fifo_only) {
+			dev_info(i2c->dev, "i2c does not support dma mode\n");
+			if (i2c->op == I2C_MASTER_CONTINUOUS_WR)
+				kfree(msgs->buf);
+			return -EINVAL;
 		}
 		isDMA = true;
 	} else {
@@ -2850,10 +2868,14 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 	if (IS_ERR(i2c->base))
 		return PTR_ERR(i2c->base);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
-	i2c->pdmabase = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(i2c->pdmabase))
-		return PTR_ERR(i2c->pdmabase);
+	i2c->fifo_only = of_property_read_bool(pdev->dev.of_node,
+					       "mediatek,fifo_only");
+	if (!i2c->fifo_only) {
+		res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+		i2c->pdmabase = devm_ioremap_resource(&pdev->dev, res);
+		if (IS_ERR(i2c->pdmabase))
+			return PTR_ERR(i2c->pdmabase);
+	}
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
@@ -2901,7 +2923,7 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 	if (i2c->have_pmic && !i2c->dev_comp->pmic_i2c)
 		return -EINVAL;
 
-	if (i2c->ch_offset_dma)
+	if (i2c->ch_offset_dma && !i2c->fifo_only)
 		i2c->pdmabase += i2c->ch_offset_dma;
 
 	i2c->clk_main = devm_clk_get(&pdev->dev, "main");
