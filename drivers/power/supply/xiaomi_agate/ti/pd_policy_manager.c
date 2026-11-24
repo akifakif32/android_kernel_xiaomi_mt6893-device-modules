@@ -31,6 +31,7 @@
 
 #include <linux/pmic-voter.h>
 #include <linux/battery.h>
+#include "agate_charger_init.h"
 
 #define pr_debug pr_err
 #define PD_SRC_PDO_TYPE_FIXED		0
@@ -915,8 +916,13 @@ static void usbpd_pm_sc8551_bypass_mode(struct usbpd_pm *pdpm)
 		pdpm->request_current = min(pdpm->request_current, MAX_BYPASS_CURRENT_MA);
 		adapter_set_cap_bq(pdpm->request_voltage, pdpm->request_current);
 
-		if (pdpm->cp.vbus_volt > 1.02 * pdpm->cp.vbat_volt
-				&& pdpm->cp.vbus_volt < 1.17 * pdpm->cp.vbat_volt) {
+		/*
+		 * 4.14 compares with 1.02 and 1.17 times vbat in double, which
+		 * its clang build ran on the FP registers outside of
+		 * kernel_neon_begin(). In integers, with the same result.
+		 */
+		if (pdpm->cp.vbus_volt * 100 > 102 * pdpm->cp.vbat_volt
+				&& pdpm->cp.vbus_volt * 100 < 117 * pdpm->cp.vbat_volt) {
 			usbpd_pm_sc8551_set_charge_mode(pdpm, SC8551_CHARGE_MODE_BYPASS);
 			usbpd_pm_enable_cp(pdpm, true);
 			msleep(30);
@@ -2136,15 +2142,13 @@ static int usbpd_pm_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int usbpd_pm_remove(struct platform_device *pdev)
+static void usbpd_pm_remove(struct platform_device *pdev)
 {
 	power_supply_unreg_notifier(&__pdpm->nb);
 	cancel_delayed_work(&__pdpm->pm_work);
 	cancel_work(&__pdpm->cp_psy_change_work);
 	cancel_work(&__pdpm->usb_psy_change_work);
 	cancel_delayed_work(&__pdpm->thermal_level_smooth);
-
-	return 0;
 }
 
 static const struct of_device_id usbpd_pm_of_match[] = {
@@ -2162,7 +2166,11 @@ static struct platform_driver usbpd_pm_driver = {
 	.remove = usbpd_pm_remove,
 };
 
-module_platform_driver(usbpd_pm_driver);
+/* module_platform_driver() on 4.14; registered from agate_charger_init.c */
+int __init usbpd_pm_init(void)
+{
+	return platform_driver_register(&usbpd_pm_driver);
+}
 MODULE_AUTHOR("Fei Jiang<jiangfei1@xiaomi.com>");
 MODULE_DESCRIPTION("Xiaomi usb pd statemachine for bq");
 MODULE_LICENSE("GPL");

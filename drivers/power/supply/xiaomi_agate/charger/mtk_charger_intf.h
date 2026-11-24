@@ -537,10 +537,10 @@ struct charger_manager {
 
 	/* alarm timer */
 	struct alarm charger_timer;
-	struct timespec endtime;
+	struct timespec64 endtime;
 	bool is_suspend;
 
-	struct wakeup_source charger_wakelock;
+	struct wakeup_source *charger_wakelock;
 	struct mutex charger_lock;
 	struct mutex charger_pd_lock;
 	struct mutex cable_out_lock;
@@ -710,6 +710,8 @@ extern bool pmic_is_battery_exist(void);
 
 
 /* ffc */
+/* the kernel command line from /chosen, see mtk_charger.c */
+extern const char *chg_get_cmd(void);
 extern int chg_get_fastcharge_mode(void);
 extern int chg_set_fastcharge_mode(bool enable);
 
@@ -740,15 +742,15 @@ bool __attribute__((weak)) is_usb_rdy(void)
 #define PROC_FOPS_RW(name)						\
 static int mtk_chg_##name##_open(struct inode *node, struct file *file)	\
 {									\
-	return single_open(file, mtk_chg_##name##_show, PDE_DATA(node));\
+	return single_open(file, mtk_chg_##name##_show, pde_data(node));\
 }									\
-static const struct file_operations mtk_chg_##name##_fops = {		\
-	.owner = THIS_MODULE,						\
-	.open = mtk_chg_##name##_open,					\
-	.read = seq_read,						\
-	.llseek = seq_lseek,						\
-	.release = single_release,					\
-	.write = mtk_chg_##name##_write,				\
+/* procfs entries take struct proc_ops since 5.6 */			\
+static const struct proc_ops mtk_chg_##name##_fops = {		\
+	.proc_open = mtk_chg_##name##_open,				\
+	.proc_read = seq_read,						\
+	.proc_lseek = seq_lseek,					\
+	.proc_release = single_release,					\
+	.proc_write = mtk_chg_##name##_write,				\
 }
 
 #endif /* __MTK_CHARGER_INTF_H__ */

@@ -34,6 +34,8 @@
 #include <mtk_battery_internal.h>
 #include <mt-plat/mtk_auxadc_intf.h>
 #include "aee.h"
+#include "agate_charger_init.h"
+#include "mtk_pmic_api.h"
 
 /*********************** MT6359 setting *********************/
 #define UNIT_FGCURRENT     (610352)
@@ -2112,7 +2114,7 @@ static int fgauge_set_zcv_interrupt_threshold(
 
 void reset_zcv_int(struct gauge_device *gauge_dev)
 {
-	struct timespec time, time_now, end_time;
+	struct timespec64 time, time_now, end_time;
 	ktime_t ktime;
 	struct mt6359_gauge *gauge;
 
@@ -2122,11 +2124,11 @@ void reset_zcv_int(struct gauge_device *gauge_dev)
 	pmic_set_register_value(PMIC_FG_ZCV_DET_EN, 1);
 	msleep(30);
 
-	get_monotonic_boottime(&time_now);
+	ktime_get_boottime_ts64(&time_now);
 	time.tv_sec = (g_fg_zcv_det_iv + 1) * 3 * 60 + 5;
 	time.tv_nsec = 0;
 
-	end_time = timespec_add(time_now, time);
+	end_time = timespec64_add(time_now, time);
 	ktime = ktime_set(end_time.tv_sec, end_time.tv_nsec);
 
 	gauge = (struct mt6359_gauge *)gauge_dev->driver_data;
@@ -3315,6 +3317,11 @@ static int mt6359_gauge_probe(struct platform_device *pdev)
 
 	bm_err("%s: starts\n", __func__);
 
+	/* the 4.14 PMIC API this driver and the battery code use */
+	ret = mtk_pmic_api_init(pdev);
+	if (ret)
+		return ret;
+
 	info = devm_kzalloc(
 		&pdev->dev, sizeof(struct mt6359_gauge), GFP_KERNEL);
 	if (!info)
@@ -3343,13 +3350,12 @@ err_register_gauge_dev:
 
 }
 
-static int mt6359_gauge_remove(struct platform_device *pdev)
+static void mt6359_gauge_remove(struct platform_device *pdev)
 {
 	struct mt6359_gauge *mt = platform_get_drvdata(pdev);
 
 	if (mt)
 		devm_kfree(&pdev->dev, mt);
-	return 0;
 }
 
 static void mt6359_gauge_shutdown(struct platform_device *dev)
@@ -3359,6 +3365,8 @@ static void mt6359_gauge_shutdown(struct platform_device *dev)
 
 static const struct of_device_id mt6359_gauge_of_match[] = {
 	{.compatible = "mediatek,mt6359_gauge",},
+	/* the gauge node of the 6.12 MT6359P MFD */
+	{.compatible = "mediatek,mt6359p-gauge",},
 	{},
 };
 
@@ -3374,18 +3382,14 @@ static struct platform_driver mt6359_gauge_driver = {
 		   },
 };
 
-static int __init mt6359_gauge_init(void)
+int __init mt6359_gauge_init(void)
 {
 	return platform_driver_register(&mt6359_gauge_driver);
 }
-device_initcall(mt6359_gauge_init);
-
-static void __exit mt6359_gauge_exit(void)
+static void __exit __maybe_unused mt6359_gauge_exit(void)
 {
 	platform_driver_unregister(&mt6359_gauge_driver);
 }
-module_exit(mt6359_gauge_exit);
-
 MODULE_AUTHOR("wy.chuang <wy.chuang@mediatek.com>");
 MODULE_DESCRIPTION("MTK Gauge Device Driver");
 MODULE_LICENSE("GPL");

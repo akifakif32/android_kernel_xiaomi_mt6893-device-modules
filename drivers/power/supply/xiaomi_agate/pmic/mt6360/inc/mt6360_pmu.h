@@ -20,8 +20,8 @@
 #include <linux/mutex.h>
 #include <linux/interrupt.h>
 #include <linux/of.h>
+#include <linux/regmap.h>
 #include "config.h"
-#include <mt-plat/rt-regmap.h>
 
 extern bool dbg_log_en;
 #define mt_dbg(dev, fmt, ...) \
@@ -258,22 +258,44 @@ struct mt6360_pmu_irq_desc {
 /* MT6360_PMU_IRQ_SET */
 #define MT6360_IRQ_RETRIG	(0x04)
 
+/*
+ * On 4.14 this is the MT6360 PMU MFD driver of the 4.14 kernel. The 6.12
+ * MT6360 MFD (mt6360-core) keeps one regmap for all of its I2C slaves, with
+ * the PMU registers at 0x300, and its subdevices reach the PMU through it.
+ * The charger fills this in from the 6.12 MFD (mt6360_pmu_chg_probe()).
+ */
+#define MT6360_PMU_REGMAP_BASE	(0x300)
+
 struct mt6360_pmu_info {
-	struct i2c_client *i2c;
 	struct device *dev;
-	struct rt_regmap_device *regmap;
-	struct irq_domain *irq_domain;
-	u8 cache_irq_masks[MT6360_PMU_IRQ_REGNUM];
+	struct regmap *regmap;
 	struct mutex io_lock;
-	int irq;
 	u8 chip_rev;
 };
 
 /* Global IO API for subdev */
-extern int mt6360_pmu_reg_read(struct mt6360_pmu_info *mpi, u8 addr);
-extern int mt6360_pmu_reg_write(struct mt6360_pmu_info *mpi, u8 addr, u8 data);
-extern int mt6360_pmu_reg_update_bits(struct mt6360_pmu_info *mpi,
-				      u8 addr, u8 mask, u8 data);
+static inline int mt6360_pmu_reg_read(struct mt6360_pmu_info *mpi, u8 addr)
+{
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(mpi->regmap, MT6360_PMU_REGMAP_BASE + addr, &val);
+	return ret < 0 ? ret : val;
+}
+
+static inline int mt6360_pmu_reg_write(struct mt6360_pmu_info *mpi, u8 addr,
+				       u8 data)
+{
+	return regmap_write(mpi->regmap, MT6360_PMU_REGMAP_BASE + addr, data);
+}
+
+static inline int mt6360_pmu_reg_update_bits(struct mt6360_pmu_info *mpi,
+					     u8 addr, u8 mask, u8 data)
+{
+	return regmap_update_bits(mpi->regmap, MT6360_PMU_REGMAP_BASE + addr,
+				  mask, data);
+}
+
 static inline int mt6360_pmu_reg_set_bits(struct mt6360_pmu_info *mpi,
 					  u8 addr, u8 mask)
 {
@@ -285,16 +307,20 @@ static inline int mt6360_pmu_reg_clr_bits(struct mt6360_pmu_info *mpi,
 {
 	return mt6360_pmu_reg_update_bits(mpi, addr, mask, 0);
 }
-#if 0
-#define mt6360_pmu_reg_set_bits(info, addr, mask) \
-			mt6360_pmu_reg_update_bits(info, addr, mask, mask)
-#define mt6360_pmu_reg_clr_bits(info, addr, mask) \
-			mt6360_pmu_reg_update_bits(info, addr, mask, 0)
-#endif
-extern int mt6360_pmu_reg_block_read(struct mt6360_pmu_info *mpi,
-				     u8 addr, u8 len, u8 *dst);
-extern int mt6360_pmu_reg_block_write(struct mt6360_pmu_info *mpi,
-				      u8 addr, u8 len, const u8 *src);
+
+static inline int mt6360_pmu_reg_block_read(struct mt6360_pmu_info *mpi,
+					    u8 addr, u8 len, u8 *dst)
+{
+	return regmap_bulk_read(mpi->regmap, MT6360_PMU_REGMAP_BASE + addr,
+				dst, len);
+}
+
+static inline int mt6360_pmu_reg_block_write(struct mt6360_pmu_info *mpi,
+					     u8 addr, u8 len, const u8 *src)
+{
+	return regmap_bulk_write(mpi->regmap, MT6360_PMU_REGMAP_BASE + addr,
+				 src, len);
+}
 
 #define  MT6360_DT_VALPROP(name, type) \
 			{#name, offsetof(type, name)}
@@ -348,17 +374,5 @@ static inline int mt6360_pdata_apply_helper(void *info, void *pdata,
 	}
 	return 0;
 }
-
-extern int mt6360_pmu_regmap_register(struct mt6360_pmu_info *mpi,
-				      struct rt_regmap_fops *fops);
-extern void mt6360_pmu_regmap_unregister(struct mt6360_pmu_info *mpi);
-
-extern int mt6360_pmu_irq_register(struct mt6360_pmu_info *mpi);
-extern void mt6360_pmu_irq_unregister(struct mt6360_pmu_info *mpi);
-extern int mt6360_pmu_irq_suspend(struct mt6360_pmu_info *mpi);
-extern int mt6360_pmu_irq_resume(struct mt6360_pmu_info *mpi);
-
-extern int mt6360_pmu_subdev_register(struct mt6360_pmu_info *mpi);
-extern void mt6360_pmu_subdev_unregister(struct mt6360_pmu_info *mpi);
 
 #endif /* __MT6360_PMU_H */

@@ -39,16 +39,15 @@
 /* switch USB config */
 #include <mt-plat/upmu_common.h>
 #include <mt-plat/mtk_boot.h>
+#include <linux/of.h>
+#include <linux/phy/phy.h>
+#include "agate_charger_init.h"
 
 #define MT6360_PMU_CHG_DRV_VERSION	"1.0.8_MTK"
 
-void __attribute__ ((weak)) Charger_Detect_Init(void)
-{
-}
-
-void __attribute__ ((weak)) Charger_Detect_Release(void)
-{
-}
+/* mt6360_pmu_i2c.c on 4.14, a module parameter there */
+bool dbg_log_en;
+module_param(dbg_log_en, bool, 0644);
 
 enum mt6360_adc_channel {
 	MT6360_ADC_VBUSDIV5,
@@ -90,7 +89,7 @@ struct mt6360_pmu_chg_info {
 	enum charger_type chg_type;
 	bool pwr_rdy;
 	bool bc12_en;
-#ifdef CONFIG_TCPC_CLASS
+#if IS_ENABLED(CONFIG_TCPC_CLASS)
 	bool tcpc_attach;
 #else
 	struct work_struct chgdet_work;
@@ -439,17 +438,53 @@ static int mt6360_psy_chg_type_changed(struct mt6360_pmu_chg_info *mpci)
 }
 #endif /* CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT */
 
+/*
+ * 4.14 switches D+/D- with Charger_Detect_Init()/Charger_Detect_Release() of
+ * the mtu3 PHY glue (RG_USB20_BC11_SW_EN of the USB2 PHY). The 6.12 MT6360
+ * charger sets the BC1.2 modes of the 6.12 MediaTek PHY through the
+ * usb2-phy of its node instead (DPDM_Switch_TO_CHG_upstream()).
+ */
+#define PHY_MODE_BC11_SET 1
+#define PHY_MODE_BC11_CLR 2
+
 static int mt6360_set_usbsw_state(struct mt6360_pmu_chg_info *mpci, int state)
 {
+	struct phy *phy;
+	int mode = (state == MT6360_USBSW_CHG) ? PHY_MODE_BC11_SET :
+						 PHY_MODE_BC11_CLR;
+
 	dev_dbg(mpci->dev, "%s: state = %d\n", __func__, state);
 
 	/* Switch D+D- to AP/MT6360 */
-	if (state == MT6360_USBSW_CHG)
-		Charger_Detect_Init();
-	else
-		Charger_Detect_Release();
+	phy = phy_get(mpci->dev, "usb2-phy");
+	if (IS_ERR_OR_NULL(phy)) {
+		dev_info(mpci->dev, "phy_get fail\n");
+		return 0;
+	}
+	if (phy_set_mode_ext(phy, PHY_MODE_USB_DEVICE, mode))
+		dev_info(mpci->dev, "phy_set_mode_ext fail\n");
+	phy_put(mpci->dev, phy);
 
 	return 0;
+}
+
+/*
+ * is_usb_rdy() of the 4.14 mtu3 driver; the 6.12 MediaTek USB driver marks
+ * its node "cdp-block" while it is not ready, which the 6.12 MT6360 charger
+ * reads through the usb phandle of its node.
+ */
+static bool mt6360_is_usb_rdy(struct device *dev)
+{
+	struct device_node *node;
+	bool ready = true;
+
+	node = of_parse_phandle(dev->of_node, "usb", 0);
+	if (node) {
+		ready = !of_property_read_bool(node, "cdp-block");
+		of_node_put(node);
+	}
+
+	return ready;
 }
 
 #ifndef CONFIG_MT6360_DCDTOUT_SUPPORT
@@ -480,7 +515,7 @@ static int __mt6360_enable_usbchgen(struct mt6360_pmu_chg_info *mpci, bool en)
 {
 	int i, ret = 0;
 	const int max_wait_cnt = 200;
-#ifndef CONFIG_TCPC_CLASS
+#if !IS_ENABLED(CONFIG_TCPC_CLASS)
 	bool pwr_rdy = false;
 #endif /* !CONFIG_TCPC_CLASS */
 	enum mt6360_usbsw_state usbsw =
@@ -498,10 +533,10 @@ static int __mt6360_enable_usbchgen(struct mt6360_pmu_chg_info *mpci, bool en)
 #endif /* CONFIG_MT6360_DCDTOUT_SUPPORT */
 		/* Workaround for CDP port */
 		for (i = 0; i < max_wait_cnt; i++) {
-			if (is_usb_rdy())
+			if (mt6360_is_usb_rdy(mpci->dev))
 				break;
 			dev_dbg(mpci->dev, "%s: CDP block\n", __func__);
-#ifndef CONFIG_TCPC_CLASS
+#if !IS_ENABLED(CONFIG_TCPC_CLASS)
 			/* Check vbus */
 			ret = mt6360_get_chrdet_ext_stat(mpci, &pwr_rdy);
 			if (ret < 0) {
@@ -553,12 +588,13 @@ static int mt6360_chgdet_pre_process(struct mt6360_pmu_chg_info *mpci)
 	int ret = 0;
 	bool attach = false;
 
-#ifdef CONFIG_TCPC_CLASS
+#if IS_ENABLED(CONFIG_TCPC_CLASS)
 	attach = mpci->tcpc_attach;
 #else
 	attach = mpci->pwr_rdy;
 #endif /* CONFIG_TCPC_CLASS */
-	if (attach && is_meta_mode()) {
+	/* is_meta_mode() of the 4.14 boot driver */
+	if (attach && get_boot_mode() == META_BOOT) {
 		/* Skip charger type detection to speed up meta boot.*/
 		dev_notice(mpci->dev, "%s: force Standard USB Host in meta\n",
 			   __func__);
@@ -579,7 +615,7 @@ static int mt6360_chgdet_post_process(struct mt6360_pmu_chg_info *mpci)
 	bool attach = false, inform_psy = true;
 	u8 usb_status = CHARGER_UNKNOWN;
 
-#ifdef CONFIG_TCPC_CLASS
+#if IS_ENABLED(CONFIG_TCPC_CLASS)
 	attach = mpci->tcpc_attach;
 #else
 	attach = mpci->pwr_rdy;
@@ -851,7 +887,7 @@ static int mt6360_toggle_aicc(struct mt6360_pmu_chg_info *mpci)
 
 	mutex_lock(&mpci->mpi->io_lock);
 	/* read aicc */
-	ret = i2c_smbus_read_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_read(mpci->mpi,
 					       MT6360_PMU_CHG_CTRL14, 1, &data);
 	if (ret < 0) {
 		dev_err(mpci->dev, "%s: read aicc fail\n", __func__);
@@ -859,7 +895,7 @@ static int mt6360_toggle_aicc(struct mt6360_pmu_chg_info *mpci)
 	}
 	/* aicc off */
 	data &= ~MT6360_MASK_RG_EN_AICC;
-	ret = i2c_smbus_read_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_read(mpci->mpi,
 					       MT6360_PMU_CHG_CTRL14, 1, &data);
 	if (ret < 0) {
 		dev_err(mpci->dev, "%s: aicc off fail\n", __func__);
@@ -867,7 +903,7 @@ static int mt6360_toggle_aicc(struct mt6360_pmu_chg_info *mpci)
 	}
 	/* aicc on */
 	data |= MT6360_MASK_RG_EN_AICC;
-	ret = i2c_smbus_read_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_read(mpci->mpi,
 					       MT6360_PMU_CHG_CTRL14, 1, &data);
 	if (ret < 0)
 		dev_err(mpci->dev, "%s: aicc on fail\n", __func__);
@@ -1490,7 +1526,7 @@ out:
 static int mt6360_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 {
 	int ret = 0;
-#if defined(CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT) && defined(CONFIG_TCPC_CLASS)
+#if defined(CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT) && IS_ENABLED(CONFIG_TCPC_CLASS)
 	struct mt6360_pmu_chg_info *mpci = charger_get_data(chg_dev);
 	dev_dbg(mpci->dev, "%s\n", __func__);
 	mutex_lock(&mpci->chgdet_lock);
@@ -1543,7 +1579,16 @@ static int mt6360_get_adc(struct charger_device *chg_dev, enum adc_channel chan,
 	default:
 		return -ENOTSUPP;
 	}
-	ret = iio_read_channel_processed(mpci->channels[channel], min);
+	/*
+	 * The 6.12 MT6360 ADC scales like the 4.14 one, except for TEMP_JC:
+	 * 4.14 gives (code * 105 - 8000) / 100, 6.12 (code - 80) * 105 / 100.
+	 */
+	if (channel == MT6360_ADC_TEMP_JC) {
+		ret = iio_read_channel_raw(mpci->channels[channel], min);
+		if (ret >= 0)
+			*min = (*min * 105 - 8000) / 100;
+	} else
+		ret = iio_read_channel_processed(mpci->channels[channel], min);
 	if (ret < 0) {
 		dev_dbg(mpci->dev, "%s: fail(%d)\n", __func__, ret);
 		return ret;
@@ -2209,7 +2254,7 @@ static irqreturn_t mt6360_pmu_chrdet_ext_evt_handler(int irq, void *data)
 		goto out;
 	mpci->pwr_rdy = pwr_rdy;
 #ifdef CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT
-#ifndef CONFIG_TCPC_CLASS
+#if !IS_ENABLED(CONFIG_TCPC_CLASS)
 	mutex_lock(&mpci->chgdet_lock);
 	(pwr_rdy ? mt6360_chgdet_pre_process :
 		   mt6360_chgdet_post_process)(mpci);
@@ -2252,7 +2297,8 @@ static struct mt6360_pmu_irq_desc mt6360_pmu_chg_irq_desc[] = {
 	MT6360_PMU_IRQDESC(bst_batuvi),
 	MT6360_PMU_IRQDESC(bst_vbusovi),
 	MT6360_PMU_IRQDESC(bst_olpi),
-	MT6360_PMU_IRQDESC(attachi),
+	/* attach_i in the 6.12 MFD */
+	{"attach_i", mt6360_pmu_attachi_handler, -1},
 	MT6360_PMU_IRQDESC(detachi),
 	MT6360_PMU_IRQDESC(hvdcp_det),
 	MT6360_PMU_IRQDESC(chgdeti),
@@ -2290,7 +2336,8 @@ static void mt6360_pmu_chg_irq_register(struct platform_device *pdev)
 		irq_desc = mt6360_pmu_chg_irq_desc + i;
 		if (unlikely(!irq_desc->name))
 			continue;
-		ret = platform_get_irq_byname(pdev, irq_desc->name);
+		/* 4.14 skips the ones its node does not name, without a word */
+		ret = platform_get_irq_byname_optional(pdev, irq_desc->name);
 		if (ret < 0)
 			continue;
 		irq_desc->irq = ret;
@@ -2312,7 +2359,7 @@ static int mt6360_toggle_cfo(struct mt6360_pmu_chg_info *mpci)
 
 	mutex_lock(&mpci->mpi->io_lock);
 	/* check if strobe mode */
-	ret = i2c_smbus_read_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_read(mpci->mpi,
 						  MT6360_PMU_FLED_EN, 1, &data);
 	if (ret < 0) {
 		dev_err(mpci->dev, "%s: read cfo fail\n", __func__);
@@ -2323,7 +2370,7 @@ static int mt6360_toggle_cfo(struct mt6360_pmu_chg_info *mpci)
 		goto out;
 	}
 	/* read data */
-	ret = i2c_smbus_read_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_read(mpci->mpi,
 						MT6360_PMU_CHG_CTRL2, 1, &data);
 	if (ret < 0) {
 		dev_err(mpci->dev, "%s: read cfo fail\n", __func__);
@@ -2331,7 +2378,7 @@ static int mt6360_toggle_cfo(struct mt6360_pmu_chg_info *mpci)
 	}
 	/* cfo off */
 	data &= ~MT6360_MASK_CFO_EN;
-	ret = i2c_smbus_write_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_write(mpci->mpi,
 						MT6360_PMU_CHG_CTRL2, 1, &data);
 	if (ret < 0) {
 		dev_err(mpci->dev, "%s: clear cfo fail\n", __func__);
@@ -2339,7 +2386,7 @@ static int mt6360_toggle_cfo(struct mt6360_pmu_chg_info *mpci)
 	}
 	/* cfo on */
 	data |= MT6360_MASK_CFO_EN;
-	ret = i2c_smbus_write_i2c_block_data(mpci->mpi->i2c,
+	ret = mt6360_pmu_reg_block_write(mpci->mpi,
 						MT6360_PMU_CHG_CTRL2, 1, &data);
 	if (ret < 0)
 		dev_err(mpci->dev, "%s: set cfo fail\n", __func__);
@@ -2405,7 +2452,7 @@ static void mt6360_trigger_pep_work_handler(struct work_struct *work)
 }
 
 #if defined(CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT)\
-&& !defined(CONFIG_TCPC_CLASS)
+&& !IS_ENABLED(CONFIG_TCPC_CLASS)
 static void mt6360_chgdet_work_handler(struct work_struct *work)
 {
 	int ret = 0;
@@ -2620,8 +2667,9 @@ static int mt6360_chg_init_setting(struct mt6360_pmu_chg_info *mpci)
 	}
 
 	/* K16U add: close mt6360 QONB pwrkey reset*/
-	if (strnstr(saved_command_line, "pissarropro", strlen(saved_command_line)) ||
-		strnstr(saved_command_line, "pissarroinpro", strlen(saved_command_line))) {
+	/* saved_command_line is not exported: the bootargs (chg_get_cmd()) */
+	if (strnstr(chg_get_cmd(), "pissarropro", strlen(chg_get_cmd())) ||
+		strnstr(chg_get_cmd(), "pissarroinpro", strlen(chg_get_cmd()))) {
 		ret = mt6360_pmu_reg_set_bits(mpci->mpi, MT6360_PMU_CHG_PUMP, 0x80);
 		if (ret < 0)
 			dev_err(mpci->dev,  "%s: close QON Failed!\n", __func__);
@@ -2648,13 +2696,13 @@ static int mt6360_set_shipping_mode(struct mt6360_pmu_chg_info *mpci)
 	dev_dbg(mpci->dev, "%s\n", __func__);
 	mutex_lock(&mpi->io_lock);
 	/* disable shipping mode rst */
-	ret = i2c_smbus_read_i2c_block_data(mpi->i2c,
+	ret = mt6360_pmu_reg_block_read(mpi,
 					    MT6360_PMU_CORE_CTRL2, 1, &data);
 	if (ret < 0)
 		goto out;
 	data |= MT6360_MASK_SHIP_RST_DIS;
 	dev_dbg(mpci->dev, "%s: reg[0x06] = 0x%02x\n", __func__, data);
-	ret = i2c_smbus_write_i2c_block_data(mpi->i2c,
+	ret = mt6360_pmu_reg_block_write(mpi,
 					     MT6360_PMU_CORE_CTRL2, 1, &data);
 	if (ret < 0) {
 		dev_err(mpci->dev,
@@ -2664,7 +2712,7 @@ static int mt6360_set_shipping_mode(struct mt6360_pmu_chg_info *mpci)
 
 	data = 0x80;
 	/* enter shipping mode and disable cfo_en/chg_en */
-	ret = i2c_smbus_write_i2c_block_data(mpi->i2c,
+	ret = mt6360_pmu_reg_block_write(mpi,
 					     MT6360_PMU_CHG_CTRL2, 1, &data);
 	if (ret < 0)
 		dev_err(mpci->dev,
@@ -2750,7 +2798,24 @@ static int mt6360_pmu_chg_probe(struct platform_device *pdev)
 	if (!mpci)
 		return -ENOMEM;
 	mpci->dev = &pdev->dev;
-	mpci->mpi = dev_get_drvdata(pdev->dev.parent);
+	/* the 4.14 MFD hands its info over; build it from the 6.12 MFD */
+	mpci->mpi = devm_kzalloc(&pdev->dev, sizeof(*mpci->mpi), GFP_KERNEL);
+	if (!mpci->mpi)
+		return -ENOMEM;
+	mpci->mpi->dev = pdev->dev.parent;
+	mpci->mpi->regmap = dev_get_regmap(pdev->dev.parent, NULL);
+	if (!mpci->mpi->regmap) {
+		dev_err(&pdev->dev, "no MT6360 regmap\n");
+		return -ENODEV;
+	}
+	mutex_init(&mpci->mpi->io_lock);
+	/* mt6360_pmu_chip_id_check() of the 4.14 MFD */
+	ret = mt6360_pmu_reg_read(mpci->mpi, MT6360_PMU_DEV_INFO);
+	if (ret < 0)
+		return ret;
+	if (((u32)ret & 0xf0) != 0x50)
+		return -ENODEV;
+	mpci->mpi->chip_rev = (u32)ret & 0x0f;
 	mpci->hidden_mode_cnt = 0;
 	mutex_init(&mpci->hidden_mode_lock);
 	mutex_init(&mpci->pe_lock);
@@ -2765,7 +2830,7 @@ static int mt6360_pmu_chg_probe(struct platform_device *pdev)
 	mpci->chg_type = CHARGER_UNKNOWN;
 	g_mpci = mpci;
 #if defined(CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT)\
-&& !defined(CONFIG_TCPC_CLASS)
+&& !IS_ENABLED(CONFIG_TCPC_CLASS)
 	INIT_WORK(&mpci->chgdet_work, mt6360_chgdet_work_handler);
 #endif /* CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT && !CONFIG_TCPC_CLASS */
 	init_completion(&mpci->aicc_done);
@@ -2846,7 +2911,7 @@ static int mt6360_pmu_chg_probe(struct platform_device *pdev)
 					   BATTERY_OC_PRIO_CHARGER);
 	/* Schedule work for microB's BC1.2 */
 #if defined(CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT)\
-&& !defined(CONFIG_TCPC_CLASS)
+&& !IS_ENABLED(CONFIG_TCPC_CLASS)
 	schedule_work(&mpci->chgdet_work);
 #endif /* CONFIG_MT6360_PMU_CHARGER_TYPE_DETECT && !CONFIG_TCPC_CLASS */
 	dev_dbg(&pdev->dev, "%s: successfully probed\n", __func__);
@@ -2864,7 +2929,7 @@ err_mutex_init:
 	return ret;
 }
 
-static int mt6360_pmu_chg_remove(struct platform_device *pdev)
+static void mt6360_pmu_chg_remove(struct platform_device *pdev)
 {
 	struct mt6360_pmu_chg_info *mpci = platform_get_drvdata(pdev);
 
@@ -2883,7 +2948,6 @@ static int mt6360_pmu_chg_remove(struct platform_device *pdev)
 	mutex_destroy(&mpci->aicr_lock);
 	mutex_destroy(&mpci->pe_lock);
 	mutex_destroy(&mpci->hidden_mode_lock);
-	return 0;
 }
 
 static int __maybe_unused mt6360_pmu_chg_suspend(struct device *dev)
@@ -2901,6 +2965,8 @@ static SIMPLE_DEV_PM_OPS(mt6360_pmu_chg_pm_ops,
 
 static const struct of_device_id __maybe_unused mt6360_pmu_chg_of_id[] = {
 	{ .compatible = "mediatek,mt6360_pmu_chg", },
+	/* the charger node of the 6.12 MT6360 MFD */
+	{ .compatible = "mediatek,mt6360-chg", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, mt6360_pmu_chg_of_id);
@@ -2922,7 +2988,11 @@ static struct platform_driver mt6360_pmu_chg_driver = {
 	.remove = mt6360_pmu_chg_remove,
 	.id_table = mt6360_pmu_chg_id,
 };
-module_platform_driver(mt6360_pmu_chg_driver);
+/* module_platform_driver() on 4.14; registered from agate_charger_init.c */
+int __init mt6360_pmu_chg_init(void)
+{
+	return platform_driver_register(&mt6360_pmu_chg_driver);
+}
 
 MODULE_AUTHOR("CY_Huang <cy_huang@richtek.com>");
 MODULE_DESCRIPTION("MT6360 PMU CHG Driver");

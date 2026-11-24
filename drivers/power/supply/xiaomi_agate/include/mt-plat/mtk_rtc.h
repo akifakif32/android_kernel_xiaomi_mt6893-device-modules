@@ -78,10 +78,18 @@ extern bool crystal_exist_status(void);
 #define rtc_mark_kpoc()                 ({ 0; })
 #define rtc_mark_fast()		        ({ 0; })
 #define rtc_read_pwron_alarm(alm)	({ 0; })
+#if IS_ENABLED(CONFIG_AGATE_CHARGER)
+/* agate on 6.12: through the RTC nvmem cells, see pmic/mtk_pmic_api.c */
+extern int get_rtc_spare_fg_value(void);
+extern int set_rtc_spare_fg_value(int val);
+extern int get_rtc_spare0_fg_value(void);
+extern int set_rtc_spare0_fg_value(int val);
+#else
 #define get_rtc_spare_fg_value()	({ 0; })
 #define set_rtc_spare_fg_value(val)	({ 0; })
 #define get_rtc_spare0_fg_value()		({ 0; })
 #define set_rtc_spare0_fg_value(val)	({ 0; })
+#endif
 #define crystal_exist_status()		({ 0; })
 #endif/*ifdef CONFIG_MTK_RTC*/
 void __attribute__((weak)) rtc_clock_enable(int enable)

@@ -17,7 +17,7 @@
 struct gtimer {
 	char *name;
 	struct device *dev;
-	struct timespec endtime;
+	struct timespec64 endtime;
 	int interval;
 
 	int (*callback)(struct gtimer *gt);

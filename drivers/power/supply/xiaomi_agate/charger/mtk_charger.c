@@ -47,6 +47,7 @@
 #include <linux/types.h>
 #include <linux/wait.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/fs.h>
 #include <linux/sched.h>
 #include <linux/poll.h>
@@ -61,6 +62,7 @@
 #include <linux/scatterlist.h>
 #include <linux/suspend.h>
 #include <linux/of.h>
+#include <asm/setup.h>	/* COMMAND_LINE_SIZE */
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 #include <linux/reboot.h>
@@ -71,6 +73,7 @@
 #include <pmic.h>
 #include <mtk_gauge_time_service.h>
 
+#include "agate_charger_init.h"
 #include "mtk_charger_intf.h"
 #include "mtk_charger_init.h"
 
@@ -301,8 +304,8 @@ void _wake_up_charger(struct charger_manager *info)
 		return;
 
 	spin_lock_irqsave(&info->slock, flags);
-	if (!info->charger_wakelock.active)
-		__pm_stay_awake(&info->charger_wakelock);
+	if (!info->charger_wakelock->active)
+		__pm_stay_awake(info->charger_wakelock);
 	spin_unlock_irqrestore(&info->slock, flags);
 	info->charger_thread_timeout = true;
 	wake_up(&info->wait_que);
@@ -1457,7 +1460,7 @@ void charger_ftm_init(void)
 	}
 
 	charger_major = MAJOR(charger_devno);
-	charger_class = class_create(THIS_MODULE, CHARGER_DEVNAME);
+	charger_class = class_create(CHARGER_DEVNAME);
 	if (IS_ERR(charger_class)) {
 		chr_err("[%s] class_create failed\n", __func__);
 		goto free_cdev;
@@ -1482,6 +1485,35 @@ unregister:
 }
 /* factory mode end */
 
+/*
+ * saved_command_line is not exported; as a module the 6.12 MediaTek charger
+ * reads the command line from the bootargs of /chosen (chg_get_cmd()).
+ */
+static char __chg_cmdline[COMMAND_LINE_SIZE];
+static char *chg_cmdline = __chg_cmdline;
+
+const char *chg_get_cmd(void)
+{
+	struct device_node *of_chosen = NULL;
+	char *bootargs = NULL;
+
+	if (__chg_cmdline[0] != 0)
+		return chg_cmdline;
+
+	of_chosen = of_find_node_by_path("/chosen");
+	if (of_chosen) {
+		bootargs = (char *)of_get_property(
+					of_chosen, "bootargs", NULL);
+		if (!bootargs)
+			pr_err("%s: failed to get bootargs\n", __func__);
+		else
+			strscpy(__chg_cmdline, bootargs, sizeof(__chg_cmdline));
+	} else
+		pr_err("%s: failed to get /chosen\n", __func__);
+
+	return chg_cmdline;
+}
+
 void mtk_charger_get_atm_mode(struct charger_manager *info)
 {
 	char atm_str[64] = {0};
@@ -1491,7 +1523,7 @@ void mtk_charger_get_atm_mode(struct charger_manager *info)
 
 	info->atm_enabled = false;
 
-	ptr = strstr(saved_command_line, keyword);
+	ptr = strstr(chg_get_cmd(), keyword);
 	if (ptr != 0) {
 		ptr_e = strstr(ptr, " ");
 		if (ptr_e == NULL)
@@ -2917,7 +2949,7 @@ static void kpoc_power_off_check(struct charger_manager *info)
 static int charger_pm_event(struct notifier_block *notifier,
 			unsigned long pm_event, void *unused)
 {
-	struct timespec now;
+	struct timespec64 now;
 
 	switch (pm_event) {
 	case PM_SUSPEND_PREPARE:
@@ -2927,9 +2959,9 @@ static int charger_pm_event(struct notifier_block *notifier,
 	case PM_POST_SUSPEND:
 		pinfo->is_suspend = false;
 		chr_debug("%s: enter PM_POST_SUSPEND\n", __func__);
-		get_monotonic_boottime(&now);
+		ktime_get_boottime_ts64(&now);
 
-		if (timespec_compare(&now, &pinfo->endtime) >= 0 &&
+		if (timespec64_compare(&now, &pinfo->endtime) >= 0 &&
 			pinfo->endtime.tv_sec != 0 &&
 			pinfo->endtime.tv_nsec != 0) {
 			chr_err("%s: alarm timeout, wake up charger\n",
@@ -2964,8 +2996,8 @@ static enum alarmtimer_restart
 	} else {
 		chr_err("%s: alarm timer timeout\n", __func__);
 		spin_lock_irqsave(&info->slock, flags);
-		if (!info->charger_wakelock.active)
-			__pm_stay_awake(&info->charger_wakelock);
+		if (!info->charger_wakelock->active)
+			__pm_stay_awake(info->charger_wakelock);
 		spin_unlock_irqrestore(&info->slock, flags);
 	}
 
@@ -2974,7 +3006,7 @@ static enum alarmtimer_restart
 
 static void mtk_charger_start_timer(struct charger_manager *info)
 {
-	struct timespec time, time_now;
+	struct timespec64 time, time_now;
 	ktime_t ktime;
 	int ret = 0;
 
@@ -2985,10 +3017,10 @@ static void mtk_charger_start_timer(struct charger_manager *info)
 		return;
 	}
 
-	get_monotonic_boottime(&time_now);
+	ktime_get_boottime_ts64(&time_now);
 	time.tv_sec = info->polling_interval;
 	time.tv_nsec = 0;
-	info->endtime = timespec_add(time_now, time);
+	info->endtime = timespec64_add(time_now, time);
 
 	ktime = ktime_set(info->endtime.tv_sec, info->endtime.tv_nsec);
 
@@ -3022,8 +3054,8 @@ static int charger_routine_thread(void *arg)
 
 		mutex_lock(&info->charger_lock);
 		spin_lock_irqsave(&info->slock, flags);
-		if (!info->charger_wakelock.active)
-			__pm_stay_awake(&info->charger_wakelock);
+		if (!info->charger_wakelock->active)
+			__pm_stay_awake(info->charger_wakelock);
 		spin_unlock_irqrestore(&info->slock, flags);
 
 		info->charger_thread_timeout = false;
@@ -3064,7 +3096,7 @@ static int charger_routine_thread(void *arg)
 			chr_debug("disable charging\n");
 
 		spin_lock_irqsave(&info->slock, flags);
-		__pm_relax(&info->charger_wakelock);
+		__pm_relax(info->charger_wakelock);
 		spin_unlock_irqrestore(&info->slock, flags);
 		chr_debug("%s end , %d\n",
 			__func__, info->charger_thread_timeout);
@@ -4711,7 +4743,7 @@ static ssize_t mtk_chg_current_cmd_write(struct file *file,
 	char desc[32] = {0};
 	int current_unlimited = 0;
 	int cmd_discharging = 0;
-	struct charger_manager *info = PDE_DATA(file_inode(file));
+	struct charger_manager *info = pde_data(file_inode(file));
 
 	if (!info)
 		return -EINVAL;
@@ -4774,7 +4806,7 @@ static ssize_t mtk_chg_en_power_path_write(struct file *file,
 	int len = 0, ret = 0;
 	char desc[32] = {0};
 	unsigned int enable = 0;
-	struct charger_manager *info = PDE_DATA(file_inode(file));
+	struct charger_manager *info = pde_data(file_inode(file));
 
 	if (!info)
 		return -EINVAL;
@@ -4822,7 +4854,7 @@ static ssize_t mtk_chg_en_safety_timer_write(struct file *file,
 	int len = 0, ret = 0;
 	char desc[32] = {0};
 	unsigned int enable = 0;
-	struct charger_manager *info = PDE_DATA(file_inode(file));
+	struct charger_manager *info = pde_data(file_inode(file));
 
 	if (!info)
 		return -EINVAL;
@@ -4935,7 +4967,7 @@ _out:
 	return ret;
 }
 
-static void usbpd_mi_vdm_received_cb(struct tcp_ny_uvdm uvdm);
+static void usbpd_mi_vdm_received_cb(struct tcp_ny_cvdm uvdm);
 
 #define PD_HARD_RESET_MS	1300
 void notify_adapter_event(enum adapter_type type, enum adapter_event evt,
@@ -5057,7 +5089,7 @@ void notify_adapter_event(enum adapter_type type, enum adapter_event evt,
 			break;
 		case MTK_PD_UVDM:
 			mutex_lock(&pinfo->charger_pd_lock);
-			usbpd_mi_vdm_received_cb(*(struct tcp_ny_uvdm *)val);
+			usbpd_mi_vdm_received_cb(*(struct tcp_ny_cvdm *)val);
 			mutex_unlock(&pinfo->charger_pd_lock);
 			break;
 		};
@@ -5065,7 +5097,7 @@ void notify_adapter_event(enum adapter_type type, enum adapter_event evt,
 	mtk_pe50_notifier_call(pinfo, MTK_PE50_NOTISRC_TCP, evt, val);
 }
 
-static void usbpd_mi_vdm_received_cb(struct tcp_ny_uvdm uvdm)
+static void usbpd_mi_vdm_received_cb(struct tcp_ny_cvdm uvdm)
 {
 	int i, cmd;
 /* 	int ret = -1;
@@ -5075,26 +5107,27 @@ static void usbpd_mi_vdm_received_cb(struct tcp_ny_uvdm uvdm)
 
 	usb_psy = power_supply_get_by_name("usb");
 */
-	if (uvdm.uvdm_svid != USB_PD_MI_SVID)
+	/* SVID of the VDM header (PD_VDO_VID in the TCPC) */
+	if ((uvdm.data[0] >> 16) != USB_PD_MI_SVID)
 		return;
 
-	cmd = UVDM_HDR_CMD(uvdm.uvdm_data[0]);
+	cmd = UVDM_HDR_CMD(uvdm.data[0]);
 	pr_info("cmd = %d\n", cmd);
 
-	pr_info("uvdm.ack: %d, uvdm.uvdm_cnt: %d, uvdm.uvdm_svid: 0x%04x\n",
-			uvdm.ack, uvdm.uvdm_cnt, uvdm.uvdm_svid);
+	pr_info("uvdm.ack: %d, uvdm.cnt: %d, (uvdm.data[0] >> 16): 0x%04x\n",
+			uvdm.ack, uvdm.cnt, (uvdm.data[0] >> 16));
 
 	switch (cmd) {
 	case USBPD_UVDM_CHARGER_VERSION:
-		pinfo->pd_adapter->vdm_data.ta_version = uvdm.uvdm_data[1];
+		pinfo->pd_adapter->vdm_data.ta_version = uvdm.data[1];
 		pr_info("ta_version:%x\n", pinfo->pd_adapter->vdm_data.ta_version);
 		break;
 	case USBPD_UVDM_CHARGER_TEMP:
-		pinfo->pd_adapter->vdm_data.ta_temp = (uvdm.uvdm_data[1] & 0xFFFF) * 10;
+		pinfo->pd_adapter->vdm_data.ta_temp = (uvdm.data[1] & 0xFFFF) * 10;
 		pr_info("pinfo->pd_adapter->vdm_data.ta_temp:%d\n", pinfo->pd_adapter->vdm_data.ta_temp);
 		break;
 	case USBPD_UVDM_CHARGER_VOLTAGE:
-		pinfo->pd_adapter->vdm_data.ta_voltage = (uvdm.uvdm_data[1] & 0xFFFF) * 10;
+		pinfo->pd_adapter->vdm_data.ta_voltage = (uvdm.data[1] & 0xFFFF) * 10;
 		pinfo->pd_adapter->vdm_data.ta_voltage *= 1000; /*V->mV*/
 		pr_info("ta_voltage:%d\n", pinfo->pd_adapter->vdm_data.ta_voltage);
 /*
@@ -5123,18 +5156,18 @@ static void usbpd_mi_vdm_received_cb(struct tcp_ny_uvdm uvdm)
 		break;
 	case USBPD_UVDM_SESSION_SEED:
 		for (i = 0; i < USBPD_UVDM_SS_LEN; i++) {
-			pinfo->pd_adapter->vdm_data.s_secert[i] = uvdm.uvdm_data[i+1];
-			pr_info("usbpd s_secert uvdm.uvdm_data[%d]=0x%x", i+1, uvdm.uvdm_data[i+1]);
+			pinfo->pd_adapter->vdm_data.s_secert[i] = uvdm.data[i+1];
+			pr_info("usbpd s_secert uvdm.data[%d]=0x%x", i+1, uvdm.data[i+1]);
 		}
 		break;
 	case USBPD_UVDM_AUTHENTICATION:
 		for (i = 0; i < USBPD_UVDM_SS_LEN; i++) {
-			pinfo->pd_adapter->vdm_data.digest[i] = uvdm.uvdm_data[i+1];
-			pr_info("usbpd digest[%d]=0x%x", i+1, uvdm.uvdm_data[i+1]);
+			pinfo->pd_adapter->vdm_data.digest[i] = uvdm.data[i+1];
+			pr_info("usbpd digest[%d]=0x%x", i+1, uvdm.data[i+1]);
 		}
 		break;
 	case USBPD_UVDM_REVERSE_AUTHEN:
-		pinfo->pd_adapter->vdm_data.reauth = (uvdm.uvdm_data[1] & 0xFFFF);
+		pinfo->pd_adapter->vdm_data.reauth = (uvdm.data[1] & 0xFFFF);
 		break;
 	default:
 		break;
@@ -5194,11 +5227,12 @@ static int proc_dump_log_open(struct inode *inode, struct file *file)
 	return single_open(file, proc_dump_log_show, NULL);
 }
 
-static const struct file_operations charger_dump_log_proc_fops = {
-	.open = proc_dump_log_open,
-	.read = seq_read,
-	.llseek	= seq_lseek,
-	.write = proc_write,
+/* procfs entries take struct proc_ops since 5.6 */
+static const struct proc_ops charger_dump_log_proc_fops = {
+	.proc_open = proc_dump_log_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_write = proc_write,
 };
 
 void charger_debug_init(void)
@@ -6115,7 +6149,8 @@ static int mtk_charger_probe(struct platform_device *pdev)
 		info->enable_pp[i] = true;
 	}
 	atomic_set(&info->enable_kpoc_shdn, 1);
-	wakeup_source_init(&info->charger_wakelock, "charger suspend wakelock");
+	/* wakeup_source_init() is gone; register it like the stock one, without a device */
+	info->charger_wakelock = wakeup_source_register(NULL, "charger suspend wakelock");
 	spin_lock_init(&info->slock);
 
 	/* init thread */
@@ -6299,12 +6334,11 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_charger_remove(struct platform_device *dev)
+static void mtk_charger_remove(struct platform_device *dev)
 {
 	struct charger_manager *info = platform_get_drvdata(dev);
 
 	mtk_pe50_deinit(info);
-	return 0;
 }
 
 static void mtk_charger_shutdown(struct platform_device *dev)
@@ -6348,17 +6382,15 @@ static struct platform_driver charger_driver = {
 	},
 };
 
-static int __init mtk_charger_init(void)
+int __init mtk_charger_init(void)
 {
 	return platform_driver_register(&charger_driver);
 }
-late_initcall(mtk_charger_init);
 
-static void __exit mtk_charger_exit(void)
+static void __exit __maybe_unused mtk_charger_exit(void)
 {
 	platform_driver_unregister(&charger_driver);
 }
-module_exit(mtk_charger_exit);
 
 
 MODULE_AUTHOR("wy.chuang <wy.chuang@mediatek.com>");

@@ -25,6 +25,7 @@
 
 #include "mtk_gauge_class.h"
 #include "mtk_battery_internal.h"
+#include "agate_charger_init.h"
 
 static struct class *gauge_class;
 
@@ -74,6 +75,14 @@ static int gauge_resume(struct device *dev)
 
 	return ret;
 }
+
+/* struct class has no suspend/resume callbacks in 6.12 */
+static int gauge_pm_suspend(struct device *dev)
+{
+	return gauge_suspend(dev, PMSG_SUSPEND);
+}
+
+static SIMPLE_DEV_PM_OPS(gauge_pm_ops, gauge_pm_suspend, gauge_resume);
 
 int gauge_dev_initial(struct gauge_device *gauge_dev)
 {
@@ -1039,27 +1048,24 @@ struct gauge_device *get_gauge_by_name(const char *name)
 }
 EXPORT_SYMBOL(get_gauge_by_name);
 
-static void __exit gauge_class_exit(void)
+static void __exit __maybe_unused gauge_class_exit(void)
 {
 	class_destroy(gauge_class);
 }
 
-static int __init gauge_class_init(void)
+int __init gauge_class_init(void)
 {
-	gauge_class = class_create(THIS_MODULE, "gauge");
+	gauge_class = class_create("gauge");
 	if (IS_ERR(gauge_class)) {
 		pr_notice("Unable to create gauge class; errno = %ld\n",
 			PTR_ERR(gauge_class));
 		return PTR_ERR(gauge_class);
 	}
 	gauge_class->dev_groups = gauge_groups;
-	gauge_class->suspend = gauge_suspend;
-	gauge_class->resume = gauge_resume;
+	gauge_class->pm = &gauge_pm_ops;
 	return 0;
 }
 
-subsys_initcall(gauge_class_init);
-module_exit(gauge_class_exit);
 
 MODULE_DESCRIPTION("Gauge Class Device");
 MODULE_AUTHOR("wy.chuang <wy.chuang@mediatek.com>");

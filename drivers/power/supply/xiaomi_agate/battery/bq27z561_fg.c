@@ -34,9 +34,11 @@
 #include <mt-plat/charger_class.h>
 
 #include <linux/power/mtk_charger_intf_mi.h>
-#include "../charger_agate/mtk_charger_init.h"
-#include "../charger_agate/mtk_charger_intf.h"
+/* ../charger_agate/ in 4.14, charger/ here (include path) */
+#include "mtk_charger_init.h"
+#include "mtk_charger_intf.h"
 #include "mtk_battery_internal.h"
+#include "agate_charger_init.h"
 
 extern struct battery_data battery_main;
 extern void battery_update(struct battery_data *bat_data);
@@ -52,6 +54,13 @@ enum print_reason {
 
 #define FCC_FG_BAT_VERIFY_VOTER		"FCC_FG_BAT_VERIFY_VOTER"
 #define FCCMAIN_FG_CHARGE_FULL_VOTER	"FCCMAIN_FG_CHARGE_FULL_VOTER"
+
+/*
+ * Built in on 4.14, where this is bq27z561_fg.debug_mask; keep that name in the
+ * stack module, which has more than one debug_mask.
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "bq27z561_fg."
 
 static int debug_mask = PR_OEM;
 module_param_named(
@@ -252,7 +261,7 @@ struct bq_fg_chip {
 	struct power_supply *usb_psy;
 	struct power_supply *batt_psy;
 	struct power_supply_desc fg_psy_d;
-	struct timeval suspend_time;
+	struct timespec64 suspend_time;
 
 	u8 digest[BATTERY_DIGEST_LEN];
 	u8 digest_120w[BATTERY_DIGEST_LEN_120W];
@@ -2490,13 +2499,13 @@ out:
 	return 0;
 }
 
-static int calc_suspend_time(struct timeval *time_start, int *delta_time)
+static int calc_suspend_time(struct timespec64 *time_start, int *delta_time)
 {
-	struct timeval time_now;
+	struct timespec64 time_now;
 
 	*delta_time = 0;
 
-	do_gettimeofday(&time_now);
+	ktime_get_real_ts64(&time_now);
 	*delta_time = (time_now.tv_sec - time_start->tv_sec);
 	if (*delta_time < 0)
 		*delta_time = 0;
@@ -2973,9 +2982,9 @@ static struct regmap_config i2c_bq27z561_regmap_config = {
 	.max_register  = 0xFFFF,
 };
 
-static int bq_fg_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int bq_fg_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	int ret;
 	struct bq_fg_chip *bq;
 	u8 *regs;
@@ -3068,7 +3077,7 @@ static int bq_fg_suspend(struct device *dev)
 
 	cancel_delayed_work_sync(&bq->monitor_work);
 	bq->skip_reads = true;
-	do_gettimeofday(&bq->suspend_time);
+	ktime_get_real_ts64(&bq->suspend_time);
 
 	return 0;
 }
@@ -3094,7 +3103,7 @@ static int bq_fg_resume(struct device *dev)
 	return 0;
 }
 
-static int bq_fg_remove(struct i2c_client *client)
+static void bq_fg_remove(struct i2c_client *client)
 {
 	struct bq_fg_chip *bq = i2c_get_clientdata(client);
 
@@ -3104,9 +3113,6 @@ static int bq_fg_remove(struct i2c_client *client)
 	mutex_destroy(&bq->i2c_rw_lock);
 
 	sysfs_remove_group(&bq->dev->kobj, &fg_attr_group);
-
-	return 0;
-
 }
 
 static void bq_fg_shutdown(struct i2c_client *client)
@@ -3152,7 +3158,11 @@ static struct i2c_driver bq_fg_driver = {
 
 };
 
-module_i2c_driver(bq_fg_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init bq_fg_init(void)
+{
+	return i2c_add_driver(&bq_fg_driver);
+}
 
 MODULE_DESCRIPTION("TI BQ27Z561 Driver");
 MODULE_LICENSE("GPL v2");

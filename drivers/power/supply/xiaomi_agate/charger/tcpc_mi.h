@@ -14,7 +14,7 @@
 #ifndef __TCPC_MI_H
 #define __TCPC_MI_H
 
-#ifdef CONFIG_TCPC_CLASS
+#if IS_ENABLED(CONFIG_TCPC_CLASS)
 /* default config */
 
 /* #define CONFIG_TYPEC_USE_DIS_VBUS_CTRL */
@@ -105,7 +105,7 @@
 
 #define CONFIG_TCPC_NOTIFIER_LATE_SYNC
 
-#ifdef CONFIG_USB_POWER_DELIVERY
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 
 /* Experimental for CodeSize */
 #define CONFIG_USB_PD_DR_SWAP
@@ -393,7 +393,7 @@
  * TypeC Shield Protection
  **********************************************************/
 
-#ifdef CONFIG_MTK_TYPEC_WATER_DETECT
+#if IS_ENABLED(CONFIG_MTK_TYPEC_WATER_DETECT)
 #define CONFIG_WATER_DETECTION
 #endif /* CONFIG_MTK_TYPEC_WATER_DETECT */
 

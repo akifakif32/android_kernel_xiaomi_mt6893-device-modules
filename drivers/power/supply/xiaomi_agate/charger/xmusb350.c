@@ -46,6 +46,8 @@
 #include <linux/vmalloc.h>
 #include <linux/preempt.h>
 #include <linux/time.h>
+#include <linux/phy/phy.h>
+#include "agate_charger_init.h"
 
 #define xm35_info	pr_info
 #define xm35_dbg	pr_err//pr_debug
@@ -772,7 +774,7 @@ static void xmusb350_charger_type_det_work(struct work_struct *work)
 	int ret = 0;
 	int xmusb_type = QC35_UNKNOW, xmusb_err_stat = QC35_ERROR_NO, typec_mode = POWER_SUPPLY_TYPEC_NONE;
 	union power_supply_propval pval = {0,};
-	struct timespec time;
+	struct timespec64 time;
 	int recheck_time = 0;
 	bool ignore_tcpc_state = false;
 
@@ -787,7 +789,7 @@ static void xmusb350_charger_type_det_work(struct work_struct *work)
 	ret = power_supply_get_property(chip->usb_psy, POWER_SUPPLY_PROP_TYPEC_MODE, &pval);
 	typec_mode = pval.intval;
 	if (chip->tcpc_attach == false && typec_mode != POWER_SUPPLY_TYPEC_SINK_AUDIO_ADAPTER) {
-		get_monotonic_boottime(&time);
+		ktime_get_boottime_ts64(&time);
 		if (time.tv_sec > TCPC_ATTACH_FIRST_UPDATE_TIME_S) {
 			xm35_err("usb already plugout\n");
 			goto fail;
@@ -837,7 +839,7 @@ static void xmusb350_charger_type_det_work(struct work_struct *work)
 
 	// lock hvdcp detection when bootup for waiting PD status
 	if (xmusb_type == QC35_DCP || xmusb_type == QC35_HVDCP) {
-		get_monotonic_boottime(&time);
+		ktime_get_boottime_ts64(&time);
 		if (time.tv_sec < QC_WAIT_PD_CONN_TIME_S) {
 			xm35_err("boot_time %ld, wait pd update status\n", time.tv_sec);
 			if (chip->hvdcp_en)
@@ -1160,16 +1162,50 @@ static int xmusb350_psy_chg_type_changed(struct xmusb350_charger *chip)
 	return ret;
 }
 
+/*
+ * 4.14 switches D+/D- with Charger_Detect_Init()/Charger_Detect_Release() of
+ * the mtu3 PHY glue, which set and clear RG_USB20_BC11_SW_EN of the USB2
+ * PHY. The 6.12 MediaTek PHY does the same in its BC1.2 modes, which the
+ * 6.12 MediaTek charger drivers set through the usb2-phy of their node.
+ */
+#define PHY_MODE_BC11_SET 1
+#define PHY_MODE_BC11_CLR 2
+
+/*
+ * is_usb_rdy() of the 4.14 mtu3 driver: on 6.12 the USB driver drops the
+ * cdp-block property of its node once the gadget is up, which the 6.12
+ * MediaTek charger drivers read through the usb phandle of their node.
+ */
+static bool xmusb350_is_usb_rdy(struct device *dev)
+{
+	struct device_node *node;
+	bool ready = true;
+
+	node = of_parse_phandle(dev->of_node, "usb", 0);
+	if (node) {
+		ready = !of_property_read_bool(node, "cdp-block");
+		of_node_put(node);
+	}
+
+	return ready;
+}
+
 static int xmusb350_set_usbsw_state(struct xmusb350_charger *chip, int state)
 {
+	struct phy *phy;
+	int mode = (state == USBSW_CHG) ? PHY_MODE_BC11_SET : PHY_MODE_BC11_CLR;
+
 	xm35_log("%s: state = %s\n", __func__, state ? "usb" : "chg");
 
 	/* Switch D+D- to AP/xmusb350 */
-	if (state == USBSW_CHG) {
-		Charger_Detect_Init();
-	} else {
-		Charger_Detect_Release();
+	phy = phy_get(chip->dev, "usb2-phy");
+	if (IS_ERR_OR_NULL(phy)) {
+		xm35_err("failed to get usb2-phy\n");
+		return 0;
 	}
+	if (phy_set_mode_ext(phy, PHY_MODE_USB_DEVICE, mode))
+		xm35_err("failed to set phy ext mode\n");
+	phy_put(chip->dev, phy);
 
 	return 0;
 }
@@ -1203,7 +1239,7 @@ static int xmusb350_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 
 	if (en) {
 		for (i = 0; i < max_wait_cnt; i++) {
-			if (is_usb_rdy())
+			if (xmusb350_is_usb_rdy(chip->dev))
 				break;
 			pr_info("%s: is_usb_rdy is false\n", __func__);
 			if (!chip->tcpc_attach) {
@@ -2095,8 +2131,7 @@ err_pinctrl_lookup:
 	return ret;
 }
 
-static int xmusb350_charger_probe(struct i2c_client *client,
-			const struct i2c_device_id *id)
+static int xmusb350_charger_probe(struct i2c_client *client)
 {
 	int rc;
 	struct xmusb350_charger *chip;
@@ -2294,7 +2329,7 @@ err_mutex_init:
 	return rc;
 }
 
-static int xmusb350_charger_remove(struct i2c_client *client)
+static void xmusb350_charger_remove(struct i2c_client *client)
 {
 	struct xmusb350_charger *chip = i2c_get_clientdata(client);
 
@@ -2306,7 +2341,6 @@ static int xmusb350_charger_remove(struct i2c_client *client)
 	cancel_delayed_work_sync(&chip->charger_type_det_work);
 	cancel_delayed_work_sync(&chip->charger_type_recheck_work);
 
-	return 0;
 }
 
 static int xmusb350_suspend(struct device *dev)
@@ -2407,7 +2441,11 @@ static struct i2c_driver xmusb350_charger_driver = {
 	.shutdown	= xmusb350_charger_shutdown,
 };
 
-module_i2c_driver(xmusb350_charger_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init xmusb350_charger_init(void)
+{
+	return i2c_add_driver(&xmusb350_charger_driver);
+}
 
 MODULE_DESCRIPTION("xmusb350 Charger");
 MODULE_LICENSE("GPL v2");

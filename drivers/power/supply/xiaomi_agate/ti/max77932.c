@@ -29,6 +29,7 @@
 #include <linux/regmap.h>
 #include <linux/random.h>
 #include <linux/ktime.h>
+#include "agate_charger_init.h"
 
 enum print_reason {
 	PR_INTERRUPT    = BIT(0),
@@ -36,6 +37,13 @@ enum print_reason {
 	PR_OEM		= BIT(2),
 	PR_DEBUG	= BIT(3),
 };
+
+/*
+ * Built in on 4.14, where this is max77932.debug_mask; keep that name in the
+ * stack module, which has more than one debug_mask.
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "max77932."
 
 static int debug_mask = PR_OEM;
 
@@ -215,8 +223,7 @@ static int max77932_dump_reg(struct max77932_chip *max)
 	return rc;
 }
 
-static int max77932_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+static int max77932_probe(struct i2c_client *client)
 {
 
 	struct max77932_chip *max;
@@ -250,11 +257,9 @@ static int max77932_probe(struct i2c_client *client,
 	return 0;
 }
 
-static int max77932_remove(struct i2c_client *client)
+static void max77932_remove(struct i2c_client *client)
 {
 	//struct max77932_chip *max = i2c_get_clientdata(client);
-
-	return 0;
 }
 
 static void max77932_shutdown(struct i2c_client *client)
@@ -288,7 +293,11 @@ static struct i2c_driver max77932_driver = {
 
 };
 
-module_i2c_driver(max77932_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init max77932_init(void)
+{
+	return i2c_add_driver(&max77932_driver);
+}
 
 MODULE_DESCRIPTION("Mamim Max77932 Driver");
 MODULE_LICENSE("GPL v2");

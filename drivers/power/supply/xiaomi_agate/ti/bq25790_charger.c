@@ -40,10 +40,12 @@
 #include <linux/battery.h>
 #include <mt-plat/charger_class.h>
 
-#include "../mediatek/charger_agate/mtk_charger_intf.h"
+/* ../mediatek/charger_agate/ in 4.14, charger/ here (include path) */
+#include "mtk_charger_intf.h"
 #include "bq25790_reg.h"
 #include "bq25790.h"
 #include "bq25980_charger.h"
+#include "agate_charger_init.h"
 
 #define VOLT_UP	true
 #define VOLT_DOWN	false
@@ -54,6 +56,13 @@ enum print_reason {
 	PR_OEM          = BIT(2),
 	PR_DEBUG        = BIT(3),
 };
+
+/*
+ * Built in on 4.14, where this is bq25790_charger.debug_mask; keep that name in the
+ * stack module, which has more than one debug_mask.
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "bq25790_charger."
 
 static int debug_mask = PR_OEM;
 module_param_named(debug_mask, debug_mask, int, 0600);
@@ -2918,8 +2927,7 @@ static int bq25790_notifier_call(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
-static int bq25790_charger_probe(struct i2c_client *client,
-				 const struct i2c_device_id *id)
+static int bq25790_charger_probe(struct i2c_client *client)
 {
 	struct bq25790 *bq;
 
@@ -3085,7 +3093,7 @@ static int bq25790_resume(struct device *dev)
 
 	return 0;
 }
-static int bq25790_charger_remove(struct i2c_client *client)
+static void bq25790_charger_remove(struct i2c_client *client)
 {
 	struct bq25790 *bq = i2c_get_clientdata(client);
 
@@ -3099,8 +3107,6 @@ static int bq25790_charger_remove(struct i2c_client *client)
 
 	sysfs_remove_group(&bq->dev->kobj, &bq25790_attr_group);
 
-
-	return 0;
 }
 
 
@@ -3144,7 +3150,11 @@ static struct i2c_driver bq25790_charger_driver = {
 
 };
 
-module_i2c_driver(bq25790_charger_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init bq25790_charger_init(void)
+{
+	return i2c_add_driver(&bq25790_charger_driver);
+}
 
 MODULE_DESCRIPTION("TI bq25790 Charger Driver");
 MODULE_LICENSE("GPL v2");

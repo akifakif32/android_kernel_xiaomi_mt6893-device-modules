@@ -39,6 +39,7 @@
 #include <mt-plat/charger_class.h>
 
 #include "bq25970_reg.h"
+#include "agate_charger_init.h"
 /*#include "bq2597x.h"*/
 
 enum {
@@ -497,7 +498,6 @@ static int bq2597x_enable_wdt(struct bq2597x *bq, bool enable)
 				BQ2597X_WATCHDOG_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_wdt);
 
 static int bq2597x_set_wdt(struct bq2597x *bq, int ms)
 {
@@ -521,7 +521,6 @@ static int bq2597x_set_wdt(struct bq2597x *bq, int ms)
 				BQ2597X_WATCHDOG_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_wdt);
 
 static int bq2597x_enable_batovp(struct bq2597x *bq, bool enable)
 {
@@ -539,7 +538,6 @@ static int bq2597x_enable_batovp(struct bq2597x *bq, bool enable)
 				BQ2597X_BAT_OVP_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_batovp);
 
 static int bq2597x_set_batovp_th(struct bq2597x *bq, int threshold)
 {
@@ -563,7 +561,6 @@ static int bq2597x_set_batovp_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BAT_OVP_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_batovp_th);
 
 static int bq2597x_enable_batovp_alarm(struct bq2597x *bq, bool enable)
 {
@@ -581,7 +578,6 @@ static int bq2597x_enable_batovp_alarm(struct bq2597x *bq, bool enable)
 				BQ2597X_BAT_OVP_ALM_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_batovp_alarm);
 
 static int bq2597x_set_batovp_alarm_th(struct bq2597x *bq, int threshold)
 {
@@ -599,7 +595,6 @@ static int bq2597x_set_batovp_alarm_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BAT_OVP_ALM_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_batovp_alarm_th);
 
 static int bq2597x_enable_batocp(struct bq2597x *bq, bool enable)
 {
@@ -617,7 +612,6 @@ static int bq2597x_enable_batocp(struct bq2597x *bq, bool enable)
 				BQ2597X_BAT_OCP_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_batocp);
 
 static int bq2597x_set_batocp_th(struct bq2597x *bq, int threshold)
 {
@@ -635,7 +629,6 @@ static int bq2597x_set_batocp_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BAT_OCP_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_batocp_th);
 
 static int bq2597x_enable_batocp_alarm(struct bq2597x *bq, bool enable)
 {
@@ -653,7 +646,6 @@ static int bq2597x_enable_batocp_alarm(struct bq2597x *bq, bool enable)
 				BQ2597X_BAT_OCP_ALM_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_batocp_alarm);
 
 static int bq2597x_set_batocp_alarm_th(struct bq2597x *bq, int threshold)
 {
@@ -671,7 +663,6 @@ static int bq2597x_set_batocp_alarm_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BAT_OCP_ALM_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_batocp_alarm_th);
 
 
 static int bq2597x_set_busovp_th(struct bq2597x *bq, int threshold)
@@ -690,7 +681,6 @@ static int bq2597x_set_busovp_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BUS_OVP_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_busovp_th);
 
 static int bq2597x_enable_busovp_alarm(struct bq2597x *bq, bool enable)
 {
@@ -708,7 +698,6 @@ static int bq2597x_enable_busovp_alarm(struct bq2597x *bq, bool enable)
 				BQ2597X_BUS_OVP_ALM_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_busovp_alarm);
 
 static int bq2597x_set_busovp_alarm_th(struct bq2597x *bq, int threshold)
 {
@@ -726,7 +715,6 @@ static int bq2597x_set_busovp_alarm_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BUS_OVP_ALM_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_busovp_alarm_th);
 
 static int bq2597x_enable_busocp(struct bq2597x *bq, bool enable)
 {
@@ -744,7 +732,6 @@ static int bq2597x_enable_busocp(struct bq2597x *bq, bool enable)
 				BQ2597X_BUS_OCP_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_busocp);
 
 
 static int bq2597x_set_busocp_th(struct bq2597x *bq, int threshold)
@@ -763,7 +750,6 @@ static int bq2597x_set_busocp_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BUS_OCP_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_busocp_th);
 
 static int bq2597x_enable_busocp_alarm(struct bq2597x *bq, bool enable)
 {
@@ -781,7 +767,6 @@ static int bq2597x_enable_busocp_alarm(struct bq2597x *bq, bool enable)
 				BQ2597X_BUS_OCP_ALM_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_busocp_alarm);
 
 static int bq2597x_set_busocp_alarm_th(struct bq2597x *bq, int threshold)
 {
@@ -799,7 +784,6 @@ static int bq2597x_set_busocp_alarm_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BUS_OCP_ALM_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_busocp_alarm_th);
 
 static int bq2597x_enable_batucp_alarm(struct bq2597x *bq, bool enable)
 {
@@ -817,7 +801,6 @@ static int bq2597x_enable_batucp_alarm(struct bq2597x *bq, bool enable)
 				BQ2597X_BAT_UCP_ALM_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_batucp_alarm);
 
 static int bq2597x_set_batucp_alarm_th(struct bq2597x *bq, int threshold)
 {
@@ -835,7 +818,6 @@ static int bq2597x_set_batucp_alarm_th(struct bq2597x *bq, int threshold)
 				BQ2597X_BAT_UCP_ALM_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_batucp_alarm_th);
 
 static int bq2597x_set_acovp_th(struct bq2597x *bq, int threshold)
 {
@@ -858,7 +840,6 @@ static int bq2597x_set_acovp_th(struct bq2597x *bq, int threshold)
 	return ret;
 
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_acovp_th);
 
 static int bq2597x_set_vdrop_th(struct bq2597x *bq, int threshold)
 {
@@ -913,7 +894,6 @@ static int bq2597x_enable_bat_therm(struct bq2597x *bq, bool enable)
 				BQ2597X_TSBAT_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_bat_therm);
 
 /*
  * the input threshold is the raw value that would write to register directly.
@@ -925,7 +905,6 @@ static int bq2597x_set_bat_therm_th(struct bq2597x *bq, u8 threshold)
 	ret = bq2597x_write_byte(bq, BQ2597X_REG_29, threshold);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_bat_therm_th);
 
 static int bq2597x_enable_bus_therm(struct bq2597x *bq, bool enable)
 {
@@ -943,7 +922,6 @@ static int bq2597x_enable_bus_therm(struct bq2597x *bq, bool enable)
 				BQ2597X_TSBUS_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_bus_therm);
 
 /*
  * the input threshold is the raw value that would write to register directly.
@@ -955,7 +933,6 @@ static int bq2597x_set_bus_therm_th(struct bq2597x *bq, u8 threshold)
 	ret = bq2597x_write_byte(bq, BQ2597X_REG_28, threshold);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_bus_therm_th);
 
 
 static int bq2597x_enable_die_therm(struct bq2597x *bq, bool enable)
@@ -974,7 +951,6 @@ static int bq2597x_enable_die_therm(struct bq2597x *bq, bool enable)
 				BQ2597X_TDIE_DIS_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_die_therm);
 
 /*
  * please be noted that the unit here is degC
@@ -992,7 +968,6 @@ static int bq2597x_set_die_therm_th(struct bq2597x *bq, u8 threshold)
 				BQ2597X_TDIE_ALM_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_die_therm_th);
 
 static int bq2597x_enable_adc(struct bq2597x *bq, bool enable)
 {
@@ -1010,7 +985,6 @@ static int bq2597x_enable_adc(struct bq2597x *bq, bool enable)
 				BQ2597X_ADC_EN_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_adc);
 
 static int bq2597x_set_adc_average(struct bq2597x *bq, bool avg)
 {
@@ -1028,7 +1002,6 @@ static int bq2597x_set_adc_average(struct bq2597x *bq, bool avg)
 				BQ2597X_ADC_AVG_MASK, val);
 	return 0;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_adc_average);
 
 static int bq2597x_set_adc_scanrate(struct bq2597x *bq, bool oneshot)
 {
@@ -1046,7 +1019,6 @@ static int bq2597x_set_adc_scanrate(struct bq2597x *bq, bool oneshot)
 				BQ2597X_ADC_EN_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_adc_scanrate);
 
 static int bq2597x_set_adc_bits(struct bq2597x *bq, int bits)
 {
@@ -1065,7 +1037,6 @@ static int bq2597x_set_adc_bits(struct bq2597x *bq, int bits)
 				BQ2597X_ADC_SAMPLE_MASK, val);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_adc_bits);
 
 #define ADC_REG_BASE 0x16
 static int bq2597x_get_adc_data(struct bq2597x *bq, int channel,  int *result)
@@ -1093,7 +1064,6 @@ static int bq2597x_get_adc_data(struct bq2597x *bq, int channel,  int *result)
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(bq2597x_get_adc_data);
 
 static int bq2597x_set_adc_scan(struct bq2597x *bq, int channel, bool enable)
 {
@@ -1158,7 +1128,6 @@ static int bq2597x_set_alarm_int_mask(struct bq2597x *bq, u8 mask)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_alarm_int_mask);
 
 static int bq2597x_clear_alarm_int_mask(struct bq2597x *bq, u8 mask)
 {
@@ -1175,7 +1144,6 @@ static int bq2597x_clear_alarm_int_mask(struct bq2597x *bq, u8 mask)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_clear_alarm_int_mask);
 
 static int bq2597x_set_fault_int_mask(struct bq2597x *bq, u8 mask)
 {
@@ -1192,7 +1160,6 @@ static int bq2597x_set_fault_int_mask(struct bq2597x *bq, u8 mask)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_set_fault_int_mask);
 
 static int bq2597x_clear_fault_int_mask(struct bq2597x *bq, u8 mask)
 {
@@ -1209,7 +1176,6 @@ static int bq2597x_clear_fault_int_mask(struct bq2597x *bq, u8 mask)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_clear_fault_int_mask);
 
 static int bq2597x_set_sense_resistor(struct bq2597x *bq, int r_mohm)
 {
@@ -1781,7 +1747,6 @@ static int sc8551_set_charge_mode(struct charger_device *chg_dev, int mode)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(sc8551_set_charge_mode);
 
 static int sc8551_get_charge_mode(struct charger_device *chg_dev, int *mode)
 {
@@ -1799,7 +1764,6 @@ static int sc8551_get_charge_mode(struct charger_device *chg_dev, int *mode)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(sc8551_get_charge_mode);
 
 static int bq2597x_get_battery_present(struct charger_device *chg_dev, int *batt_pres)
 {
@@ -1917,7 +1881,6 @@ static int bq2597x_enable_charge(struct charger_device *chg_dev, bool enable)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(bq2597x_enable_charge);
 
 static int bq2597x_check_charge_enabled(struct charger_device *chg_dev, bool *enabled)
 {
@@ -2590,7 +2553,6 @@ static void bq2597x_dump_reg(struct bq2597x *bq)
 		}
 	}
 }
-EXPORT_SYMBOL_GPL(bq2597x_dump_reg);
 
 
 static void bq2597x_check_alarm_status(struct bq2597x *bq)
@@ -2836,8 +2798,7 @@ static const struct charger_ops bq2597x_chg_ops = {
 	.get_reg_status = bq2597x_get_reg_status,
 };
 
-static int bq2597x_charger_probe(struct i2c_client *client,
-					const struct i2c_device_id *id)
+static int bq2597x_charger_probe(struct i2c_client *client)
 {
 	struct bq2597x *bq;
 	const struct of_device_id *match;
@@ -2855,7 +2816,12 @@ static int bq2597x_charger_probe(struct i2c_client *client,
 			}
 			ret = i2c_smbus_read_byte_data(client, BQ2597X_REG_13);
 			if (ret < 0) {
-				bq_err("No bq2597x device found!\n");
+				/*
+				 * bq is not allocated yet and bq_err() reads
+				 * bq->mode: 4.14 read an uninitialised pointer
+				 * here, 6.12 zeroes it (INIT_STACK_ALL_ZERO).
+				 */
+				dev_err(&client->dev, "No bq2597x device found!\n");
 				return -ENODEV;
 			}
 		}
@@ -3019,7 +2985,7 @@ static int bq2597x_resume(struct device *dev)
 
 	return 0;
 }
-static int bq2597x_charger_remove(struct i2c_client *client)
+static void bq2597x_charger_remove(struct i2c_client *client)
 {
 	struct bq2597x *bq = i2c_get_clientdata(client);
 
@@ -3035,8 +3001,6 @@ static int bq2597x_charger_remove(struct i2c_client *client)
 	debugfs_remove_recursive(bq->debug_root);
 
 	sysfs_remove_group(&bq->dev->kobj, &bq2597x_attr_group);
-
-	return 0;
 }
 
 
@@ -3074,7 +3038,11 @@ static struct i2c_driver bq2597x_charger_driver = {
 	.shutdown	= bq2597x_charger_shutdown,
 };
 
-module_i2c_driver(bq2597x_charger_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init bq2597x_charger_init(void)
+{
+	return i2c_add_driver(&bq2597x_charger_driver);
+}
 
 MODULE_DESCRIPTION("TI BQ2597x Charger Driver");
 MODULE_LICENSE("GPL v2");

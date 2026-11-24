@@ -53,6 +53,7 @@
 #include <tcpm.h>
 #include "mtk_intf.h"
 
+#include "agate_charger_init.h"
 #include "mtk_charger_intf.h"
 
 #ifdef CONFIG_EXTCON_USB_CHG
@@ -1188,7 +1189,7 @@ static void charger_in_work_handler(struct work_struct *work)
 	fg_charger_in_handler();
 }
 
-#ifdef CONFIG_TCPC_CLASS
+#if IS_ENABLED(CONFIG_TCPC_CLASS)
 static void plug_in_out_handler(struct chg_type_info *cti, bool en, bool ignore)
 {
 	union power_supply_propval pval = {0, };
@@ -1524,7 +1525,7 @@ static int mt_charger_probe(struct platform_device *pdev)
 	}
 	cti->dev = &pdev->dev;
 
-#ifdef CONFIG_TCPC_CLASS
+#if IS_ENABLED(CONFIG_TCPC_CLASS)
 	cti->tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
 	if (cti->tcpc_dev == NULL) {
 		pr_info("%s: tcpc device not ready, defer\n", __func__);
@@ -1614,7 +1615,7 @@ err_ac_psy:
 	return ret;
 }
 
-static int mt_charger_remove(struct platform_device *pdev)
+static void mt_charger_remove(struct platform_device *pdev)
 {
 	struct mt_charger *mt_charger = platform_get_drvdata(pdev);
 	struct chg_type_info *cti = mt_charger->cti;
@@ -1631,7 +1632,6 @@ static int mt_charger_remove(struct platform_device *pdev)
 		wake_up_interruptible(&cti->waitq);
 	}
 
-	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP
@@ -1736,18 +1736,16 @@ bool mt_charger_plugin(void)
 	return cti->plugin;
 }
 
-static s32 __init mt_charger_det_init(void)
+s32 __init mt_charger_det_init(void)
 {
 	return platform_driver_register(&mt_charger_driver);
 }
 
-static void __exit mt_charger_det_exit(void)
+static void __exit __maybe_unused mt_charger_det_exit(void)
 {
 	platform_driver_unregister(&mt_charger_driver);
 }
 
-subsys_initcall(mt_charger_det_init);
-module_exit(mt_charger_det_exit);
 
 #if 0
 //#ifdef CONFIG_TCPC_CLASS

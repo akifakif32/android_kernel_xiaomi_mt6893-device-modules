@@ -52,6 +52,14 @@ static int charger_resume(struct device *dev)
 	return 0;
 }
 
+/* struct class has no suspend/resume callbacks in 6.12 */
+static int charger_pm_suspend(struct device *dev)
+{
+	return charger_suspend(dev, PMSG_SUSPEND);
+}
+
+static SIMPLE_DEV_PM_OPS(charger_pm_ops, charger_pm_suspend, charger_resume);
+
 static void charger_device_release(struct device *dev)
 {
 	struct charger_device *chg_dev = to_charger_device(dev);
@@ -944,6 +952,8 @@ int charger_dev_notify(struct charger_device *chg_dev, int event)
 	return srcu_notifier_call_chain(
 		&chg_dev->evt_nh, event, &chg_dev->noti);
 }
+/* not exported on 4.14, where the whole stack is built in */
+EXPORT_SYMBOL(charger_dev_notify);
 
 int charger_dev_enable_usbid(struct charger_device *charger_dev, bool en)
 {
@@ -1206,17 +1216,17 @@ static void __exit charger_class_exit(void)
 
 static int __init charger_class_init(void)
 {
-	charger_class = class_create(THIS_MODULE, "switching_charger");
+	charger_class = class_create("switching_charger");
 	if (IS_ERR(charger_class)) {
 		pr_notice("Unable to create charger class; errno = %ld\n",
 			PTR_ERR(charger_class));
 		return PTR_ERR(charger_class);
 	}
 	charger_class->dev_groups = charger_groups;
-	charger_class->suspend = charger_suspend;
-	charger_class->resume = charger_resume;
+	charger_class->pm = &charger_pm_ops;
 	return 0;
 }
+
 
 subsys_initcall(charger_class_init);
 module_exit(charger_class_exit);

@@ -47,6 +47,7 @@
 #include <linux/reboot.h>
 
 #include <linux/power_supply.h>
+#include "agate_charger_init.h"
 #include "mtk_charger_intf.h"
 
 #include <linux/stat.h>
@@ -155,10 +156,10 @@ static int pd_tcp_notifier_call(struct notifier_block *pnb,
 				&pinfo->enable_kpoc_shdn);
 		}
 		break;
-	case TCP_NOTIFY_UVDM:
+	case TCP_NOTIFY_CVDM:
 		pr_info("%s: tcpc received uvdm message.\n", __func__);
 		notify_adapter_event(MTK_PD_ADAPTER,
-			MTK_PD_UVDM, &noti->uvdm_msg);
+			MTK_PD_UVDM, &noti->cvdm_msg);
 		break;
 	}
 	return NOTIFY_OK;
@@ -367,7 +368,7 @@ int pd_get_status(struct adapter_device *dev,
 	tcpm_ret = tcpm_dpm_pd_get_status(info->tcpc, NULL, &TAstatus);
 
 	sta->temperature = TAstatus.internal_temp;
-	sta->ocp = TAstatus.event_flags & PD_STASUS_EVENT_OCP;
+	sta->ocp = TAstatus.event_flags & PD_STATUS_EVENT_OCP;
 	sta->otp = TAstatus.event_flags & PD_STATUS_EVENT_OTP;
 	sta->ovp = TAstatus.event_flags & PD_STATUS_EVENT_OVP;
 
@@ -746,12 +747,12 @@ static int tcp_dpm_event_cb_uvdm(struct tcpc_device *tcpc, int ret,
 				 struct tcp_dpm_event *event)
 {
 	int i;
-	struct tcp_dpm_custom_vdm_data vdm_data = event->tcp_dpm_data.vdm_data;
+	struct tcp_dpm_custom_vdm_data vdm_data = event->tcp_dpm_data.cvdm_data;
 
 	pr_info("%s: vdm_data.cnt = %d\n", __func__, vdm_data.cnt);
 	for (i = 0; i < vdm_data.cnt; i++)
-		chr_info("%s vdm_data.vdos[%d] = 0x%08x", __func__, i,
-			vdm_data.vdos[i]);
+		chr_info("%s vdm_data.data[%d] = 0x%08x", __func__, i,
+			vdm_data.data[i]);
 	return 0;
 }
 
@@ -795,7 +796,8 @@ static int pd_request_vdm_cmd(struct adapter_device *dev,
 
 	vdm_hdr = VDM_HDR(info->adapter_dev->adapter_svid, USBPD_VDM_REQUEST, cmd);
 	vdm_data->wait_resp = true;
-	vdm_data->vdos[0] = vdm_hdr;
+	vdm_data->cable = false;	/* SOP; 6.12 adds SOP' custom VDMs */
+	vdm_data->data[0] = vdm_hdr;
 
 	switch (cmd) {
 	case USBPD_UVDM_CHARGER_VERSION:
@@ -818,8 +820,8 @@ static int pd_request_vdm_cmd(struct adapter_device *dev,
 		vdm_data->cnt = 1 + USBPD_UVDM_VERIFIED_LEN;
 
 		for (i = 0; i < USBPD_UVDM_VERIFIED_LEN; i++)
-			vdm_data->vdos[i + 1] = int_data[i];
-		pr_info("verify-0: %08x\n", vdm_data->vdos[1]);
+			vdm_data->data[i + 1] = int_data[i];
+		pr_info("verify-0: %08x\n", vdm_data->data[1]);
 
 		rc = tcpm_dpm_send_custom_vdm(info->tcpc, vdm_data, &cb_data);//&tcp_dpm_evt_cb_null
 		if (rc < 0) {
@@ -833,10 +835,10 @@ static int pd_request_vdm_cmd(struct adapter_device *dev,
 		usbpd_sha256_bitswap32(int_data, USBPD_UVDM_SS_LEN);
 		vdm_data->cnt = 1 + USBPD_UVDM_SS_LEN;
 		for (i = 0; i < USBPD_UVDM_SS_LEN; i++)
-			vdm_data->vdos[i + 1] = int_data[i];
+			vdm_data->data[i + 1] = int_data[i];
 
 		for (i = 0; i < USBPD_UVDM_SS_LEN; i++)
-			pr_info("%08x\n", vdm_data->vdos[i+1]);
+			pr_info("%08x\n", vdm_data->data[i+1]);
 
 		rc = tcpm_dpm_send_custom_vdm(info->tcpc, vdm_data, &cb_data);//&tcp_dpm_evt_cb_null
 		if (rc < 0) {
@@ -1021,9 +1023,8 @@ err_register_adapter_dev:
 	return ret;
 }
 
-static int mtk_pd_adapter_remove(struct platform_device *dev)
+static void mtk_pd_adapter_remove(struct platform_device *dev)
 {
-	return 0;
 }
 
 static void mtk_pd_adapter_shutdown(struct platform_device *dev)
@@ -1048,17 +1049,15 @@ static struct platform_driver mtk_pd_adapter_driver = {
 	},
 };
 
-static int __init mtk_pd_adapter_init(void)
+int __init mtk_pd_adapter_init(void)
 {
 	return platform_driver_register(&mtk_pd_adapter_driver);
 }
-module_init(mtk_pd_adapter_init);
 
-static void __exit mtk_pd_adapter_exit(void)
+static void __exit __maybe_unused mtk_pd_adapter_exit(void)
 {
 	platform_driver_unregister(&mtk_pd_adapter_driver);
 }
-module_exit(mtk_pd_adapter_exit);
 
 
 MODULE_AUTHOR("wy.chuang <wy.chuang@mediatek.com>");

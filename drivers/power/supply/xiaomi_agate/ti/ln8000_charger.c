@@ -39,6 +39,7 @@
 //#include <linux/power/ln8000_charger.h>
 #include "ln8000_charger.h"
 #include "cp_qc30.h"
+#include "agate_charger_init.h"
 
 #define LN8000_DUAL_CONFIG
 
@@ -1257,11 +1258,8 @@ static int ln8000_create_debugfs_entries(struct ln8000_info *info)
 		ln_err("unable to create debug dir\n");
 		return -ENOENT;
 	} else {
-		ent = debugfs_create_x32("address", S_IFREG | S_IWUSR | S_IRUGO, info->debug_root, &(info->debug_address));
-		if (!ent) {
-			ln_err("unable to create address debug file\n");
-			return -ENOENT;
-		}
+		/* debugfs_create_x32() returns nothing since 5.7 */
+		debugfs_create_x32("address", S_IFREG | S_IWUSR | S_IRUGO, info->debug_root, &(info->debug_address));
 		ent = debugfs_create_file("data", S_IFREG | S_IWUSR | S_IRUGO, info->debug_root, info, &register_debug_ops);
 		if (!ent) {
 			ln_err("unable to create data debug file\n");
@@ -1961,8 +1959,9 @@ static const struct charger_ops ln8000_chg_ops = {
 	//.get_reg_status = bq2597x_get_reg_status,
 };
 
-static int ln8000_probe(struct i2c_client *client, const struct i2c_device_id *id)
+static int ln8000_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	struct ln8000_info *info;
 	int ret = 0;
 
@@ -2082,7 +2081,7 @@ err_devmem:
 	return ret;
 }
 
-static int ln8000_remove(struct i2c_client *client)
+static void ln8000_remove(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
@@ -2106,8 +2105,6 @@ static int ln8000_remove(struct i2c_client *client)
 
 	kfree(info->pdata);
 	kfree(info);
-
-	return 0;
 }
 
 static void ln8000_shutdown(struct i2c_client *client)
@@ -2162,7 +2159,11 @@ static struct i2c_driver ln8000_driver = {
 	.shutdown = ln8000_shutdown,
 	.id_table = ln8000_id,
 };
-module_i2c_driver(ln8000_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init ln8000_init(void)
+{
+	return i2c_add_driver(&ln8000_driver);
+}
 
 MODULE_AUTHOR("sungdae choi<sungdae@lionsemi.com>");
 MODULE_DESCRIPTION("LIONSEMI LN8000 charger driver");

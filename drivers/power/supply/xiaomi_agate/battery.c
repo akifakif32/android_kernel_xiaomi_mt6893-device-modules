@@ -22,8 +22,9 @@
 #include <linux/workqueue.h>
 #include <linux/battery.h>
 
-#include "mediatek/charger_agate/mtk_charger_intf.h"
-#include "mediatek/charger_agate/mtk_charger_init.h"
+/* mediatek/charger_agate/ in 4.14, charger/ here (include path) */
+#include "mtk_charger_intf.h"
+#include "mtk_charger_init.h"
 
 #define BATT_PROFILE_VOTER		"BATT_PROFILE_VOTER"
 #define CHG_STATE_VOTER			"CHG_STATE_VOTER"

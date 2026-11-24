@@ -51,6 +51,7 @@
 #include <linux/proc_fs.h>
 #include <linux/of_fdt.h>	/*of_dt API*/
 #include <linux/of_platform.h>  /*of_find_node_by_name*/
+#include <linux/of.h>
 #include <linux/irq.h>
 #include <linux/irqdesc.h>	/*irq_to_desc*/
 #include <linux/mfd/mt6358/core.h> /*mt6358_irq_get_virq*/
@@ -69,6 +70,7 @@
 #include <mt-plat/mtk_boot.h>
 
 #include <mtk_gauge_class.h>
+#include "agate_charger_init.h"
 #include "mtk_battery_internal.h"
 #include <mach/mtk_battery_property.h>
 #include <mtk_gauge_time_service.h>
@@ -118,7 +120,7 @@ static int fcc = 12000000;
 static int thermal_input_current = 6000000;
 #endif
 static bool g_ADC_Cali;
-static struct wakeup_source status_wakelock;
+static struct wakeup_source *status_wakelock;
 extern int mtk_batt_create_votable;
 extern int mtk_batt_destroy_votable;
 
@@ -1518,11 +1520,12 @@ static int proc_dump_log_open(struct inode *inode, struct file *file)
 	return single_open(file, proc_dump_log_show, NULL);
 }
 
-static const struct file_operations battery_dump_log_proc_fops = {
-	.open = proc_dump_log_open,
-	.read = seq_read,
-	.llseek	= seq_lseek,
-	.write = proc_write,
+/* procfs entries take struct proc_ops since 5.6 */
+static const struct proc_ops battery_dump_log_proc_fops = {
+	.proc_open = proc_dump_log_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_write = proc_write,
 };
 
 void battery_debug_init(void)
@@ -1876,8 +1879,8 @@ int force_get_tbat_internal(bool update)
 	static int pre_fg_current_state;
 	static int pre_fg_r_value;
 	static int pre_bat_temperature_val2;
-	static struct timespec pre_time;
-	struct timespec ctime, dtime;
+	static struct timespec64 pre_time;
+	struct timespec64 ctime, dtime;
 
 	if (is_battery_init_done() == false) {
 		gm.tbat_precise = 250;
@@ -1958,10 +1961,10 @@ int force_get_tbat_internal(bool update)
 			pre_fg_current_state = fg_current_state;
 			pre_fg_r_value = fg_r_value;
 			pre_bat_temperature_val2 = bat_temperature_val;
-			get_monotonic_boottime(&pre_time);
+			ktime_get_boottime_ts64(&pre_time);
 		} else {
-			get_monotonic_boottime(&ctime);
-			dtime = timespec_sub(ctime, pre_time);
+			ktime_get_boottime_ts64(&ctime);
+			dtime = timespec64_sub(ctime, pre_time);
 
 			if (((dtime.tv_sec <= 20) &&
 				(abs(pre_bat_temperature_val2 -
@@ -4108,14 +4111,14 @@ static int battery_callback(
 			battery_main.FORCE_RECHARGE = false;
 			notify_fg_chr_full();
 			battery_update(&battery_main);
-			__pm_relax(&status_wakelock);
+			__pm_relax(status_wakelock);
 		}
 		break;
 	case CHARGER_NOTIFY_START_CHARGING:
 		{
 			/* START CHARGING */
-			if (!status_wakelock.active)
-				__pm_stay_awake(&status_wakelock);
+			if (!status_wakelock->active)
+				__pm_stay_awake(status_wakelock);
 			fg_sw_bat_cycle_accu();
 			battery_main.CHG_FULL_STATUS = false;
 			battery_main.BAT_STATUS = POWER_SUPPLY_STATUS_CHARGING;
@@ -4131,7 +4134,7 @@ static int battery_callback(
 			battery_main.BAT_STATUS =
 			POWER_SUPPLY_STATUS_DISCHARGING;
 			battery_update(&battery_main);
-			__pm_relax(&status_wakelock);
+			__pm_relax(status_wakelock);
 		}
 		break;
 	case CHARGER_NOTIFY_ERROR:
@@ -4500,16 +4503,20 @@ static int adc_cali_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static unsigned long bat_node;
+static struct device_node *bat_node;
 
-static int fb_early_init_dt_get_chosen(
-	unsigned long node, const char *uname, int depth, void *data)
+/*
+ * 4.14 finds /chosen in the flattened tree (of_scan_flat_dt()), which is
+ * init-only now; the 6.12 MediaTek battery driver reads these LK atags from
+ * the /chosen node.
+ */
+static int fb_early_init_dt_get_chosen(void)
 {
-	if (depth != 1 || (strcmp(uname, "chosen") != 0
-		&& strcmp(uname, "chosen@0") != 0))
-		return 0;
-	bat_node = node;
-	return 1;
+	if (!bat_node)
+		bat_node = of_find_node_by_path("/chosen");
+	if (!bat_node)
+		bat_node = of_find_node_by_path("/chosen@0");
+	return bat_node ? 1 : 0;
 }
 
 
@@ -4525,7 +4532,7 @@ static const struct file_operations adc_cali_fops = {
 
 
 /*************************************/
-static struct wakeup_source battery_lock;
+static struct wakeup_source *battery_lock;
 static int __init battery_probe(struct platform_device *dev)
 {
 	int ret_device_file = 0;
@@ -4551,9 +4558,10 @@ static int __init battery_probe(struct platform_device *dev)
 	battery_main.ti_bms_psy = power_supply_get_by_name("bms");
 #endif
 
-	wakeup_source_init(&battery_lock, "battery wakelock");
-	wakeup_source_init(&status_wakelock, "status wakelock");
-	__pm_stay_awake(&battery_lock);
+	/* wakeup_source_init() is gone: register them like the stock ones, without a device */
+	battery_lock = wakeup_source_register(NULL, "battery wakelock");
+	status_wakelock = wakeup_source_register(NULL, "status wakelock");
+	__pm_stay_awake(battery_lock);
 
 /********* adc_cdev **********/
 	ret = alloc_chrdev_region(&adc_cali_devno, 0, 1, ADC_CALI_DEVNAME);
@@ -4566,7 +4574,7 @@ static int __init battery_probe(struct platform_device *dev)
 	if (ret)
 		bm_notice("adc_cali Error: cdev_add\n");
 	adc_cali_major = MAJOR(adc_cali_devno);
-	adc_cali_class = class_create(THIS_MODULE, ADC_CALI_DEVNAME);
+	adc_cali_class = class_create(ADC_CALI_DEVNAME);
 	class_dev = (struct class_device *)device_create(adc_cali_class,
 							 NULL,
 					adc_cali_devno,
@@ -4621,9 +4629,9 @@ static int __init battery_probe(struct platform_device *dev)
 	ret_device_file = device_create_file(&(dev->dev),
 		&dev_attr_reset_aging_factor);
 
-	if (of_scan_flat_dt(fb_early_init_dt_get_chosen, NULL) > 0)
+	if (fb_early_init_dt_get_chosen() > 0)
 		fg_swocv_v =
-		of_get_flat_dt_prop(
+		of_get_property(
 			bat_node, "atag,fg_swocv_v",
 			&fg_swocv_v_len);
 	if (fg_swocv_v == NULL) {
@@ -4637,8 +4645,8 @@ static int __init battery_probe(struct platform_device *dev)
 			fg_swocv_v_tmp, gm.ptim_lk_v);
 	}
 
-	if (of_scan_flat_dt(fb_early_init_dt_get_chosen, NULL) > 0)
-		fg_swocv_i = of_get_flat_dt_prop(
+	if (fb_early_init_dt_get_chosen() > 0)
+		fg_swocv_i = of_get_property(
 		bat_node, "atag,fg_swocv_i", &fg_swocv_i_len);
 	if (fg_swocv_i == NULL) {
 		bm_err(" fg_swocv_i == NULL len = %d\n", fg_swocv_i_len);
@@ -4653,9 +4661,9 @@ static int __init battery_probe(struct platform_device *dev)
 			fg_swocv_i_tmp, gm.ptim_lk_i);
 	}
 
-	if (of_scan_flat_dt(fb_early_init_dt_get_chosen, NULL) > 0)
+	if (fb_early_init_dt_get_chosen() > 0)
 		shutdown_time =
-			of_get_flat_dt_prop(
+			of_get_property(
 				bat_node,
 				"atag,shutdown_time",
 				&shutdown_time_len);
@@ -4672,9 +4680,9 @@ static int __init battery_probe(struct platform_device *dev)
 			shutdown_time_tmp, gm.pl_shutdown_time);
 	}
 
-	if (of_scan_flat_dt(fb_early_init_dt_get_chosen, NULL) > 0)
+	if (fb_early_init_dt_get_chosen() > 0)
 		boot_voltage =
-		of_get_flat_dt_prop(
+		of_get_property(
 			bat_node, "atag,boot_voltage",
 			&boot_voltage_len);
 	if (boot_voltage == NULL) {
@@ -4699,7 +4707,7 @@ static int __init battery_probe(struct platform_device *dev)
 
 	battery_debug_init();
 
-	__pm_relax(&battery_lock);
+	__pm_relax(battery_lock);
 
 	if (IS_ENABLED(CONFIG_POWER_EXT) || gm.disable_mtkbattery ||
 		IS_ENABLED(CONFIG_MTK_DISABLE_GAUGE)) {
@@ -4785,7 +4793,7 @@ static int battery_resume(struct platform_device *dev)
 			gauge_enable_interrupt(FG_IAVG_L_NO, 1);
 	}
 	/* reset nafg monitor time to avoid suspend for too long case */
-	get_monotonic_boottime(&gm.last_nafg_update_time);
+	ktime_get_boottime_ts64(&gm.last_nafg_update_time);
 
 	fg_update_sw_iavg();
 
@@ -4826,7 +4834,7 @@ static struct platform_driver battery_driver_probe = {
 	},
 };
 
-static int __init battery_init(void)
+int __init battery_init(void)
 {
 	struct netlink_kernel_cfg cfg = {
 		.input = nl_data_handler,
@@ -4857,12 +4865,10 @@ static int __init battery_init(void)
 	return 0;
 }
 
-static void __exit battery_exit(void)
+static void __exit __maybe_unused battery_exit(void)
 {
 
 }
-module_init(battery_init);
-module_exit(battery_exit);
 
 MODULE_AUTHOR("Weiching Lin");
 MODULE_DESCRIPTION("Battery Device Driver");

@@ -25,6 +25,7 @@
 
 #include <mt-plat/charger_class.h>
 #include "bq25980_charger.h"
+#include "agate_charger_init.h"
 
 enum print_reason {
 	PR_INTERRUPT    = BIT(0),
@@ -32,6 +33,13 @@ enum print_reason {
 	PR_OEM          = BIT(2),
 	PR_DEBUG        = BIT(3),
 };
+
+/*
+ * Built in on 4.14, where this is bq25980_charger.debug_mask; keep that name in the
+ * stack module, which has more than one debug_mask.
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "bq25980_charger."
 
 static int debug_mask = PR_OEM;
 module_param_named(debug_mask, debug_mask, int, 0600);
@@ -932,7 +940,6 @@ static int bq25980_enable_charge(struct charger_device *chg_dev, bool enable)
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(bq25980_enable_charge);
 
 static int bq25980_check_charge_enabled(struct charger_device *chg_dev, bool *enabled)
 {
@@ -2111,9 +2118,9 @@ static int bq25980_parse_dt_id(struct bq25980_device *bq, int driver_data)
 	return 0;
 }
 
-static int bq25980_probe(struct i2c_client *client,
-			 const struct i2c_device_id *id)
+static int bq25980_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	struct device *dev = &client->dev;
 	struct bq25980_device *bq;
 	int ret;
@@ -2203,15 +2210,13 @@ static int bq25980_probe(struct i2c_client *client,
 	return 0;
 }
 
-static int bq25980_remove(struct i2c_client *client)
+static void bq25980_remove(struct i2c_client *client)
 {
 	struct bq25980_device *bq = i2c_get_clientdata(client);
 
 	bq25980_psy_unregister(bq);
 
 	mutex_destroy(&bq->lock);
-
-	return 0;
 }
 
 static void bq25980_shutdown(struct i2c_client *client)
@@ -2257,7 +2262,11 @@ static struct i2c_driver bq25980_driver = {
 	.remove     = bq25980_remove,
 	.shutdown   = bq25980_shutdown,
 };
-module_i2c_driver(bq25980_driver);
+/* module_i2c_driver() on 4.14; registered from agate_charger_init.c */
+int __init bq25980_init(void)
+{
+	return i2c_add_driver(&bq25980_driver);
+}
 
 MODULE_AUTHOR("Dan Murphy <dmurphy@ti.com>");
 MODULE_AUTHOR("Ricardo Rivera-Matos <r-rivera-matos@ti.com>");

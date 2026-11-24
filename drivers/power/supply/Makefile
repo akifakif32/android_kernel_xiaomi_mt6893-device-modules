@@ -55,3 +55,5 @@ obj-$(CONFIG_CURRENT_SELECTOR_MAX17332) += max1720x_battery.o
 #obj-$(CONFIG_UFCS_CLASS)	+= ufcs/
 
 #obj-$(CONFIG_CHARGER_BQ2589X)	+= bq2589x_charger.o
+
+obj-$(CONFIG_AGATE_CHARGER)	+= xiaomi_agate/

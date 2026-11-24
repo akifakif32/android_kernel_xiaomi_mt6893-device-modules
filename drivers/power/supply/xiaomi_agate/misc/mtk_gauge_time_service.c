@@ -20,7 +20,9 @@
 #include <linux/suspend.h>
 #include <linux/platform_device.h>
 #include <linux/pm_wakeup.h>
+#include <linux/of.h>
 #include "mtk_gauge_time_service.h"
+#include "agate_charger_init.h"
 
 
 static struct list_head gtimer_head = LIST_HEAD_INIT(gtimer_head);
@@ -30,10 +32,10 @@ static int ftlog_level;
 
 static struct mutex gtimer_lock;
 static spinlock_t slock;
-static struct wakeup_source wlock;
+static struct wakeup_source *wlock;
 static wait_queue_head_t wait_que;
 static struct hrtimer gtimer_kthread_timer;
-static struct timespec gtimer_suspend_time;
+static struct timespec64 gtimer_suspend_time;
 
 #define FTLOG_ERROR_LEVEL   1
 #define FTLOG_DEBUG_LEVEL   2
@@ -85,10 +87,10 @@ void gtimer_dump_list(void)
 	struct list_head *pos;
 	struct list_head *phead = &gtimer_head;
 	struct gtimer *ptr;
-	struct timespec time_now;
+	struct timespec64 time_now;
 
 	mutex_gtimer_lock();
-	get_monotonic_boottime(&time_now);
+	ktime_get_boottime_ts64(&time_now);
 
 	ft_debug("dump gtimer list start %ld\n", time_now.tv_sec);
 	list_for_each(pos, phead) {
@@ -105,8 +107,8 @@ void wake_up_gtimer(void)
 	unsigned long flags;
 
 	spin_lock_irqsave(&slock, flags);
-	if (wlock.active == 0)
-		__pm_stay_awake(&wlock);
+	if (wlock->active == 0)
+		__pm_stay_awake(wlock);
 	spin_unlock_irqrestore(&slock, flags);
 
 	gtimer_thread_timeout = true;
@@ -136,7 +138,7 @@ void gtimer_start(struct gtimer *timer, int sec)
 	struct list_head *pos;
 	struct list_head *phead = &gtimer_head;
 	struct gtimer *ptr;
-	struct timespec time, time_now;
+	struct timespec64 time, time_now;
 	bool wakeup = false;
 	int time_interval;
 
@@ -148,9 +150,9 @@ void gtimer_start(struct gtimer *timer, int sec)
 	time.tv_nsec = 0;
 	timer->interval = sec;
 
-	get_monotonic_boottime(&time_now);
+	ktime_get_boottime_ts64(&time_now);
 
-	timer->endtime = timespec_add(time_now, time);
+	timer->endtime = timespec64_add(time_now, time);
 
 	ft_debug("%s dev:%s name:%s %ld %ld %d\n",
 		__func__,
@@ -167,7 +169,7 @@ void gtimer_start(struct gtimer *timer, int sec)
 
 	list_for_each(pos, phead) {
 		ptr = container_of(pos, struct gtimer, list);
-		if (timespec_compare(&timer->endtime, &ptr->endtime) < 0)
+		if (timespec64_compare(&timer->endtime, &ptr->endtime) < 0)
 			break;
 	}
 
@@ -176,10 +178,10 @@ void gtimer_start(struct gtimer *timer, int sec)
 	pos = gtimer_head.next;
 	if (list_empty(pos) != true) {
 		ptr = container_of(pos, struct gtimer, list);
-		if (timespec_compare(&ptr->endtime, &time_now) < 0)
+		if (timespec64_compare(&ptr->endtime, &time_now) < 0)
 			wakeup = true;
 		else {
-			time = timespec_sub(ptr->endtime, time_now);
+			time = timespec64_sub(ptr->endtime, time_now);
 			if (time.tv_sec < 1)
 				time_interval = 1;
 			else
@@ -208,7 +210,7 @@ static void gtimer_handler(void)
 	struct list_head *pos = gtimer_head.next;
 	struct list_head *phead = &gtimer_head;
 	struct gtimer *ptr;
-	struct timespec time;
+	struct timespec64 time;
 	int time_interval;
 
 	hrtimer_cancel(&gtimer_kthread_timer);
@@ -217,16 +219,16 @@ static void gtimer_handler(void)
 	for (pos = phead->next; pos != phead;) {
 		struct list_head *ptmp;
 
-		get_monotonic_boottime(&time);
+		ktime_get_boottime_ts64(&time);
 		ptr = container_of(pos, struct gtimer, list);
 
 		ft_info("%s name:%s %ld %ld %d %d\n",
 			__func__,
 		ptr->name, time.tv_sec,
 		ptr->endtime.tv_sec, ptr->interval,
-		timespec_compare(&time, &ptr->endtime));
+		timespec64_compare(&time, &ptr->endtime));
 
-		if (timespec_compare(&time, &ptr->endtime) >= 0) {
+		if (timespec64_compare(&time, &ptr->endtime) >= 0) {
 			ptmp = pos;
 			pos = pos->next;
 			list_del_init(ptmp);
@@ -248,7 +250,7 @@ static void gtimer_handler(void)
 	if (list_empty(pos) != true) {
 		ptr = container_of(pos, struct gtimer, list);
 
-		time = timespec_sub(ptr->endtime, time);
+		time = timespec64_sub(ptr->endtime, time);
 		if (time.tv_sec < 1)
 			time_interval = 1;
 		else
@@ -261,23 +263,23 @@ static void gtimer_handler(void)
 static int gtimer_thread(void *arg)
 {
 	unsigned long flags;
-	struct timespec stime, endtime, duraction;
+	struct timespec64 stime, endtime, duraction;
 
 	while (1) {
 		wait_event(wait_que, (gtimer_thread_timeout == true));
 		gtimer_thread_timeout = false;
-		get_monotonic_boottime(&stime);
+		ktime_get_boottime_ts64(&stime);
 		mutex_gtimer_lock();
 
 		gtimer_handler();
 
 		spin_lock_irqsave(&slock, flags);
-		__pm_relax(&wlock);
+		__pm_relax(wlock);
 		spin_unlock_irqrestore(&slock, flags);
 
 		mutex_gtimer_unlock();
-		get_monotonic_boottime(&endtime);
-		duraction = timespec_sub(endtime, stime);
+		ktime_get_boottime_ts64(&endtime);
+		duraction = timespec64_sub(endtime, stime);
 		if (duraction.tv_sec == -56789)
 			return 0;
 	}
@@ -296,10 +298,10 @@ static void gtimer_resume(void)
 {
 	struct list_head *pos = gtimer_head.next;
 	struct gtimer *ptr;
-	struct timespec time, diff;
+	struct timespec64 time, diff;
 	int time_interval;
 
-	get_monotonic_boottime(&time);
+	ktime_get_boottime_ts64(&time);
 	ft_err("%s %ld\n",
 		__func__,
 		time.tv_sec);
@@ -309,14 +311,14 @@ static void gtimer_resume(void)
 	if (list_empty(pos) != true) {
 		ptr = container_of(pos, struct gtimer, list);
 
-		if (timespec_compare(&time, &ptr->endtime) >= 0) {
+		if (timespec64_compare(&time, &ptr->endtime) >= 0) {
 			ft_err("%s now:%ld expired:%s %ld\n",
 				__func__,
 				time.tv_sec,
 				ptr->name, ptr->endtime.tv_sec);
 			wake_up_gtimer();
 		} else {
-			diff = timespec_sub(ptr->endtime, time);
+			diff = timespec64_sub(ptr->endtime, time);
 			if (diff.tv_sec < 1)
 				time_interval = 1;
 			else
@@ -334,7 +336,7 @@ static int gtimer_pm_event(
 	case PM_HIBERNATION_PREPARE:	/* Going to hibernate */
 	case PM_RESTORE_PREPARE:	/* Going to restore a saved image */
 	case PM_SUSPEND_PREPARE:	/* Going to suspend the system */
-		get_monotonic_boottime(&gtimer_suspend_time);
+		ktime_get_boottime_ts64(&gtimer_suspend_time);
 		ft_err("[%s] pm_event %lu %ld\n",
 			__func__, pm_event,
 			gtimer_suspend_time.tv_sec);
@@ -370,7 +372,7 @@ enum hrtimer_restart gtimer_kthread_hrtimer_func(struct hrtimer *timer)
 signed int get_dynamic_period(
 	int first_use, int first_wakeup_time, int battery_capacity_level)
 {
-	struct timespec duraction;
+	struct timespec64 duraction;
 	struct list_head *pos = gtimer_head.next;
 	struct gtimer *ptr;
 	signed int sec = 4800;
@@ -379,7 +381,7 @@ signed int get_dynamic_period(
 	if (list_empty(pos) != true) {
 		ptr = container_of(pos, struct gtimer, list);
 
-		duraction = timespec_sub(ptr->endtime, gtimer_suspend_time);
+		duraction = timespec64_sub(ptr->endtime, gtimer_suspend_time);
 		sec = duraction.tv_sec + 1;
 		if (sec <= 10)
 			sec = 10;
@@ -399,7 +401,8 @@ static int gauge_timer_service_probe(struct platform_device *pdev)
 {
 	mutex_init(&gtimer_lock);
 	spin_lock_init(&slock);
-	wakeup_source_init(&wlock, "gtime timer wakelock");
+	/* wakeup_source_init() is gone: register it like the stock one, without a device */
+	wlock = wakeup_source_register(NULL, "gtime timer wakelock");
 	init_waitqueue_head(&wait_que);
 
 
@@ -413,13 +416,12 @@ static int gauge_timer_service_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int gauge_timer_service_remove(struct platform_device *pdev)
+static void gauge_timer_service_remove(struct platform_device *pdev)
 {
 	struct mt6355_gauge *mt = platform_get_drvdata(pdev);
 
 	if (mt)
 		devm_kfree(&pdev->dev, mt);
-	return 0;
 }
 
 static void gauge_timer_service_shutdown(struct platform_device *dev)
@@ -444,17 +446,15 @@ static struct platform_driver gauge_timer_service_driver = {
 		   },
 };
 
-static int __init gauge_timer_service_init(void)
+int __init gauge_timer_service_init(void)
 {
 	return platform_driver_register(&gauge_timer_service_driver);
 }
-device_initcall(gauge_timer_service_init);
 
-static void __exit gauge_timer_service_exit(void)
+static void __exit __maybe_unused gauge_timer_service_exit(void)
 {
 	platform_driver_unregister(&gauge_timer_service_driver);
 }
-module_exit(gauge_timer_service_exit);
 
 MODULE_AUTHOR("wy.chuang <wy.chuang@mediatek.com>");
 MODULE_DESCRIPTION("MTK Gauge time service Driver");

@@ -27,6 +27,7 @@
 
 #include "adapter_class.h"
 #include "tcpc_mi.h"
+#include "agate_charger_init.h"
 
 static struct class *adapter_class;
 static const char * const usbpd_state_strings[] = {
@@ -316,6 +317,14 @@ static int adapter_resume(struct device *dev)
 
 	return 0;
 }
+
+/* struct class has no suspend/resume callbacks in 6.12 */
+static int adapter_pm_suspend(struct device *dev)
+{
+	return adapter_suspend(dev, PMSG_SUSPEND);
+}
+
+static SIMPLE_DEV_PM_OPS(adapter_pm_ops, adapter_pm_suspend, adapter_resume);
 
 static void adapter_device_release(struct device *dev)
 {
@@ -656,7 +665,7 @@ static ssize_t current_state_show(struct device *dev,
 
 	if (adapter_dev != NULL && adapter_dev->ops != NULL &&
 		adapter_dev->ops->get_current_state) {
-		adapter_dev->ops->get_current_state(adapter_dev);
+		(adapter_dev->ops->get_current_state)(adapter_dev);
 	}
 	pr_err("%s: current_state is %d\n", __func__, adapter_dev->current_state);
 
@@ -855,27 +864,24 @@ struct adapter_device *get_adapter_by_name(const char *name)
 }
 EXPORT_SYMBOL(get_adapter_by_name);
 
-static void __exit adapter_class_exit(void)
+static void __exit __maybe_unused adapter_class_exit(void)
 {
 	class_destroy(adapter_class);
 }
 
-static int __init adapter_class_init(void)
+int __init adapter_class_init(void)
 {
-	adapter_class = class_create(THIS_MODULE, "Charging_Adapter");
+	adapter_class = class_create("Charging_Adapter");
 	if (IS_ERR(adapter_class)) {
 		pr_notice("Unable to create Charging Adapter class; errno = %ld\n",
 			PTR_ERR(adapter_class));
 		return PTR_ERR(adapter_class);
 	}
 	adapter_class->dev_groups = adapter_groups;
-	adapter_class->suspend = adapter_suspend;
-	adapter_class->resume = adapter_resume;
+	adapter_class->pm = &adapter_pm_ops;
 	return 0;
 }
 
-subsys_initcall(adapter_class_init);
-module_exit(adapter_class_exit);
 
 MODULE_DESCRIPTION("Adapter Class Device");
 MODULE_AUTHOR("Wy Chuang <wy.chuang@mediatek.com>");

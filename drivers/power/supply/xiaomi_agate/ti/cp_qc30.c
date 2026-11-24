@@ -57,6 +57,7 @@
 #include <mt-plat/mtk_charger.h>
 
 #include "cp_qc30.h"
+#include "agate_charger_init.h"
 #define pr_debug pr_err
 #define BATT_MAX_CHG_VOLT		4450
 #define BATT_FAST_CHG_CURR		5400
@@ -1502,12 +1503,11 @@ static int cp_qc30_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int cp_qc30_remove(struct platform_device *pdev)
+static void cp_qc30_remove(struct platform_device *pdev)
 {
 	struct cp_qc30_data *chip = platform_get_drvdata(pdev);
 
 	cancel_delayed_work(&chip->qc3_pm_work);
-	return 0;
 }
 
 static const struct of_device_id cp_qc30_of_match[] = {
@@ -1525,18 +1525,15 @@ static struct platform_driver cp_qc30_driver = {
 	.remove = cp_qc30_remove,
 };
 
-static int __init cp_qc30_init(void)
+int __init cp_qc30_init(void)
 {
 	return platform_driver_register(&cp_qc30_driver);
 }
 
-late_initcall(cp_qc30_init);
-
-static void __exit cp_qc30_exit(void)
+static void __exit __maybe_unused cp_qc30_exit(void)
 {
 	return platform_driver_unregister(&cp_qc30_driver);
 }
-module_exit(cp_qc30_exit);
 
 MODULE_AUTHOR("Fei Jiang<jiangfei1@xiaomi.com>");
 MODULE_DESCRIPTION("Xiaomi cp qc30");

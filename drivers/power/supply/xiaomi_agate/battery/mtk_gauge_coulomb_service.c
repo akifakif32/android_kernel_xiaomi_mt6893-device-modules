@@ -28,7 +28,7 @@ static struct mutex coulomb_lock;
 static struct mutex hw_coulomb_lock;
 static unsigned long reset_coulomb;
 static spinlock_t slock;
-static struct wakeup_source wlock;
+static struct wakeup_source *wlock;
 static wait_queue_head_t wait_que;
 static bool coulomb_thread_timeout;
 static int fgclog_level;
@@ -105,7 +105,7 @@ void wake_up_gauge_coulomb(void)
 
 	ft_err("%s %d %d %d %d\n",
 		__func__,
-		wlock.active,
+		wlock->active,
 		coulomb_thread_timeout,
 		coulomb_lock_cnt,
 		hw_coulomb_lock_cnt);
@@ -115,8 +115,8 @@ void wake_up_gauge_coulomb(void)
 	gauge_set_coulomb_interrupt1_lt(300);
 	mutex_hw_coulomb_unlock();
 	spin_lock_irqsave(&slock, flags);
-	if (wlock.active == 0)
-		__pm_stay_awake(&wlock);
+	if (wlock->active == 0)
+		__pm_stay_awake(wlock);
 	spin_unlock_irqrestore(&slock, flags);
 
 	coulomb_thread_timeout = true;
@@ -150,7 +150,7 @@ void gauge_coulomb_dump_list(void)
 
 	ft_debug("%s %d %d\n",
 		__func__,
-		wlock.active,
+		wlock->active,
 		coulomb_thread_timeout);
 
 	mutex_coulomb_lock();
@@ -372,7 +372,7 @@ void gauge_coulomb_stop(struct gauge_consumer *coulomb)
 
 }
 
-static struct timespec sstart[10];
+static struct timespec64 sstart[10];
 void gauge_coulomb_int_handler(void)
 {
 	int car, hw_car;
@@ -380,12 +380,12 @@ void gauge_coulomb_int_handler(void)
 	struct list_head *phead;
 	struct gauge_consumer *ptr = NULL;
 
-	get_monotonic_boottime(&sstart[0]);
+	ktime_get_boottime_ts64(&sstart[0]);
 	car = gauge_get_coulomb();
 	ft_trace("[%s] car:%d preCar:%d\n",
 		__func__,
 		car, pre_coulomb);
-	get_monotonic_boottime(&sstart[1]);
+	ktime_get_boottime_ts64(&sstart[1]);
 
 	if (list_empty(&coulomb_head_plus) != true) {
 		pos = coulomb_head_plus.next;
@@ -480,32 +480,32 @@ void gauge_coulomb_int_handler(void)
 		ft_trace("- list is empty\n");
 
 	pre_coulomb = car;
-	get_monotonic_boottime(&sstart[2]);
-	sstart[0] = timespec_sub(sstart[1], sstart[0]);
-	sstart[1] = timespec_sub(sstart[2], sstart[1]);
+	ktime_get_boottime_ts64(&sstart[2]);
+	sstart[0] = timespec64_sub(sstart[1], sstart[0]);
+	sstart[1] = timespec64_sub(sstart[2], sstart[1]);
 }
 
 static int gauge_coulomb_thread(void *arg)
 {
 	unsigned long flags = 0;
-	struct timespec start, end, duraction;
+	struct timespec64 start, end, duraction;
 
 	while (1) {
 		wait_event(wait_que, (coulomb_thread_timeout == true));
 		coulomb_thread_timeout = false;
-		get_monotonic_boottime(&start);
+		ktime_get_boottime_ts64(&start);
 		ft_trace("[%s]=>\n", __func__);
 		mutex_coulomb_lock();
 		gauge_coulomb_int_handler();
 		mutex_coulomb_unlock();
 
 		spin_lock_irqsave(&slock, flags);
-		__pm_relax(&wlock);
+		__pm_relax(wlock);
 		spin_unlock_irqrestore(&slock, flags);
 
 
-		get_monotonic_boottime(&end);
-		duraction = timespec_sub(end, start);
+		ktime_get_boottime_ts64(&end);
+		duraction = timespec64_sub(end, start);
 
 		ft_trace(
 			"%s time:%d ms %d %d\n",
@@ -529,7 +529,8 @@ void gauge_coulomb_service_init(void)
 	mutex_init(&coulomb_lock);
 	mutex_init(&hw_coulomb_lock);
 	spin_lock_init(&slock);
-	wakeup_source_init(&wlock, "gauge coulomb wakelock");
+	/* wakeup_source_init() is gone: register it like the stock one, without a device */
+	wlock = wakeup_source_register(NULL, "gauge coulomb wakelock");
 	init_waitqueue_head(&wait_que);
 	kthread_run(gauge_coulomb_thread, NULL, "gauge_coulomb_thread");
 

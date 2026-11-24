@@ -1,7 +1,59 @@
 # SPDX-License-Identifier: GPL-2.0-only
+config AGATE_CHARGER
+	bool "Xiaomi 11T (agate) charging stack"
+	depends on TCPC_CLASS
+	help
+	  The charging stack of the Xiaomi 11T 4.14 kernel: the MediaTek
+	  charger framework with the Xiaomi changes, the XMUSB350 charger
+	  type detection and the MT6360 charger driver. It replaces the
+	  MediaTek charger framework of this tree. It is built as modules.
+
+if AGATE_CHARGER
+
+# The stock 4.14 agate_defconfig values the stack is written against.
+config MTK_EXTERNAL_CHARGER_TYPE_DETECT
+	def_bool y
+
+config XMUSB350_DET_CHG
+	def_bool y
+
+config BQ2597X_CHARGE_PUMP
+	def_bool y
+
+config CHARGER_LN8000
+	def_bool y
+
+config FUEL_GAUGE_BQ27Z561
+	def_bool y
+
+config MTK_DISABLE_GAUGE
+	def_bool y
+
+config MTK_GAUGE_VERSION
+	int
+	default 30
+
+config MTBF_SUPPORT
+	def_bool y
+
+config MTK_PMIC_CHIP_MT6359P
+	def_bool y
+
+config MTK_PMIC_COMMON
+	def_bool y
+
+config MTK_ADDITIONAL_BATTERY_TABLE
+	def_bool y
+
+config MT6360_PMU_CHARGER_TYPE_DETECT
+	def_bool y
+
+endif
+
 config MTK_CHARGER
 	tristate "MediaTek Charging Driver"
 	depends on MTK_USB_TYPEC
+	depends on AGATE_CHARGER=n
 	help
 	  Say yes here to enable MediaTek charging driver.
 	  This driver contains charging control flow and
@@ -197,6 +249,7 @@ config DEVICE_MODULES_CHARGER_MT6360
 	tristate "Mediatek MT6360 Charger Driver"
 	depends on DEVICE_MODULES_MFD_MT6360
 	depends on MTK_USB_TYPEC
+	depends on AGATE_CHARGER=n
 	depends on REGULATOR
 	select LINEAR_RANGES
 	help
@@ -296,6 +349,7 @@ config MT6357_DO_CTD
 config MTK_CHARGER_TYPE_DETECT
 	tristate "Mediatek Charger Type Detect Driver"
 	depends on TCPC_CLASS
+	depends on AGATE_CHARGER=n
 	help
 	  Say Y here to enable Mediatek Charger Type Detect.
 	  Support enable charger type detect when receiving
