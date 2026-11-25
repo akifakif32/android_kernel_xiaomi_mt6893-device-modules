@@ -60,6 +60,7 @@ ccflags-y += \
 		-I$(GED_TOP)/include/ \
 		-I$(GED_TOP)/include/platform/ \
 		-I$(GPU_TOP)/hal/ \
+		-I$(GPU_TOP)/mt-plat/ \
 		-I$(GPU_TOP)/ \
 		-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/lcm/inc/ \
 		-I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq/ \
@@ -122,7 +123,7 @@ endif
 
 ged-$(CONFIG_SYNC_FILE) += src/ged_sync.o
 
-# obj-$(CONFIG_MTK_GPU_SUPPORT) += ged.o
+obj-$(CONFIG_MTK_GPU_SUPPORT) += ged.o
 
 # mtk_ged_mt6991-y := src/platform/ged_mt6991.o
 
