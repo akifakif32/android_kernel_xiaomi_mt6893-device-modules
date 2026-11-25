@@ -11,6 +11,7 @@ CFLAGS_soc_temp_lvts.o := -I$(srctree)/drivers/thermal
 CFLAGS_soc_temp_ldro.o := -I$(srctree)/drivers/thermal
 CFLAGS_vtskin_temp.o := -I$(srctree)/drivers/thermal
 CFLAGS_thermal_trace.o := -I$(DEVICE_MODULES_PATH)/drivers/thermal/mediatek
+CFLAGS_thermal_interface.o := -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq/v2/include
 
 ifneq ($(CONFIG_MTK_GPU_LEGACY),y)
 ifneq ($(CONFIG_MTK_TINYSYS_GPUEB_SUPPORT),)
@@ -30,7 +31,14 @@ obj-$(CONFIG_MTK_SOC_THERMAL)	+= soc_temp.o
 
 obj-$(CONFIG_MTK_THERMAL_IPI)	+= thermal_ipi.o
 
-#obj-$(CONFIG_MTK_THERMAL_INTERFACE)	+= thermal_interface.o
+obj-$(CONFIG_MTK_THERMAL_INTERFACE)	+= thermal_interface.o
+# GED calls set_gpu_pre_throttle(); ged/BUILD.bazel builds thermal_interface
+# as its dependency (ko_deps) also where MTK_THERMAL_INTERFACE is off, as in
+# mt6893_overlay.config. Without its DT node it does not probe and the call
+# returns -ENODEV.
+ifeq ($(CONFIG_MTK_THERMAL_INTERFACE),)
+obj-$(CONFIG_MTK_GPU_SUPPORT)	+= thermal_interface.o
+endif
 
 #obj-$(CONFIG_MTK_VTSKIN_THERMAL)	+= vtskin_temp.o
 
