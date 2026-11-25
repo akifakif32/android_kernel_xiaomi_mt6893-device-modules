@@ -73,6 +73,10 @@
 		mml_pq_aee(fmt, ##args); \
 		_aee_api(DB_OPT_MML_PQ, tag, fmt, ##args); \
 	} while (0)
+#else
+/* Without AEE: the same log, no exception report */
+#define mml_pq_aee(fmt, args...) _mml_log("[mml_pq][aee]" fmt, ##args)
+#define mml_pq_util_aee(module, fmt, args...) mml_pq_aee(fmt, ##args)
 #endif
 
 extern int mml_pq_ir_log;
