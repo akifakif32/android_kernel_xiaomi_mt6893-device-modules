@@ -77,8 +77,15 @@ static struct page *mtk_dmabuf_page_pool_remove(struct mtk_dmabuf_page_pool *poo
 				__func__, atomic64_read(&dmabuf_pool_pages));
 			atomic64_set(&dmabuf_pool_pages, 0);
 		}
-		goto out;
 #endif
+		/*
+		 * The lock is already dropped: as in page_pool.c, skip the
+		 * unlock below whatever OPLUS_FEATURE_MM_OSVELTE is. With the
+		 * goto inside the OPLUS block, every page taken from the pool
+		 * without that feature unlocked twice and drove the preempt
+		 * count negative (gralloc: IRQs then fail !in_hardirq(), storm).
+		 */
+		goto out;
 	}
 	spin_unlock(&pool->lock);
 out:
