@@ -18,6 +18,8 @@
 #include <linux/spinlock.h>
 #include <mt-plat/sync_write.h>
 #include "mt-plat/mtk_thermal_monitor.h"
+/* 6.12: struct thermal_zone_device is private to the thermal core */
+#include "thermal_core.h"
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/ktime.h>
@@ -375,27 +377,32 @@ int mtk_gpufreq_register(struct mt_gpufreq_power_table_info *freqs, int num)
 }
 EXPORT_SYMBOL(mtk_gpufreq_register);
 */
-static int tscpu_bind
-(struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
+/*
+ * 6.12 binds through .should_bind(), there is no .bind/.unbind. Keep the
+ * 4.14 tscpu_bind() rule (the first trip whose g_bindN names the cooler) and
+ * its side effects: binding the trip 1 cooler sets tc_mid_trip, binding the
+ * trip 0 or 1 cooler programs the hardware protection of all the thermal
+ * controllers. tscpu_unbind() put tc_mid_trip back when the zone went, see
+ * tscpu_unregister_thermal().
+ */
+static bool tscpu_should_bind(struct thermal_zone_device *thermal,
+			      const struct thermal_trip *trip,
+			      struct thermal_cooling_device *cdev,
+			      struct cooling_spec *c)
 {
-	int table_val = 0;
+	char *binds[] = { g_bind0, g_bind1, g_bind2, g_bind3, g_bind4,
+			  g_bind5, g_bind6, g_bind7, g_bind8, g_bind9 };
+	int table_val = trip_to_trip_desc(trip) - thermal->trips;
 
-	if (!strcmp(cdev->type, g_bind0)) {
-		table_val = 0;
-#if CFG_LVTS_DOMINATOR
-#if CFG_THERM_LVTS
-		lvts_config_all_tc_hw_protect(trip_temp[0], tc_mid_trip);
-#endif
-#else
-		tscpu_config_all_tc_hw_protect(trip_temp[0], tc_mid_trip);
-#endif
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind1)) {
-		table_val = 1;
-		/* only when a valid cooler is tried to bind here,
-		 * we set tc_mid_trip to trip_temp[1];
-		 */
+	if (!mtk_thermal_zone_should_bind(thermal, trip, cdev, binds, ARRAY_SIZE(binds)))
+		return false;
+
+	/* only when a valid cooler is tried to bind here,
+	 * we set tc_mid_trip to trip_temp[1];
+	 */
+	if (table_val == 1)
 		tc_mid_trip = trip_temp[1];
+	if (table_val == 0 || table_val == 1) {
 #if CFG_LVTS_DOMINATOR
 #if CFG_THERM_LVTS
 		lvts_config_all_tc_hw_protect(trip_temp[0], tc_mid_trip);
@@ -403,96 +410,11 @@ static int tscpu_bind
 #else
 		tscpu_config_all_tc_hw_protect(trip_temp[0], tc_mid_trip);
 #endif
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind2)) {
-		table_val = 2;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind3)) {
-		table_val = 3;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind4)) {
-		table_val = 4;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind5)) {
-		table_val = 5;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind6)) {
-		table_val = 6;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind7)) {
-		table_val = 7;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind8)) {
-		table_val = 8;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind9)) {
-		table_val = 9;
-		/* tscpu_dprintk("tscpu_bind %s\n", cdev->type); */
-	} else {
-		return 0;
-	}
-
-	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
-		tscpu_warn("%s error binding cooling dev\n", __func__);
-		return -EINVAL;
 	}
 
 	tscpu_printk("%s binding OK, %d\n", __func__, table_val);
-	return 0;
+	return true;
 }
-
-static int tscpu_unbind
-(struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
-{
-	int table_val = 0;
-
-	if (!strcmp(cdev->type, g_bind0)) {
-		table_val = 0;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind1)) {
-		table_val = 1;
-		/* only when a valid cooler is tried to bind here,
-		 * we set tc_mid_trip to trip_temp[1];
-		 */
-		tc_mid_trip = -275000;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind2)) {
-		table_val = 2;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind3)) {
-		table_val = 3;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind4)) {
-		table_val = 4;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind5)) {
-		table_val = 5;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind6)) {
-		table_val = 6;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind7)) {
-		table_val = 7;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind8)) {
-		table_val = 8;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else if (!strcmp(cdev->type, g_bind9)) {
-		table_val = 9;
-		/* tscpu_dprintk("tscpu_unbind %s\n", cdev->type); */
-	} else
-		return 0;
-
-
-	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
-		tscpu_warn("%s error unbinding cooling dev\n", __func__);
-		return -EINVAL;
-	}
-
-	tscpu_printk("%s unbinding OK\n", __func__);
-	return 0;
-}
-
 
 static int tscpu_change_mode
 (struct thermal_zone_device *thermal, enum thermal_device_mode mode)
@@ -610,8 +532,7 @@ static int tscpu_get_temp
 
 /* bind callback functions to thermalzone */
 static struct thermal_zone_device_ops mtktscpu_dev_ops = {
-	.bind = tscpu_bind,
-	.unbind = tscpu_unbind,
+	.should_bind = tscpu_should_bind,
 	.get_temp = tscpu_get_temp,
 	.change_mode = tscpu_change_mode,
 	.get_crit_temp = tscpu_get_crit_temp,
@@ -1415,6 +1336,8 @@ static void tscpu_unregister_thermal(void)
 	if (thz_dev) {
 		mtk_thermal_zone_device_unregister(thz_dev);
 		thz_dev = NULL;
+		/* 4.14 tscpu_unbind() of the trip 1 cooler, which 6.12 no longer calls */
+		tc_mid_trip = -275000;
 	}
 
 }

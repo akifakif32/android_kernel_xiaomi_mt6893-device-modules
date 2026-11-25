@@ -115,4 +115,17 @@ extern int setMaxbrightness(int max_level, int enable);
 #endif
 
 extern void machine_power_off(void);
+
+/*
+ * should_bind() of the legacy zones (6.12 has no .bind): bind @cdev to @trip
+ * as the 4.14 zone .bind() did, to the first trip whose name in @binds is
+ * the cooler's (v1/mtk_thermal_monitor.c).
+ */
+struct thermal_trip;
+struct cooling_spec;
+bool mtk_thermal_zone_should_bind(struct thermal_zone_device *tz,
+				  const struct thermal_trip *trip,
+				  struct thermal_cooling_device *cdev,
+				  char * const *binds, int num_binds);
+
 #endif
