@@ -2083,11 +2083,15 @@ static int __init thermal_monitor_init(void)
 		//mt6358tsbuck1_init();
 		//mt6358tsbuck2_init();
 		//mt6358tsbuck3_init();
-//mt6359vcore_init();
-//mt6359vproc_init();
-//mt6359vgpu_init();
-//mt6359tsx_init();
-//mt6359dcxo_init();
+		/* MT6359 zones, the imgsensor zones (tzimgs0..) and the WMT zone, as on
+		 * 4.14 and the other platforms: the vendor thermal HAL needs their
+		 * *-sysrst/-pa coolers.
+		 */
+		mt6359vcore_init();
+		mt6359vproc_init();
+		mt6359vgpu_init();
+		mt6359tsx_init();
+		mt6359dcxo_init();
 //mtkts_btsnrpa_init();
 		mtktsbattery_init();
 		mtkts_bts_init();
@@ -2095,9 +2099,9 @@ static int __init thermal_monitor_init(void)
 		mtktspa_init();
 		mtk_mdm_txpwr_init();
 		mtktscharger_init();
-		//mtk_imgs_init();
+		mtk_imgs_init();
 		mtkts_dctm_init();
-		//wmt_tm_init();
+		wmt_tm_init();
 		tsallts_init();
 		return 0;
 }
@@ -2126,20 +2130,20 @@ static void __exit thermal_monitor_exit(void)
 	//mt6358tsbuck1_exit();
 	//mt6358tsbuck2_exit();
 	//mt6358tsbuck3_exit();
-//mt6359vcore_exit();
-//mt6359vproc_exit();
-//mt6359vgpu_exit();
-//mt6359tsx_exit();
-//mt6359dcxo_exit();
+	mt6359vcore_exit();
+	mt6359vproc_exit();
+	mt6359vgpu_exit();
+	mt6359tsx_exit();
+	mt6359dcxo_exit();
 //mtkts_btsnrpa_exit();
 	mtktsbattery_exit();
 	mtkts_bts_exit();
 	mtkts_btsmdpa_exit();
 	mtk_mdm_txpwr_exit();
 	mtktscharger_exit();
-	//mtk_imgs_exit();
+	mtk_imgs_exit();
 	mtkts_dctm_exit();
-	//wmt_tm_deinit();
+	wmt_tm_deinit();
 	tsallts_exit();
 }
 

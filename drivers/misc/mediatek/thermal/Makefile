@@ -67,8 +67,12 @@ thermal_monitor-y += common/thermal_zones/mtk_ts_pa_thput.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_charger.o
 
 
+# As on 4.14, only with the combo Wi-Fi: mtk_ts_wmt reads it through the WMT
+# stub of the connectivity build-in adapter (mtk_wcn_cmb_stub_query_ctrl).
+ifneq ($(CONFIG_MTK_COMBO_WIFI),)
 ifeq ($(strip $(CONFIG_MTK_PLAT_POWER_6853)),)
 thermal_monitor-y += common/thermal_zones/mtk_ts_wmt.o
+endif
 endif
 
 thermal_monitor-y += common/thermal_zones/mtk_tsAll.o
@@ -195,14 +199,16 @@ endif
 
 ifneq ($(strip $(CONFIG_MTK_PLAT_POWER_6893)),)
 include $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/thermal/v1/src/Makefile
+# MT6359 buck/TSX/DCXO zones and their *-sysrst coolers, built on 4.14 (mt6893/src)
+# and asked for by the vendor thermal HAL; DT nodes in mt6359p.dtsi.
 ccflags-y  += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq/v2_legacy/include
 ccflags-y  += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/thermal/v1/inc
 
-#thermal_monitor-y += v1/src/mtk_ts_6359vcore.o
-#thermal_monitor-y += v1/src/mtk_ts_6359vproc.o
-#thermal_monitor-y += v1/src/mtk_ts_6359vgpu.o
-#thermal_monitor-y += v1/src/mtk_ts_6359tsx.o
-#thermal_monitor-y += v1/src/mtk_ts_6359dcxo.o
+thermal_monitor-y += v1/src/mtk_ts_6359vcore.o
+thermal_monitor-y += v1/src/mtk_ts_6359vproc.o
+thermal_monitor-y += v1/src/mtk_ts_6359vgpu.o
+thermal_monitor-y += v1/src/mtk_ts_6359tsx.o
+thermal_monitor-y += v1/src/mtk_ts_6359dcxo.o
 thermal_monitor-y += v1/mtk_thermal_monitor.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_imgsensor.o
 #thermal_monitor-y += common/thermal_zones/mtk_ts_btsnrpa.o

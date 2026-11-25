@@ -15,6 +15,8 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include "mt-plat/mtk_thermal_monitor.h"
+/* 6.12: struct thermal_zone_device is private to the thermal core */
+#include "thermal_core.h"
 #include "mach/mtk_thermal.h"
 #include "mtk_thermal_timer.h"
 //#include <mt-plat/upmu_common.h>
@@ -31,7 +33,7 @@
  */
 static kuid_t uid = KUIDT_INIT(0);
 static kgid_t gid = KGIDT_INIT(1000);
-static DEFINE_SEMAPHORE(sem_mutex);
+static DEFINE_SEMAPHORE(sem_mutex, 1);
 static int isTimerCancelled;
 
 /**
@@ -56,6 +58,7 @@ static struct thermal_cooling_device *cl_dev_sysrst;
 static int kernelmode;
 
 static int g_THERMAL_TRIP[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static struct thermal_trip trips[10];
 
 static int num_trip = 1;
 static char g_bind0[20] = { 0 };
@@ -91,122 +94,25 @@ static int mt6359vproc_get_temp(struct thermal_zone_device *thermal, int *t)
 	return 0;
 }
 
-static int mt6359vproc_bind
-(struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
+/*
+ * 6.12 binds through .should_bind(), there is no .bind/.unbind: the 4.14
+ * mt6359vproc_bind() rule, the first trip whose g_bindN names the cooler.
+ */
+static bool mt6359vproc_should_bind(struct thermal_zone_device *thermal,
+                              const struct thermal_trip *trip,
+                              struct thermal_cooling_device *cdev,
+                              struct cooling_spec *c)
 {
-	int table_val = 0;
+	char *binds[] = { g_bind0, g_bind1, g_bind2, g_bind3, g_bind4,
+			  g_bind5, g_bind6, g_bind7, g_bind8, g_bind9 };
 
-	if (!strcmp(cdev->type, g_bind0)) {
-		table_val = 0;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind1)) {
-		table_val = 1;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind2)) {
-		table_val = 2;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind3)) {
-		table_val = 3;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind4)) {
-		table_val = 4;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind5)) {
-		table_val = 5;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind6)) {
-		table_val = 6;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind7)) {
-		table_val = 7;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind8)) {
-		table_val = 8;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind9)) {
-		table_val = 9;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else {
-		return 0;
-	}
-
-	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
-		mtktspmic_info(
-			"[%s] error binding cooling dev\n", __func__);
-		return -EINVAL;
-	}
-
-	mtktspmic_dprintk("[%s] binding OK, %d\n", __func__, table_val);
-	return 0;
+	return mtk_thermal_zone_should_bind(thermal, trip, cdev, binds, ARRAY_SIZE(binds));
 }
-
-static int mt6359vproc_unbind(struct thermal_zone_device *thermal,
-			    struct thermal_cooling_device *cdev)
-{
-	int table_val = 0;
-
-	if (!strcmp(cdev->type, g_bind0)) {
-		table_val = 0;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind1)) {
-		table_val = 1;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind2)) {
-		table_val = 2;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind3)) {
-		table_val = 3;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind4)) {
-		table_val = 4;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind5)) {
-		table_val = 5;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind6)) {
-		table_val = 6;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind7)) {
-		table_val = 7;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind8)) {
-		table_val = 8;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind9)) {
-		table_val = 9;
-		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else
-		return 0;
-
-	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
-		mtktspmic_info(
-			"[%s] error unbinding cooling dev\n", __func__);
-		return -EINVAL;
-	}
-
-	mtktspmic_dprintk("[%s] unbinding OK\n", __func__);
-	return 0;
-}
-
 
 static int mt6359vproc_change_mode
 (struct thermal_zone_device *thermal, enum thermal_device_mode mode)
 {
 	kernelmode = mode;
-	return 0;
-}
-
-static int mt6359vproc_get_trip_type
-(struct thermal_zone_device *thermal, int trip, enum thermal_trip_type *type)
-{
-	*type = g_THERMAL_TRIP[trip];
-	return 0;
-}
-
-static int mt6359vproc_get_trip_temp
-(struct thermal_zone_device *thermal, int trip, int *temp)
-{
-	*temp = trip_temp[trip];
 	return 0;
 }
 
@@ -219,12 +125,9 @@ static int mt6359vproc_get_crit_temp
 
 /* bind callback functions to thermalzone */
 static struct thermal_zone_device_ops mt6359vproc_dev_ops = {
-	.bind = mt6359vproc_bind,
-	.unbind = mt6359vproc_unbind,
+	.should_bind = mt6359vproc_should_bind,
 	.get_temp = mt6359vproc_get_temp,
 	.change_mode = mt6359vproc_change_mode,
-	.get_trip_type = mt6359vproc_get_trip_type,
-	.get_trip_temp = mt6359vproc_get_trip_temp,
 	.get_crit_temp = mt6359vproc_get_crit_temp,
 };
 
@@ -516,8 +419,15 @@ static int mt6359vproc_register_thermal(void)
 {
 
 	/* trips : trip 0~2 */
+	int i;
+
+	/* 6.12 takes the trips at registration (no .get_trip_type/.get_trip_temp) */
+	for (i = 0; i < num_trip; i++) {
+		trips[i].temperature = trip_temp[i];
+		trips[i].type = g_THERMAL_TRIP[i];
+	}
 	thz_dev = mtk_thermal_zone_device_register(
-			"mt6359vproc", num_trip, NULL,
+			"mt6359vproc", trips, num_trip, NULL,
 			&mt6359vproc_dev_ops, 0, 0, 0, interval * 1000);
 
 	return 0;
