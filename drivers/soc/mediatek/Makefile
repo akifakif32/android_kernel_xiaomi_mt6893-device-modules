@@ -28,3 +28,6 @@ obj-$(CONFIG_DEVICE_MODULES_MTK_MMSYS_MUTEX) += mtk-mutex.o
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmp
 obj-$(CONFIG_MTK_MMDVFS) += mtk-mmdvfs.o
 obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o
+# mtk-mbox and mtk_tinysys_ipi are only defined in BUILD.bazel, as
+# dependencies of the tinysys drivers; the SSPM v2 driver needs them.
+obj-$(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) += mtk-mbox.o mtk_tinysys_ipi.o
