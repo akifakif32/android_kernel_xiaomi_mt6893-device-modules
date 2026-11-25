@@ -12,7 +12,14 @@
 /* Must be the same as item number in region_sizes[], which in
  * /vendor/mediatek/proprietary/hardware/gralloc_extra/ge_misc.cpp
  */
-#define GE_ALLOC_STRUCT_NUM 22
+/*
+ * agate: the 4.14 GED value. The vendor gralloc (MIUI14, 4.14 GED ABI)
+ * passes 18 region sizes to GE_ALLOC (4.14 drivers/misc/mediatek/gpu/ged
+ * ged_ge.h); with the 22 of the newer userspace, ged_dispatch() rejects its
+ * input as too small, gralloc gets no GE fd and its buffers carry fd -1,
+ * which binder refuses: no graphic buffers, black screen.
+ */
+#define GE_ALLOC_STRUCT_NUM 18
 #define GE_MAX_REGION_SIZE 8192
 
 GED_ERROR ged_ge_init(void);
