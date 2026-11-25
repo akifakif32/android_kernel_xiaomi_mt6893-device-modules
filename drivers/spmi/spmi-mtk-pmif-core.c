@@ -23,9 +23,7 @@
 #endif
 #include "mt-plat/mtk_ccci_common.h"
 #include "spmi-mtk.h"
-#if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
-#endif
 #if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
 #include <mt-plat/mrdump.h>
 #endif
