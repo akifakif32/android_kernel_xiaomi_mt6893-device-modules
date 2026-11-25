@@ -79,6 +79,83 @@ static int last_fbt_weight;
 static DEFINE_MUTEX(layering_info_lock);
 static DEFINE_MUTEX(layering_rule_lock);
 
+/* agate: set under layering_rule_lock while a 4.14 HWC request runs */
+static bool layering_rule_v414;
+
+static void layer_config_from_v414(struct drm_mtk_layer_config *c,
+				   const struct drm_mtk_layer_config_v414 *o)
+{
+	memset(c, 0, sizeof(*c));
+	c->ovl_id = o->ovl_id;
+	c->src_fmt = o->src_fmt;
+	c->dataspace = o->dataspace;
+	c->dst_offset_x = o->dst_offset_x;
+	c->dst_offset_y = o->dst_offset_y;
+	c->dst_width = o->dst_width;
+	c->dst_height = o->dst_height;
+	c->ext_sel_layer = o->ext_sel_layer;
+	c->src_offset_x = o->src_offset_x;
+	c->src_offset_y = o->src_offset_y;
+	c->src_width = o->src_width;
+	c->src_height = o->src_height;
+	c->layer_caps = o->layer_caps;
+	c->clip = o->clip;
+	c->compress = o->compress;
+	c->secure = o->secure;
+}
+
+static void layer_config_to_v414(struct drm_mtk_layer_config_v414 *o,
+				 const struct drm_mtk_layer_config *c)
+{
+	memset(o, 0, sizeof(*o));
+	o->ovl_id = c->ovl_id;
+	o->src_fmt = c->src_fmt;
+	o->dataspace = c->dataspace;
+	o->dst_offset_x = c->dst_offset_x;
+	o->dst_offset_y = c->dst_offset_y;
+	o->dst_width = c->dst_width;
+	o->dst_height = c->dst_height;
+	o->ext_sel_layer = c->ext_sel_layer;
+	o->src_offset_x = c->src_offset_x;
+	o->src_offset_y = c->src_offset_y;
+	o->src_width = c->src_width;
+	o->src_height = c->src_height;
+	o->layer_caps = c->layer_caps;
+	o->clip = c->clip;
+	o->compress = c->compress;
+	o->secure = c->secure;
+}
+
+static int copy_layer_config_from_user_v414(struct drm_mtk_layer_config *dst,
+					    const void __user *src, int n)
+{
+	const struct drm_mtk_layer_config_v414 __user *s = src;
+	struct drm_mtk_layer_config_v414 o;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (copy_from_user(&o, &s[i], sizeof(o)))
+			return -EFAULT;
+		layer_config_from_v414(&dst[i], &o);
+	}
+	return 0;
+}
+
+static int copy_layer_config_to_user_v414(void __user *dst,
+					  const struct drm_mtk_layer_config *src, int n)
+{
+	struct drm_mtk_layer_config_v414 __user *d = dst;
+	struct drm_mtk_layer_config_v414 o;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		layer_config_to_v414(&o, &src[i]);
+		if (copy_to_user(&d[i], &o, sizeof(o)))
+			return -EFAULT;
+	}
+	return 0;
+}
+
 #define DISP_MML_LAYER_LIMIT 1
 #define DISP_LAYER_RULE_MAX_NUM 1024
 
@@ -3881,6 +3958,12 @@ _copy_layer_info_from_disp(struct drm_mtk_layering_info *disp_info_user,
 	if (debug_mode) {
 		memcpy(l_info->input_config[disp_idx],
 		       disp_info_user->input_config[disp_idx], layer_size);
+	} else if (layering_rule_v414) {
+		/* 4.14 HWC: its layer configs, no MML (mml_cfg stays zeroed) */
+		if (copy_layer_config_from_user_v414(l_info->input_config[disp_idx],
+				(const void __user *)disp_info_user->input_config[disp_idx],
+				layer_num))
+			return -EFAULT;
 	} else {
 		if (copy_from_user(l_info->input_config[disp_idx],
 				   disp_info_user->input_config[disp_idx],
@@ -3952,6 +4035,14 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 	if (debug_mode) {
 		memcpy(disp_info_user->input_config[disp_idx],
 		       l_info->input_config[disp_idx], layer_size);
+	} else if (layering_rule_v414) {
+		if (copy_layer_config_to_user_v414(
+				(void __user *)disp_info_user->input_config[disp_idx],
+				l_info->input_config[disp_idx],
+				disp_info_user->layer_num[disp_idx]))
+			ret = -EFAULT;
+		vfree(l_info->input_config[disp_idx]);
+		vfree(l_info->mml_cfg[disp_idx]);
 	} else {
 		if (copy_to_user(disp_info_user->input_config[disp_idx],
 				 l_info->input_config[disp_idx], layer_size)) {
@@ -5708,6 +5799,63 @@ int mtk_layering_rule_ioctl(struct drm_device *dev, void *data,
 		DDPPR_ERR("layering_rule_start error:%d\n", ret);
 	mutex_unlock(&layering_rule_lock);
 
+	return 0;
+}
+
+/* agate: MTK_LAYERING_RULE from the 4.14 vendor HWC, see mtk_layering_rule_base.h */
+int mtk_layering_rule_ioctl_v414(struct drm_device *dev, void __user *argp)
+{
+	struct drm_mtk_layering_info_v414 old;
+	struct drm_mtk_layering_info info;
+	int i, ret;
+
+	if (copy_from_user(&old, argp, sizeof(old)))
+		return -EFAULT;
+
+	memset(&info, 0, sizeof(info));
+	/* displays the 4.14 HWC has no slot for: no GLES range, as the HWC sets it */
+	for (i = LYE_CRTC_V414; i < LYE_CRTC; i++) {
+		info.gles_head[i] = -1;
+		info.gles_tail[i] = -1;
+	}
+	for (i = 0; i < LYE_CRTC_V414; i++) {
+		info.input_config[i] = (struct drm_mtk_layer_config *)old.input_config[i];
+		info.disp_mode[i] = old.disp_mode[i];
+		info.disp_mode_idx[i] = old.disp_mode_idx[i];
+		info.layer_num[i] = old.layer_num[i];
+		info.gles_head[i] = old.gles_head[i];
+		info.gles_tail[i] = old.gles_tail[i];
+		/* the displays in use, for the OVL mapping tables */
+		if (old.layer_num[i] > 0)
+			info.disp_list |= BIT(i);
+	}
+	info.hrt_num = old.hrt_num;
+	info.res_idx = old.res_idx;
+	info.hrt_weight = old.hrt_weight;
+	info.hrt_idx = old.hrt_idx;
+
+	mutex_lock(&layering_rule_lock);
+	layering_rule_v414 = true;
+	ret = layering_rule_start(&info, 0, dev);
+	layering_rule_v414 = false;
+	if (ret < 0)
+		DDPPR_ERR("layering_rule_start (4.14 HWC) error:%d\n", ret);
+	mutex_unlock(&layering_rule_lock);
+
+	for (i = 0; i < LYE_CRTC_V414; i++) {
+		old.disp_mode[i] = info.disp_mode[i];
+		old.disp_mode_idx[i] = info.disp_mode_idx[i];
+		old.layer_num[i] = info.layer_num[i];
+		old.gles_head[i] = info.gles_head[i];
+		old.gles_tail[i] = info.gles_tail[i];
+	}
+	old.hrt_num = info.hrt_num;
+	old.res_idx = info.res_idx;
+	old.hrt_weight = info.hrt_weight;
+	old.hrt_idx = info.hrt_idx;
+
+	if (copy_to_user(argp, &old, sizeof(old)))
+		return -EFAULT;
 	return 0;
 }
 

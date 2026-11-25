@@ -11684,11 +11684,82 @@ EXPORT_SYMBOL(mtk_drm_compat_ioctl);
 #define mtk_drm_compat_ioctl NULL
 #endif
 
+/*
+ * agate: the 4.14 layouts of MTK_GET_DISPLAY_CAPS and MTK_LAYERING_RULE,
+ * which the vendor HWC (MIUI14 hwcomposer.mt6893.so, 4.14
+ * include/uapi/drm/mediatek_drm.h) still passes: 6.12 put color_format/
+ * max_bin/max_channel before msync_level_num in the caps and reworked the
+ * layering info (mtk_layering_rule_base.h). The ioctl numbers carry the
+ * struct sizes, so the old requests are told apart here, before drm_ioctl();
+ * the rest (same layout, or fields only appended, which drm_ioctl() already
+ * handles) goes on unchanged.
+ */
+struct mtk_drm_disp_caps_info_v414 {
+	unsigned int hw_ver;
+	unsigned int disp_feature_flag;
+	int lcm_degree;
+	unsigned int rsz_in_max[2];
+	int lcm_color_mode;
+	unsigned int max_luminance;
+	unsigned int average_luminance;
+	unsigned int min_luminance;
+	unsigned int msync_level_num;
+};
+
+#define DRM_IOCTL_MTK_GET_DISPLAY_CAPS_V414	DRM_IOWR(DRM_COMMAND_BASE + \
+		DRM_MTK_GET_DISPLAY_CAPS, struct mtk_drm_disp_caps_info_v414)
+
+static long mtk_drm_get_display_caps_ioctl_v414(struct drm_file *file_priv,
+						void __user *argp)
+{
+	struct mtk_drm_disp_caps_info_v414 old;
+	struct mtk_drm_disp_caps_info caps;
+	int ret;
+
+	if (copy_from_user(&old, argp, sizeof(old)))
+		return -EFAULT;
+
+	memset(&caps, 0, sizeof(caps));
+	ret = mtk_drm_get_display_caps_ioctl(file_priv->minor->dev, &caps, file_priv);
+	if (ret)
+		return ret;
+
+	old.hw_ver = caps.hw_ver;
+	old.disp_feature_flag = caps.disp_feature_flag;
+	old.lcm_degree = caps.lcm_degree;
+	old.rsz_in_max[0] = caps.rsz_in_max[0];
+	old.rsz_in_max[1] = caps.rsz_in_max[1];
+	old.lcm_color_mode = caps.lcm_color_mode;
+	old.max_luminance = caps.max_luminance;
+	old.average_luminance = caps.average_luminance;
+	old.min_luminance = caps.min_luminance;
+	old.msync_level_num = caps.msync_level_num;
+
+	if (copy_to_user(argp, &old, sizeof(old)))
+		return -EFAULT;
+	return 0;
+}
+
+static long mtk_drm_unlocked_ioctl(struct file *filp, unsigned int cmd,
+				   unsigned long arg)
+{
+	struct drm_file *file_priv = filp->private_data;
+
+	switch (cmd) {
+	case DRM_IOCTL_MTK_GET_DISPLAY_CAPS_V414:
+		return mtk_drm_get_display_caps_ioctl_v414(file_priv, (void __user *)arg);
+	case DRM_IOCTL_MTK_LAYERING_RULE_V414:
+		return mtk_layering_rule_ioctl_v414(file_priv->minor->dev,
+						    (void __user *)arg);
+	}
+	return drm_ioctl(filp, cmd, arg);
+}
+
 static const struct file_operations mtk_drm_fops = {
 	.owner = THIS_MODULE,
 	.open = drm_open,
 	.release = drm_release,
-	.unlocked_ioctl = drm_ioctl,
+	.unlocked_ioctl = mtk_drm_unlocked_ioctl,
 	.mmap = mtk_drm_gem_mmap,
 	.poll = drm_poll,
 	.read = drm_read,

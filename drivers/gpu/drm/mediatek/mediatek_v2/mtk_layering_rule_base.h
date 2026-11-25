@@ -243,6 +243,50 @@ bool mtk_is_layer_id_valid(struct drm_mtk_layering_info *disp_info,
 			   int disp_idx, int i);
 int mtk_layering_rule_ioctl(struct drm_device *drm, void *data,
 	struct drm_file *file_priv);
+
+/*
+ * agate: the MTK_LAYERING_RULE ABI of the 4.14 kernel (include/uapi/drm/
+ * mediatek_drm.h there), which the vendor HWC (MIUI14 hwcomposer.mt6893.so)
+ * still uses: 3 displays, none of disp_caps/frame_idx/disp_idx/disp_list/
+ * wb_cfg/exec_reserved_time/dbi_count_cfg, and layer configs without
+ * buffer_alloc_id. The ioctl number carries the struct size, which tells it
+ * apart from the 6.12 one (mtk_drm_unlocked_ioctl()).
+ */
+#define LYE_CRTC_V414 3
+
+struct drm_mtk_layer_config_v414 {
+	__u32 ovl_id;
+	__u32 src_fmt;
+	int dataspace;
+	__u32 dst_offset_x, dst_offset_y;
+	__u32 dst_width, dst_height;
+	int ext_sel_layer;
+	__u32 src_offset_x, src_offset_y;
+	__u32 src_width, src_height;
+	__u32 layer_caps;
+	__u32 clip;
+	__u8 compress;
+	__u8 secure;
+};
+
+struct drm_mtk_layering_info_v414 {
+	struct drm_mtk_layer_config_v414 __user *input_config[LYE_CRTC_V414];
+	int disp_mode[LYE_CRTC_V414];
+	int disp_mode_idx[LYE_CRTC_V414];
+	int layer_num[LYE_CRTC_V414];
+	int gles_head[LYE_CRTC_V414];
+	int gles_tail[LYE_CRTC_V414];
+	int hrt_num;
+	int res_idx;
+	__u32 hrt_weight;
+	__u32 hrt_idx;
+	void __user *mml_cfg[LYE_CRTC_V414];
+};
+
+#define DRM_IOCTL_MTK_LAYERING_RULE_V414	DRM_IOWR(DRM_COMMAND_BASE + \
+		DRM_MTK_LAYERING_RULE, struct drm_mtk_layering_info_v414)
+
+int mtk_layering_rule_ioctl_v414(struct drm_device *drm, void __user *argp);
 #if IS_ENABLED(CONFIG_COMPAT)
 int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 	unsigned long arg);
