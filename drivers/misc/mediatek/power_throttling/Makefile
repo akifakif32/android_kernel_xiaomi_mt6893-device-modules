@@ -13,5 +13,6 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/power_throttling/
 
 obj-$(CONFIG_PMIC_LBAT_SERVICE) += pmic_lbat_service.o
 obj-$(CONFIG_PMIC_LBAT_SERVICE) += pmic_lvsys_notify.o
+obj-$(CONFIG_MTK_DYNAMIC_LOADING_POWER_THROTTLING) += mtk_dynamic_loading_throttling.o
 # obj-$(CONFIG_MTK_MD_POWER_THROTTLING) += mtk_md_power_throttling.o
 
