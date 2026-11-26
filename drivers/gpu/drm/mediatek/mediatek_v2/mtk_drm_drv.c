@@ -39,6 +39,8 @@
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_debugfs.h"
 #include "mtk_drm_drv.h"
+#include "mi_disp/mi_disp_feature.h"
+#include "mi_disp/mi_disp_log.h"
 #include "mtk_drm_fb.h"
 #include "mtk_drm_gem.h"
 #include "mtk_drm_session.h"
@@ -13809,6 +13811,10 @@ static int __init mtk_drm_init(void)
 	int ret;
 	int i;
 
+	/* Xiaomi display layer, as in the stock 4.14 driver */
+	mi_disp_feature_init();
+	mi_disp_log_init();
+
 	DDPINFO("%s+\n", __func__);
 	for (i = 0; i < ARRAY_SIZE(mtk_drm_drivers); i++) {
 		DDPINFO("%s register %s driver\n",
@@ -13843,6 +13849,9 @@ static void __exit mtk_drm_exit(void)
 
 	for (i = ARRAY_SIZE(mtk_drm_drivers) - 1; i >= 0; i--)
 		platform_driver_unregister(mtk_drm_drivers[i]);
+
+	mi_disp_log_exit();
+	mi_disp_feature_exit();
 }
 module_init(mtk_drm_init);
 module_exit(mtk_drm_exit);

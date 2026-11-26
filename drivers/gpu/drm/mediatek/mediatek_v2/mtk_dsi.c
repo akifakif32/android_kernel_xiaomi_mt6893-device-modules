@@ -53,6 +53,12 @@
 #include "mtk_drm_mmp.h"
 #include "mtk_drm_arr.h"
 #include "mtk_panel_ext.h"
+/* Xiaomi display layer, as in the stock 4.14 driver */
+#include "mi_disp/mi_disp_feature.h"
+#include "mi_disp/mi_disp_esd_check.h"
+#include "mi_disp/mi_dsi_display.h"
+
+void mi_dsi_panel_mi_cfg_state_update(struct mtk_dsi *dsi, int power_state);
 #include "mtk_disp_notify.h"
 #include "mtk_dsi.h"
 #include "platform/mtk_drm_platform.h"
@@ -648,6 +654,29 @@ static void mtk_dsi_mask(struct mtk_dsi *dsi, u32 offset, u32 mask, u32 data)
 }
 
 #define CHK_SWITCH(a, b)  ((a == 0) ? b : a)
+
+/* the primary DSI, for get_dsi_doze_state() (stock g_output_comp) */
+static struct mtk_dsi *mi_primary_dsi;
+
+static bool mtk_dsi_doze_state(struct mtk_dsi *dsi);
+
+/* Xiaomi, stock 4.14: doze state of the primary display for the panel */
+bool get_dsi_doze_state(void)
+{
+	struct mtk_dsi *dsi = mi_primary_dsi;
+	struct drm_crtc *crtc;
+
+	if (!dsi) {
+		pr_err("%s: no primary DSI\n", __func__);
+		return false;
+	}
+	crtc = dsi->encoder.crtc;
+	if (!crtc || !crtc->state)
+		return false;
+
+	return mtk_dsi_doze_state(dsi);
+}
+EXPORT_SYMBOL(get_dsi_doze_state);
 
 static bool mtk_dsi_doze_state(struct mtk_dsi *dsi)
 {
@@ -5259,6 +5288,9 @@ static void mtk_output_en_doze_switch(struct mtk_dsi *dsi)
 		panel_funcs->doze_disable(dsi->panel, dsi,
 			mipi_dsi_dcs_write_gce2, NULL);
 #endif /* OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT */
+		/* Xiaomi, stock 4.14 */
+		dsi->mi_cfg.feature_val[DISP_FEATURE_DOZE_BRIGHTNESS] = DOZE_TO_NORMAL;
+		mi_disp_err_flag_esd_check_switch(&dsi->ddp_comp.mtk_crtc->base, true);
 
 		if (dsi->cur_panel_param_changed) {
 			/*
@@ -5269,6 +5301,21 @@ static void mtk_output_en_doze_switch(struct mtk_dsi *dsi)
 			 */
 			mtk_update_panel_param(mtk_crtc, dsi);
 		}
+	}
+
+	/* Xiaomi, stock 4.14: entering doze is LP1 for the Xiaomi listeners */
+	if (doze_enabled) {
+		int blank = MI_DISP_DPMS_LP1;
+		struct disp_event event = {
+			.disp_id = MI_DISP_PRIMARY,
+			.type = MI_DISP_EVENT_POWER,
+			.length = sizeof(blank),
+		};
+
+		g_notify_data.data = &blank;
+		g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+		mi_disp_notifier_call_chain(MI_DISP_DPMS_EVENT, &g_notify_data);
+		mi_disp_feature_event_notify(&event, (u8 *)&blank);
 	}
 
 	/* Display mode switch */
@@ -6265,6 +6312,13 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	struct dsi_panel_lcm *ctx = NULL;
 #endif /* OPLUS_FEATURE_DISPLAY */
 
+	int blank;
+	struct disp_event event = {
+		.disp_id = MI_DISP_PRIMARY,
+		.type = MI_DISP_EVENT_POWER,
+		.length = sizeof(blank),
+	};
+
 	DDPINFO("%s +\n", __func__);
 
 	if (!mtk_crtc || !mtk_state || !priv || !crtc) {
@@ -6272,6 +6326,10 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 			__FILE__, __LINE__);
 		return;
 	}
+
+	/* Xiaomi, stock 4.14 */
+	dsi->mi_cfg.crc_state = CRC_MODE_MAX;
+	dsi->mi_cfg.gir_state = GIR_MODE_MAX;
 
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_SPHRT)) {
 		crtc_idx = drm_crtc_index(crtc);
@@ -6289,6 +6347,15 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 		mtk_dsi_gce_event_cfg(dsi, &dsi->ddp_comp, NULL);
 
 	if (dsi->output_en) {
+		/* Xiaomi, stock 4.14: leaving doze with the output on */
+		if (!new_doze_state) {
+			blank = MI_DISP_DPMS_ON;
+			g_notify_data.data = &blank;
+			g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+			mi_disp_notifier_call_chain(MI_DISP_DPMS_EVENT, &g_notify_data);
+			mi_disp_feature_event_notify(&event, (u8 *)&blank);
+		}
+
 		if (mtk_dsi_doze_status_change(dsi)) {
 			mtk_dsi_pre_cmd(dsi, crtc);
 			mtk_output_en_doze_switch(dsi);
@@ -6319,6 +6386,8 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 			DDPPR_ERR("failed to prepare the panel\n");
 			goto out;
 		}
+		/* Xiaomi, stock 4.14 */
+		mi_dsi_display_wakeup_pending_doze_work(dsi);
 		/*
 		 * for cmd v2 interface: panel init need to use callback
 		 * and drm_panel_prepare no need
@@ -6603,6 +6672,15 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	dsi->output_en = true;
 	dsi->doze_enabled = new_doze_state;
 
+	/* Xiaomi, stock 4.14: the panel is on (LP1 in doze) */
+	if (!new_doze_state)
+		mi_disp_err_flag_esd_check_switch(&dsi->ddp_comp.mtk_crtc->base, true);
+	blank = new_doze_state ? MI_DISP_DPMS_LP1 : MI_DISP_DPMS_ON;
+	g_notify_data.data = &blank;
+	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+	mi_disp_notifier_call_chain(MI_DISP_DPMS_EVENT, &g_notify_data);
+	mi_disp_feature_event_notify(&event, (u8 *)&blank);
+
 out:
 	mtk_vidle_user_power_release(DISP_VIDLE_USER_DDIC);
 	return;
@@ -6710,15 +6788,31 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_ha
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	unsigned int crtc_idx = 0, tmp1 = 0, tmp2 = 0;
 	bool skip_panel_switch = mtk_dsi_skip_panel_switch(dsi);
+	int blank = new_doze_state ? MI_DISP_DPMS_LP2 : MI_DISP_DPMS_POWERDOWN;
+	struct disp_event event = {
+		.disp_id = MI_DISP_PRIMARY,
+		.type = MI_DISP_EVENT_POWER,
+		.length = sizeof(blank),
+	};
 
 	DDPINFO("%s+ doze_enabled:%d\n", __func__, new_doze_state);
 	if (!dsi->output_en)
 		return;
 
+	/* Xiaomi, stock 4.14 */
+	g_notify_data.data = &blank;
+	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+	dsi->mi_cfg.crc_state = CRC_MODE_MAX;
+	dsi->mi_cfg.gir_state = GIR_MODE_MAX;
+	if (mtk_crtc->mi_esd_ctx)
+		mtk_crtc->mi_esd_ctx->panel_init = false;
+
 	mtk_drm_crtc_wait_blank(mtk_crtc);
+	mi_disp_notifier_call_chain(MI_DISP_DPMS_EARLY_EVENT, &g_notify_data);
 
 	/* 1. If not doze mode, turn off backlight */
 	if (dsi->panel && ((!new_doze_state && !skip_panel_switch) || force_lcm_update)) {
+		mi_disp_err_flag_esd_check_switch(&mtk_crtc->base, false);
 		if (drm_panel_disable(dsi->panel)) {
 			DRM_ERROR("failed to disable the panel\n");
 			return;
@@ -6790,6 +6884,8 @@ SKIP_WAIT_FRAME_DONE:
 			}
 			if (drm_panel_unprepare(dsi->panel))
 				DRM_ERROR("failed to unprepare the panel\n");
+			else
+				mi_dsi_panel_mi_cfg_state_update(dsi, MI_DISP_DPMS_POWERDOWN);
 			CRTC_MMP_MARK(crtc_idx, dsi_suspend, 2, 3);
 #ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
 			if (oplus_ofp_is_supported()) {
@@ -6821,6 +6917,8 @@ SKIP_WAIT_FRAME_DONE:
 		}
 	}
 	mtk_dsi_poweroff(dsi);
+	/* Xiaomi, stock 4.14 */
+	mi_disp_notifier_call_chain(MI_DISP_DPMS_EVENT, &g_notify_data);
 
 	if (dsi->slave_dsi) {
 		/* set DSI into ULPS mode */
@@ -6830,6 +6928,7 @@ SKIP_WAIT_FRAME_DONE:
 		mtk_dsi_stop(dsi->slave_dsi);
 		mtk_dsi_poweroff(dsi->slave_dsi);
 	}
+	mi_disp_feature_event_notify(&event, (u8 *)&blank);
 	dsi->output_en = false;
 	dsi->doze_enabled = new_doze_state;
 
@@ -16752,6 +16851,34 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		mtk_set_dsi_golden_setting(dsi);
 	}
 		break;
+	/* Xiaomi, stock 4.14 */
+#ifdef CONFIG_MI_ESD_CHECK
+	case ESD_RESTORE_BACKLIGHT:
+	{
+		dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+		panel_ext = mtk_dsi_get_panel_ext(comp);
+		if (panel_ext && panel_ext->funcs
+			&& panel_ext->funcs->esd_restore_backlight)
+			panel_ext->funcs->esd_restore_backlight(dsi->panel);
+	}
+		break;
+#endif
+	case MI_DSI_SET_BL:
+	{
+		dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+		mi_dsi_display_set_brightness(dsi, *(int *)params);
+	}
+		break;
+	case MI_DISP_FEATURE_SET_DOZE_BRIGHTNESS:
+	{
+		dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+		panel_ext = mtk_dsi_get_panel_ext(comp);
+		if (!(panel_ext && panel_ext->funcs &&
+		      panel_ext->funcs->set_doze_brightness))
+			break;
+		panel_ext->funcs->set_doze_brightness(dsi->panel, *(unsigned int *)params);
+		break;
+	}
 	default:
 		break;
 	}
@@ -17124,6 +17251,17 @@ static int mtk_dsi_bind(struct device *dev, struct device *master, void *data)
 		mtk_dsi_mask(dsi, DSI_RX_CON(dsi->driver_data), RX_DATA_SRAM_MODE, RX_DATA_SRAM_MODE);
 
 	drm_dev = drm;
+
+	/* Xiaomi, stock 4.14: the display layer gets the primary DSI */
+	if (!mi_primary_dsi) {
+		mi_primary_dsi = dsi;
+		ret = mi_disp_feature_attach_display(dsi, MI_DISP_PRIMARY, MI_INTF_DSI);
+		if (ret)
+			pr_err("failed to attach %s display(%s intf)\n",
+				get_disp_id_name(MI_DISP_PRIMARY),
+				get_disp_intf_type_name(MI_INTF_DSI));
+	}
+
 	DDPMSG("%s-, dsi_cmd_ver=%d\n", __func__, dsi_cmd_ver);
 	return 0;
 
@@ -17145,6 +17283,10 @@ static void mtk_dsi_unbind(struct device *dev, struct device *master,
 	mtk_dsi_destroy_conn_enc(dsi);
 	mipi_dsi_host_unregister(&dsi->host);
 	mtk_ddp_comp_unregister(drm, &dsi->ddp_comp);
+	if (mi_primary_dsi == dsi) {
+		mi_disp_feature_detach_display(dsi, MI_DISP_PRIMARY, MI_INTF_DSI);
+		mi_primary_dsi = NULL;
+	}
 }
 
 static const struct component_ops mtk_dsi_component_ops = {
