@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+	tristate "Xiaomi touch feature interface"
+	depends on INPUT_TOUCHSCREEN
+	help
+	  The /dev/xiaomi-touch device and the "touch" class of the stock
+	  Xiaomi kernels. The Android power HAL sets the touch modes, as
+	  double tap to wake, through its ioctl.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called xiaomi_touch.
