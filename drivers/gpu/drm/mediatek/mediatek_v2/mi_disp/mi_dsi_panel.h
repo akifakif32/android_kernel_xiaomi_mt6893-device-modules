@@ -21,7 +21,11 @@
 #include <linux/errno.h>
 #include <linux/backlight.h>
 
-#include <drm/drmP.h>
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_print.h>
+#include <drm/drm_vblank.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_crtc_helper.h>
 #include <drm/drm_mipi_dsi.h>
@@ -39,7 +43,7 @@
 #include <linux/platform_device.h>
 #include <video/mipi_display.h>
 #include <video/videomode.h>
-#include <linux/soc/mediatek/mtk-cmdq.h>
+#include "mtk-cmdq-ext.h"
 #include <linux/completion.h>
 #if defined(CONFIG_MACH_MT6873)
 #include <linux/ratelimit.h>
@@ -56,24 +60,12 @@
 #include "mtk_drm_mmp.h"
 
 #include "mi_disp_feature.h"
+#include "../mtk_dsi.h"
 
 #define DSI_READ_WRITE_PANEL_DEBUG 1
 
 #define DEFAULT_FOD_OFF_DIMMING_DELAY     170
 #define DEFAULT_FOD_OFF_ENTER_AOD_DELAY   300
-
-enum bkl_dimming_state {
-	STATE_NONE,
-	STATE_DIM_BLOCK,
-	STATE_DIM_RESTORE,
-	STATE_ALL
-};
-
-enum dsi_gamma_cmd_set_type {
-	DSI_CMD_SET_MI_GAMMA_SWITCH_60HZ = 0,
-	DSI_CMD_SET_MI_GAMMA_SWITCH_90HZ,
-	DSI_CMD_SET_MI_GAMMA_SWITCH_MAX
-};
 
 struct dsi_cmd_desc {
 	struct mipi_dsi_msg msg;
@@ -81,187 +73,9 @@ struct dsi_cmd_desc {
 	u32  post_wait_ms;
 };
 
-struct t_condition_wq {
-	wait_queue_head_t wq;
-	atomic_t condition;
-};
 
-struct mtk_dsi_mgr {
-	struct mtk_dsi *master;
-	struct mtk_dsi *slave;
-};
 
-struct mi_dsi_panel_cfg {
-	struct mtk_dsi *dsi;
 
-	/* xiaomi panel id */
-	u64 panel_id;
-
-	/* xiaomi feature values */
-	int feature_val[DISP_FEATURE_MAX];
-
-	/* bl_is_big_endian indicate brightness value
-	 * high byte to 1st parameter, low byte to 2nd parameter
-	 * eg: 0x51 { 0x03, 0xFF } ->
-	 * u8 payload[2] = { brightness >> 8, brightness & 0xff}
-	 */
-	bool bl_is_big_endian;
-	u32 last_bl_level;
-
-	/* indicate refresh frequency Fps gpio */
-	int disp_rate_gpio;
-
-	/* gamma read */
-	bool gamma_update_flag;
-
-	/* indicate esd check gpio and config irq */
-	int esd_err_irq_gpio;
-	int esd_err_irq;
-	int esd_err_irq_flags;
-	bool esd_err_enabled;
-
-	u32 doze_brightness;
-	/* Some panel nolp command is different according to current doze brightness set,
-	 * But sometimes doze brightness change to DOZE_TO_NORMAL before nolp. So this
-	 * doze_brightness_backup will save doze_brightness and only change to DOZE_TO_NORMAL by nolp.
-	 */
-	u32 doze_brightness_backup;
-
-	bool hbm_51_ctl_flag;
-	int hbm_on_51_index;
-	int hbm_off_51_index;
-	int hbm_fod_on_51_index;
-	int hbm_fod_off_51_index;
-	int hbm_fod_bl_lvl;
-	int hbm_bl_min_lvl;
-	int hbm_bl_max_lvl;
-	int hbm_brightness_flag;
-
-	bool in_fod_calibration;
-
-	u32 panel_on_dimming_delay;
-
-	u32 dimming_state;
-
-	u32 dc_type;
-	u32 dc_threshold;
-
-	/* AOD Nolp code customized*/
-	bool aod_nolp_command_enabled;
-
-	bool fod_hbm_layer_enabled;
-	bool fod_anim_layer_enabled;
-	u32 fod_ui_ready;
-
-	bool delay_before_fod_hbm_on;
-	bool delay_before_fod_hbm_off;
-
-	bool aod_bl_51ctl;
-	bool dfps_bl_ctrl;
-	u32 dfps_bl_threshold;
-	u32 brightness_clone;
-	u32 real_brightness_clone;
-	u32 max_brightness_clone;
-	u32 thermal_max_brightness_clone;
-
-	bool local_hbm_enabled;
-	int local_hbm_on_1000nit_51_index;
-	int local_hbm_off_to_hbm_51_index;
-	u32 fod_low_brightness_clone_threshold;
-	u32 fod_low_brightness_lux_threshold;
-	int local_hbm_target;
-
-	int doze_hbm_dbv_level;
-	int doze_lbm_dbv_level;
-
-	bool fod_backlight_flag;
-	bool fod_hbm_flag;
-	bool normal_hbm_flag;
-	bool dc_flag;
-#if defined (CONFIG_DRM_PANEL_K16_38_0C_0A_DSC_VDO) || defined (CONFIG_DRM_PANEL_K16_38_0E_0B_DSC_VDO)
-	bool bl_wait_frame;
-	bool bl_enable;
-#endif
-	enum crc_mode crc_state;
-	enum gir_mode gir_state;
-};
-
-struct mtk_dsi {
-	struct mtk_ddp_comp ddp_comp;
-	struct device *dev;
-	struct mipi_dsi_host host;
-	struct drm_encoder encoder;
-	struct drm_connector conn;
-	struct drm_panel *panel;
-	struct mtk_panel_ext *ext;
-	struct cmdq_pkt_buffer cmdq_buf;
-	struct drm_bridge *bridge;
-	struct phy *phy;
-	struct mutex dsi_lock;
-	void __iomem *regs;
-	bool is_slave;
-	struct mtk_dsi *slave_dsi;
-	struct mtk_dsi *master_dsi;
-
-	struct clk *engine_clk;
-	struct clk *digital_clk;
-	struct clk *hs_clk;
-
-	u32 data_rate;
-
-	unsigned long mode_flags;
-	enum mipi_dsi_pixel_format format;
-	unsigned int lanes;
-	struct videomode vm;
-	int clk_refcnt;
-	int  doze_state;
-	bool output_en;
-	bool doze_enabled;
-	u32 irq_data;
-	wait_queue_head_t irq_wait_queue;
-	struct mtk_dsi_driver_data *driver_data;
-
-	struct t_condition_wq enter_ulps_done;
-	struct t_condition_wq exit_ulps_done;
-	struct t_condition_wq te_rdy;
-	struct t_condition_wq frame_done;
-	unsigned int hs_trail;
-	unsigned int hs_prpr;
-	unsigned int hs_zero;
-	unsigned int lpx;
-	unsigned int ta_get;
-	unsigned int ta_sure;
-	unsigned int ta_go;
-	unsigned int da_hs_exit;
-	unsigned int cont_det;
-	unsigned int clk_zero;
-	unsigned int clk_hs_prpr;
-	unsigned int clk_hs_exit;
-	unsigned int clk_hs_post;
-
-	unsigned int vsa;
-	unsigned int vbp;
-	unsigned int vfp;
-	unsigned int hsa_byte;
-	unsigned int hbp_byte;
-	unsigned int hfp_byte;
-
-	bool mipi_hopping_sta;
-	bool panel_osc_hopping_sta;
-	bool fod_backlight_flag;
-	bool fod_hbm_flag;
-	bool normal_hbm_flag;
-	bool dc_flag;
-	bool doze_flag;
-#if defined (CONFIG_DRM_PANEL_K16_38_0C_0A_DSC_VDO) || defined (CONFIG_DRM_PANEL_K16_38_0E_0B_DSC_VDO)
-	struct completion bl_wait_completion;
-#endif
-
-	unsigned int data_phy_cycle;
-	/* for Panel Master dcs read/write */
-	struct mipi_dsi_device *dev_for_PM;
-	struct mi_dsi_panel_cfg mi_cfg;
-};
 
 
 /* Enter/Exit DC_LUT info */

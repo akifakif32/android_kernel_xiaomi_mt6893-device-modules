@@ -24,8 +24,12 @@
 #include <linux/workqueue.h>
 #include <linux/sched/clock.h>
 #include <uapi/linux/sched/types.h>
-#include <drm/drmP.h>
-#include <linux/soc/mediatek/mtk-cmdq.h>
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_print.h>
+#include <drm/drm_vblank.h>
+#include "mtk-cmdq-ext.h"
 
 #include "../../../../kernel/irq/internals.h"
 #include "mtk_drm_drv.h"
@@ -34,121 +38,30 @@
 #include "mtk_drm_helper.h"
 #include "mtk_drm_assert.h"
 #include "mtk_drm_mmp.h"
-#include "mtk_drm_fbdev.h"
 #include "mtk_drm_trace.h"
 #include "mi_disp_feature.h"
 #include "mtk_disp_recovery.h"
+#include "mi_disp_esd_check.h"
 
 #define ESD_CHECK_IRQ_PERIOD 10 /* ms */
 
-/* pinctrl implementation */
-static long _set_state(struct drm_crtc *crtc, const char *name)
-{
-#ifndef CONFIG_FPGA_EARLY_PORTING
-	struct mtk_drm_private *priv = crtc->dev->dev_private;
-	struct pinctrl_state *pState = 0;
-	long ret = 0;
-
-	/* TODO: race condition issue for pctrl handle */
-	/* SO Far _set_state() only process once */
-	if (!priv->pctrl) {
-		DDPPR_ERR("this pctrl is null\n");
-		return -1;
-	}
-
-	pState = pinctrl_lookup_state(priv->pctrl, name);
-	if (IS_ERR(pState)) {
-		DDPPR_ERR("lookup state '%s' failed\n", name);
-		ret = PTR_ERR(pState);
-		goto exit;
-	}
-
-	/* select state! */
-	pinctrl_select_state(priv->pctrl, pState);
-
-exit:
-	return ret; /* Good! */
-#else
-	return 0; /* Good! */
-#endif
-}
+/* _set_state() is the MediaTek one of mtk_disp_recovery.c */
 
 extern int set_panel_dead_flag(int value);
 
-static int mtk_drm_esd_recover(struct drm_crtc *crtc)
+/*
+ * The stock file carried a copy of the 4.14 MediaTek mtk_drm_esd_recover();
+ * use the 6.12 one, around the Xiaomi panel dead flag as the copy did.
+ */
+static int mi_drm_esd_recover(struct drm_crtc *crtc)
 {
-	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	struct mtk_ddp_comp *output_comp;
-	int ret = 0;
-	unsigned int last_hrt_req= 0;
+	int ret;
 
 	set_panel_dead_flag(1);
-
-	CRTC_MMP_EVENT_START(drm_crtc_index(crtc), esd_recovery, 0, 0);
-	if (crtc->state && !crtc->state->active) {
-		DDPMSG("%s: crtc is inactive\n", __func__);
-		return 0;
-	}
-	CRTC_MMP_MARK(drm_crtc_index(crtc), esd_recovery, 0, 1);
-	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
-
-	if (unlikely(!output_comp)) {
-		DDPPR_ERR("%s: invalid output comp\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-	mtk_drm_idlemgr_kick(__func__, &mtk_crtc->base, 0);
-
-	mtk_ddp_comp_io_cmd(output_comp, NULL, CONNECTOR_PANEL_DISABLE, NULL);
-
-	mtk_drm_crtc_disable(crtc, true);
-	CRTC_MMP_MARK(drm_crtc_index(crtc), esd_recovery, 0, 2);
-
-#ifdef MTK_FB_MMDVFS_SUPPORT
-	if (drm_crtc_index(crtc) == 0)
-		mtk_disp_set_hrt_bw(mtk_crtc,
-			mtk_crtc->qos_ctx->last_hrt_req);
-	last_hrt_req = mtk_crtc->qos_ctx->last_hrt_req;
-#endif
-
-	mdelay(150);
-
-	mtk_drm_crtc_enable(crtc);
-	mtk_crtc->qos_ctx->last_hrt_req = last_hrt_req;
-
-	CRTC_MMP_MARK(drm_crtc_index(crtc), esd_recovery, 0, 3);
-
-	mtk_ddp_comp_io_cmd(output_comp, NULL, CONNECTOR_PANEL_ENABLE, NULL);
-
-	CRTC_MMP_MARK(drm_crtc_index(crtc), esd_recovery, 0, 4);
-
-	mtk_ddp_comp_io_cmd(output_comp, NULL, ESD_RESTORE_BACKLIGHT, NULL);
-
-	mtk_crtc_hw_block_ready(crtc);
-	if (mtk_crtc_is_frame_trigger_mode(crtc)) {
-		struct cmdq_pkt *cmdq_handle;
-
-		mtk_crtc_pkt_create(&cmdq_handle, &mtk_crtc->base,
-			mtk_crtc->gce_obj.client[CLIENT_CFG]);
-
-		cmdq_pkt_set_event(cmdq_handle,
-			mtk_crtc->gce_obj.event[EVENT_STREAM_DIRTY]);
-		cmdq_pkt_set_event(cmdq_handle,
-			mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
-		cmdq_pkt_set_event(cmdq_handle,
-			mtk_crtc->gce_obj.event[EVENT_ESD_EOF]);
-
-		cmdq_pkt_flush(cmdq_handle);
-		cmdq_pkt_destroy(cmdq_handle);
-	}
-	mtk_drm_idlemgr_kick(__func__, &mtk_crtc->base, 0);
-	CRTC_MMP_MARK(drm_crtc_index(crtc), esd_recovery, 0, 5);
-
-done:
+	ret = mtk_drm_esd_recover(crtc);
 	set_panel_dead_flag(0);
-	CRTC_MMP_EVENT_END(drm_crtc_index(crtc), esd_recovery, 0, ret);
 
-	return 0;
+	return ret;
 }
 
 static irqreturn_t _mi_esd_check_err_flag_irq_handler(int irq, void *data)
@@ -265,7 +178,7 @@ static int mi_esd_err_flag_irq_check_worker_kthread(void *data)
 		panel_dead = 1;
 		mi_disp_feature_event_notify(&event, &panel_dead);
 
-		mtk_drm_esd_recover(crtc);
+		mi_drm_esd_recover(crtc);
 
 		panel_dead = 0;
 		mi_disp_feature_event_notify(&event, &panel_dead);

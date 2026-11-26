@@ -6,6 +6,8 @@
 #ifndef __MTK_PANEL_EXT_H__
 #define __MTK_PANEL_EXT_H__
 
+#include <drm/mi_disp_notifier.h>
+#include <uapi/drm/mi_disp.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_panel.h>
 #include <drm/drm_modes.h>
@@ -197,6 +199,43 @@ struct mtk_lcm_dsi_cmd_packet {
 typedef int (*mtk_dsi_ddic_cmd) (void *dsi, void *handle, struct mtk_dsi_cmd_option *cmd_opt,
 				const struct mtk_dsi_cmd_msg *data);
 typedef  void (*mtk_dsi_ddic_handler_cb)(struct cmdq_cb_data data);
+extern struct mi_disp_notifier g_notify_data;
+
+#define PANEL_PWM_DEMURA_BACKLIGHT_THRESHOLD 451
+
+enum LM36273_REG_RW {
+	LM36273_REG_WRITE,
+	LM36273_REG_READ,
+};
+
+/* Xiaomi panel register access (mi_disp), as in the stock 4.14 kernel */
+struct LCM_setting_table {
+	unsigned cmd;
+	unsigned char count;
+	unsigned char para_list[80];
+};
+
+struct LCM_param_read_write {
+	unsigned int read_count;
+	unsigned char read_buffer[64];
+};
+
+struct LCM_mipi_read_write {
+	unsigned int read_enable;
+	unsigned int read_count;
+	unsigned char read_buffer[80];
+	struct LCM_setting_table lcm_setting_table;
+};
+
+struct LCM_led_i2c_read_write {
+	unsigned int read_enable;
+	unsigned int read_count;
+	unsigned char buffer[64];
+};
+
+extern struct LCM_mipi_read_write lcm_mipi_read_write;
+extern struct LCM_led_i2c_read_write lcm_led_i2c_read_write;
+
 typedef void (*dcs_write_gce) (struct mtk_dsi *dsi, struct cmdq_pkt *handle,
 				const void *data, size_t len);
 typedef void (*dcs_write_gce_pack) (struct mtk_dsi *dsi, struct cmdq_pkt *handle,
@@ -801,6 +840,13 @@ struct mtk_panel_params {
 	/* update by ddic*/
 	unsigned int cur_skip_vblank;
 	unsigned int cur_te_duration;
+
+	/* Xiaomi, stock 4.14 */
+	unsigned int ssc_disable;
+	unsigned int vdo_doze_enable;
+	int err_flag_irq_gpio;
+	int err_flag_irq_flags;
+	int mi_esd_check_enable;
 };
 
 struct mtk_panel_ext {
@@ -1062,6 +1108,58 @@ struct mtk_panel_funcs {
 		unsigned int x, unsigned int y, unsigned int w, unsigned int h,
 		struct mtk_dsi_cmd_option *cmd_opt);
 	int (*get_vdo_aod_param)(int aod_en, struct vdo_aod_params **vdo_aod_param);
+
+	/* Xiaomi display features (mi_disp), as in the stock 4.14 kernel */
+	void (*aod_get_state)(struct drm_panel *panel, bool *state);
+	void (*aod_set_state)(struct drm_panel *panel, bool *state);
+#ifdef CONFIG_MI_ESD_CHECK
+	int (*esd_check_read_prepare)(struct drm_panel *panel);
+#endif
+#ifdef CONFIG_MI_ESD_CHECK
+	void (*esd_restore_backlight)(struct drm_panel *panel);
+#else
+	void (*esd_restore_backlight)(struct drm_panel *panel,
+		void *dsi_drv, dcs_write_gce cb, void *handle);
+#endif
+	int (*fps_switch_mode_set_cmdq)(struct drm_panel *panel, void *dsi_drv,
+			    dcs_write_gce cb, void *handle);
+	int (*get_doze_brightness)(struct drm_panel *panel, u32 *doze_brightness);
+	struct mtk_ddic_dsi_msg* (*get_esd_check_read_prepare_cmdmesg)(void);
+	void (*get_hbm_solution)(struct drm_panel *panel, int *solution);
+	int (*get_panel_dynamic_fps)(struct drm_panel *panel, u32 *fps);
+	int (*get_panel_info)(struct drm_panel *panel, char *buf);
+	int (*get_panel_max_brightness_clone)(struct drm_panel *panel, u32 *max_brightness_clone);
+	void (*get_unset_doze_brightness)(struct drm_panel *panel, int *state);
+	int (*hbm_fod_control)(struct drm_panel *panel, bool en);
+	void (*hbm_need_delay)(struct drm_panel *panel, bool *state);
+#ifdef CONFIG_MI_ESD_CHECK
+	void (*init)(struct drm_panel *panel);
+#endif
+	int (*led_i2c_reg_op)(char *buffer, int op, int count);
+	int (*mi_panel_send_package_dsi_cmd_panel)(struct drm_panel *panel);
+	int (*normal_hbm_control)(struct drm_panel *panel, uint32_t level);
+	void (*panel_dimming_control)(struct drm_panel *panel, bool en);
+	void (*panel_elvss_control)(struct drm_panel *panel, bool en);
+	int (*panel_freq_switch)(struct drm_panel *panel, unsigned int cur_mode, unsigned int dst_mode);
+	void (*panel_id_get)(struct drm_panel *panel);
+	int (*panel_pwm_demura_gain_update)(struct drm_panel *panel, int high_brightness);
+	void (*panel_set_bist_color)(struct drm_panel *panel, u8 *rgb);
+	void (*panel_set_bist_enable)(struct drm_panel *panel, bool enable);
+	void (*panel_set_crc_off)(struct drm_panel *panel);
+	void (*panel_set_crc_p3)(struct drm_panel *panel);
+	void (*panel_set_crc_p3_d65)(struct drm_panel *panel);
+	void (*panel_set_crc_p3_flat)(struct drm_panel *panel);
+	void (*panel_set_crc_srgb)(struct drm_panel *panel);
+	void (*panel_set_dc)(struct drm_panel *panel, bool enable);
+	void (*panel_set_dc_lut_params)(struct drm_panel *panel, char *exitDClut60, char *enterDClut60, char *exitDClut120, char *enterDClut120, int count);
+	void (*panel_set_gir_off)(struct drm_panel *panel);
+	void (*panel_set_gir_on)(struct drm_panel *panel);
+	void (*panel_set_gir_on_read_B8reg)(void);
+	void (*panel_set_round_enable)(struct drm_panel *panel, bool enable);
+	int (*setbacklight_control)(struct drm_panel *panel, unsigned int level);
+	int (*set_backlight_i2c)(struct drm_panel *panel, unsigned int level);
+	int (*set_doze_brightness)(struct drm_panel *panel, int doze_brightness);
+	void (*set_nolp)(struct drm_panel *panel);
 };
 
 void mtk_panel_init(struct mtk_panel_ctx *ctx);

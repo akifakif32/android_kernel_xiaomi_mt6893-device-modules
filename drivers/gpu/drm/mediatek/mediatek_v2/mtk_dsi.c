@@ -5163,7 +5163,8 @@ static void mtk_dsi_exit_ulps(struct mtk_dsi *dsi, bool async)
 
 static int mtk_dsi_stop_vdo_mode(struct mtk_dsi *dsi, void *handle);
 
-static void mipi_dsi_dcs_write_gce2(struct mtk_dsi *dsi, struct cmdq_pkt *dummy,
+/* also used by mi_disp (doze), as in the stock 4.14 kernel */
+void mipi_dsi_dcs_write_gce2(struct mtk_dsi *dsi, struct cmdq_pkt *dummy,
 					  const void *data, size_t len);
 
 static void mtk_dsi_cmdq_pack_gce(struct mtk_dsi *dsi, struct cmdq_pkt *handle,
@@ -17992,6 +17993,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	timer_setup(&hrt_issue_timer, hrt_issue_timer_callback, 0);
 
 	mutex_init(&dsi->modes_lock);
+	mutex_init(&dsi->dsi_lock);
 
 	DDPINFO("%s-\n", __func__);
 	return ret;

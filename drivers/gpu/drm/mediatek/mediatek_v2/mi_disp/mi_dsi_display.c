@@ -3,7 +3,6 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
-#define pr_fmt(fmt)	"mi-dsi-display:[%s] " fmt, __func__
 
 #include <linux/list.h>
 #include <linux/of.h>
@@ -14,7 +13,11 @@
 #include <linux/debugfs.h>
 #include <linux/of_device.h>
 #include <linux/firmware.h>
-#include <drm/drmP.h>
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_print.h>
+#include <drm/drm_vblank.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_connector.h>
 
@@ -22,6 +25,10 @@
 #include "mi_dsi_panel.h"
 #include "mi_disp_print.h"
 #include "mi_dsi_panel_count.h"
+
+/* after the includes: MTK header inlines must not get the extra __func__ */
+#undef pr_fmt
+#define pr_fmt(fmt)	"mi-dsi-display:[%s] " fmt, __func__
 //static atomic64_t g_param = ATOMIC64_INIT(0);
 
 static inline struct lcm *panel_to_lcm(struct drm_panel *panel)

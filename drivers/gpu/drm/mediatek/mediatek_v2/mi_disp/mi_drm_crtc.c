@@ -4,7 +4,6 @@
  * Copyright (C) 2020 XiaoMi, Inc.
  */
 
-#define pr_fmt(fmt) "mi_drm_crtc:[%s:%d] " fmt, __func__, __LINE__
 #if defined (CONFIG_DRM_PANEL_K16_38_0C_0A_DSC_VDO) || defined (CONFIG_DRM_PANEL_K16_38_0E_0B_DSC_VDO)
 #include <drm/drm_crtc.h>
 #include <linux/completion.h>
@@ -14,6 +13,10 @@
 #include "mi_disp_print.h"
 #include "mtk_drm_crtc.h"
 #include "mtk_debug.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt) "mi_drm_crtc:[%s:%d] " fmt, __func__, __LINE__
 
 int mi_drm_crtc_fod_hbm_fence(struct drm_crtc *crtc)
 {

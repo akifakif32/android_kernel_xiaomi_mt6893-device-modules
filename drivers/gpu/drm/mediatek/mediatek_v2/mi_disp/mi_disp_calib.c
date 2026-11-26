@@ -134,16 +134,12 @@ int mi_read_initcode(void)
 {
 	int calib_status = 0;
 	struct file *fp = NULL;
-	mm_segment_t fs;
 	loff_t pos = 0;
 	int i = 0;
 	char ch[3] = {0};
 	struct buf_data init_data;
 	int count = 0;
 	int rc = 0;
-
-	fs = get_fs();
-	set_fs(KERNEL_DS);
 
 	fp = filp_open("/mnt/vendor/persist/display/display_calib.mcr", O_RDWR, 0644);
 	if (IS_ERR_OR_NULL(fp)) {
@@ -160,12 +156,12 @@ int mi_read_initcode(void)
 		pr_info("filp_open(/mnt/vendor/persist/display/display_calib.mcr) success\n");
 	}
 	init_data.data = kzalloc(DATA_NUM, GFP_KERNEL);
-	while (vfs_read(fp, &ch[0], 1, &pos) > 0) {
+	while (kernel_read(fp, &ch[0], 1, &pos) > 0) {
 
 		if (ch_check(ch[0])) {
 			continue;
 		}
-		count = vfs_read(fp, &ch[1], 1, &pos);
+		count = kernel_read(fp, &ch[1], 1, &pos);
 		pr_debug("panel_send_cmds:count = %ld pos = %ld ch[1] = %c\n", count, pos, ch[1]);
 		if (ch_check(ch[1])) {
 			continue;
@@ -190,7 +186,6 @@ int mi_read_initcode(void)
 		fp = NULL;
 	}
 
-	set_fs(fs);
 	kfree(init_data.data);
 error:
 	return calib_status;

@@ -1199,6 +1199,8 @@ struct dbi_count_data {
  * @esd_ctx: ESD check task context
  * @qos_ctx: BW Qos task context
  */
+struct mi_esd_ctx;
+
 struct mtk_drm_crtc {
 	struct drm_crtc base;
 	bool enabled;
@@ -1488,6 +1490,9 @@ struct mtk_drm_crtc {
 
 	int bg_bld_id;
 	unsigned int bg_code;
+
+	/* Xiaomi ESD check thread (mi_disp_esd_check), stock 4.14 */
+	struct mi_esd_ctx *mi_esd_ctx;
 };
 
 /* one exdma may have both compr and uncompr layers(because ext layer).

@@ -32,7 +32,7 @@
 #define REGFLAG_DELAY		0xFFFC
 #define REGFLAG_END_OF_TABLE	0xFFFD
 
-struct LCM_setting_table {
+struct k11t_lcm_cmd {
 	unsigned int cmd;
 	unsigned int count;
 	unsigned char para_list[128];
@@ -58,7 +58,7 @@ static inline struct lcm *panel_to_lcm(struct drm_panel *panel)
 
 
 /* Initialisation sequence of the panel (from the 4.14 driver). */
-static struct LCM_setting_table init_setting[] = {
+static struct k11t_lcm_cmd init_setting[] = {
 
 	//acnormal
 	{0xF0, 05, {0x55, 0xAA, 0x52, 0x08, 0x00} },
@@ -407,7 +407,7 @@ static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 		lcm_dcs_write(ctx, d, ARRAY_SIZE(d));			\
 	})
 
-static void push_table(struct lcm *ctx, struct LCM_setting_table *table,
+static void push_table(struct lcm *ctx, struct k11t_lcm_cmd *table,
 		       unsigned int count)
 {
 	unsigned char temp[129];

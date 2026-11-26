@@ -3,7 +3,6 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
-#define pr_fmt(fmt) "mi_disp_log:[%s:%d] " fmt, __func__, __LINE__
 
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -35,6 +34,10 @@
 #include "mi_disp_file.h"
 #include "mi_disp_print.h"
 #include "mi_disp_sysfs.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt) "mi_disp_log:[%s:%d] " fmt, __func__, __LINE__
 
 struct disp_feature *g_disp_feature = NULL;
 
@@ -455,7 +458,7 @@ static ssize_t brightness_clone_store(struct device *device,
 		return ret;
 
 	mi_dsi_display_set_brightness_clone(display, brightness);
-	display->conn.brightness_clone = brightness;
+	display->brightness_clone = brightness;
 	mi_disp_feature_sysfs_notify(MI_SYSFS_BRIGHTNESS_CLONE);
 	return ret ? ret : count;
 }
@@ -484,7 +487,7 @@ static ssize_t dc_status_store(struct device *device,
 	if (ret)
 		return ret;
 
-	ret = display->conn.dc_status = dc_status;
+	ret = display->dc_status = dc_status;
 	mi_disp_feature_sysfs_notify(MI_SYSFS_DC);
 	return ret ? ret : count;
 }
@@ -495,7 +498,7 @@ static ssize_t dc_status_show(struct device *device,
 {
 	struct disp_feature *dev = to_disp_feature(device);
 	struct mtk_dsi *display = dev->d_display[DSI_PRIMARY].display;
-	return snprintf(buf, PAGE_SIZE, "%d\n", display->conn.dc_status);
+	return snprintf(buf, PAGE_SIZE, "%d\n", display->dc_status);
 }
 static DEVICE_ATTR_RW(disp_param);
 static DEVICE_ATTR_RW(mipi_reg);
@@ -543,7 +546,7 @@ static const struct file_operations disp_feature_fops = {
 #endif
 	.poll            = mi_disp_poll,
 	.read            = mi_disp_read,
-	.llseek          = no_llseek,
+	.llseek          = noop_llseek,
 };
 
 int mi_disp_feature_init(void)

@@ -169,7 +169,6 @@ static inline int need_wait_esd_eof(struct drm_crtc *crtc,
 }
 
 
-static int mtk_drm_esd_recover(struct drm_crtc *crtc);
 
 static void esd_cmdq_timeout_cb(struct cmdq_cb_data data)
 {
@@ -725,7 +724,22 @@ done:
 	return ret;
 }
 
-static int mtk_drm_esd_recover(struct drm_crtc *crtc)
+/* Xiaomi panel dead flag, stock 4.14: set around the Xiaomi ESD recovery */
+static atomic_t panel_dead;
+int get_panel_dead_flag(void)
+{
+	return atomic_read(&panel_dead);
+}
+EXPORT_SYMBOL(get_panel_dead_flag);
+
+int set_panel_dead_flag(int value)
+{
+	atomic_set(&panel_dead, value);
+	return 0;
+}
+EXPORT_SYMBOL(set_panel_dead_flag);
+
+int mtk_drm_esd_recover(struct drm_crtc *crtc)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *output_comp;

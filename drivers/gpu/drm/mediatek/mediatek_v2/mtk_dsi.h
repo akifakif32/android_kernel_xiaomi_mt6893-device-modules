@@ -18,6 +18,7 @@
 #include "mtk_drm_crtc.h"
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_panel_ext.h"
+#include "mi_disp/mi_dsi_panel_cfg.h"
 #ifndef DRM_CMDQ_DISABLE
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
 #else
@@ -219,6 +220,20 @@ struct mtk_dsi {
 	struct mutex modes_lock;
 	int modes_cnt;
 	bool modes_filled;
+
+	/* Xiaomi display features (mi_disp), stock 4.14 */
+	bool fod_backlight_flag;
+	bool fod_hbm_flag;
+	bool normal_hbm_flag;
+	bool dc_flag;
+	bool doze_flag;
+	struct mi_dsi_panel_cfg mi_cfg;
+	struct mutex dsi_lock;
+	/* on drm_connector in the stock kernel; kept here to leave the GKI DRM structs alone */
+	u32 brightness_clone;
+	u32 dc_status;
+	u8 panel_id;
+	int panel_event;
 };
 
 enum dsi_porch_type;

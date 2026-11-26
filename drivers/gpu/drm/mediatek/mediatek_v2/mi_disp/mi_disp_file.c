@@ -3,7 +3,6 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
-#define pr_fmt(fmt) "mi_disp_file:[%s:%d] " fmt, __func__, __LINE__
 
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -30,6 +29,10 @@
 #include "mi_dsi_panel.h"
 #include "mi_disp_file.h"
 #include "mi_disp_print.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt) "mi_disp_file:[%s:%d] " fmt, __func__, __LINE__
 
 int mi_disp_open(struct inode *inode, struct file *file)
 {

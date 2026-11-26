@@ -12,7 +12,6 @@
  *
  */
 
-#define pr_fmt(fmt)	"mi-dsi-panel:[%s:%d] " fmt, __func__, __LINE__
 #include <linux/delay.h>
 #include <linux/slab.h>
 #include <linux/gpio.h>
@@ -34,6 +33,26 @@
 #include "mi_disp_print.h"
 //#include "mtk_drm_ddp_comp.h"
 #include "mi_disp_calib.h"
+#include <linux/vmalloc.h>
+#include <linux/of.h>
+
+/*
+ * The kernel command line is not exported to modules on 6.12. The boot
+ * loader passes the panel options in /chosen bootargs, which it is made from.
+ */
+static const char *mi_dsi_panel_cmdline(void)
+{
+	const char *bootargs = NULL;
+
+	if (!of_chosen ||
+	    of_property_read_string(of_chosen, "bootargs", &bootargs))
+		return "";
+	return bootargs;
+}
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt)	"mi-dsi-panel:[%s:%d] " fmt, __func__, __LINE__
 static struct LCM_param_read_write lcm_param_read_write = {0};
 struct LCM_mipi_read_write lcm_mipi_read_write = {0};
 struct LCM_led_i2c_read_write lcm_led_i2c_read_write = {0};
@@ -72,16 +91,16 @@ bool is_backlight_set_block(struct mtk_dsi *dsi, u32 bl_lvl)
 
 bool dsi_panel_initialized(struct drm_panel *panel)
 {
-	return panel->panel_initialized;
+	return panel->prepared;
 }
 
 void display_utc_time_marker(char *annotation)
 {
-	struct timespec ts;
+	struct timespec64 ts;
 	struct rtc_time tm;
 
-	getnstimeofday(&ts);
-	rtc_time_to_tm(ts.tv_sec, &tm);
+	ktime_get_real_ts64(&ts);
+	rtc_time64_to_tm(ts.tv_sec, &tm);
 	pr_info("%s: %d-%02d-%02d %02d:%02d:%02d.%09lu UTC\n",
 		annotation, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
 		tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec);
@@ -361,7 +380,6 @@ static int mi_read_calib_wp_info(void)
 {
 	int calib_status = 0;
 	struct file *fp = NULL;
-	mm_segment_t fs;
 	loff_t pos = 0;
 	int i = 0;
 	int WP_NUM = 20;
@@ -371,8 +389,6 @@ static int mi_read_calib_wp_info(void)
 
 	mi_panel_wpinfo_read(wp_info, wpinfo_size);
 
-	fs = get_fs();
-	set_fs(KERNEL_DS);
 
 	pr_info("mi_read_calib_wp_info 0:calib_status = %d \n", calib_status);
 	fp = filp_open("/mnt/vendor/persist/display/screenColorCal_panelInfo.txt", O_RDWR, 0644);
@@ -383,7 +399,7 @@ static int mi_read_calib_wp_info(void)
 	} else {
 		pr_info("filp_open(/mnt/vendor/persist/display/screenColorCal_panelInfo.txt) success\n");
 	}
-	while (vfs_read(fp, &ch[i], 1, &pos) > 0) {
+	while (kernel_read(fp, &ch[i], 1, &pos) > 0) {
 		pr_info("mi_read_calib_wp_info: pos = %ld ch[%d] = %c %x wp_info[%d] = %c %x\n", pos, i, ch[i], ch[i], i ,wp_info[i], wp_info[i]);
 		if (ch_check(ch[i])) {
 			continue;
@@ -406,7 +422,6 @@ static int mi_read_calib_wp_info(void)
 	}
 
 error:
-	set_fs(fs);
 	return calib_status;
 }
 
@@ -947,9 +962,9 @@ static int dsi_panel_get_lockdown_from_cmdline(unsigned char *plockdowninfo)
 {
 	int ret = -1;
 	char lockdown_str[40] = {'\0'};
-	char *match = (char *) strnstr(saved_command_line,
+	char *match = (char *) strnstr(mi_dsi_panel_cmdline(),
 				"mtk_drm.panel_opt=",
-				strlen(saved_command_line));
+				strlen(mi_dsi_panel_cmdline()));
 
 	if (match && plockdowninfo) {
 		memcpy(lockdown_str, (match + strlen("panel_lockdown=")),
@@ -1175,9 +1190,9 @@ int dsi_panel_get_wpinfo_from_cmdline(char *buf, size_t size)
 {
 	u8 read_data[8];
 	char wp_and_maxlum_str[40] = {'\0'};
-	char *match = (char *) strnstr(saved_command_line,
+	char *match = (char *) strnstr(mi_dsi_panel_cmdline(),
 				"WpAndMaxlum:",
-				strlen(saved_command_line));
+				strlen(mi_dsi_panel_cmdline()));
 	if (match) {
 		memcpy(wp_and_maxlum_str, (match + strlen("WpAndMaxlum:")),
 			sizeof(wp_and_maxlum_str) - 1);
@@ -1429,9 +1444,9 @@ static int dsi_panel_get_wp_or_laxlum_from_cmdline(u8 read_type)
 	int ret = -1;
 	u8 read_data[3];
 	char wp_and_maxlum_str[16] = {'\0'};
-	char *match = (char *) strnstr(saved_command_line,
+	char *match = (char *) strnstr(mi_dsi_panel_cmdline(),
 				"WpAndMaxlum:",
-				strlen(saved_command_line));
+				strlen(mi_dsi_panel_cmdline()));
 
 	if (match) {
 		memcpy(wp_and_maxlum_str, (match + strlen("WpAndMaxlum:")),
@@ -1908,7 +1923,7 @@ int mi_dsi_panel_set_disp_param(struct mtk_dsi *dsi, struct disp_feature_ctl *ct
 		return 0;
 	}
 
-	if (!panel->panel_initialized) {
+	if (!panel->prepared) {
 		DISP_ERROR("Panel not initialized!\n");
 		goto exit;
 	}

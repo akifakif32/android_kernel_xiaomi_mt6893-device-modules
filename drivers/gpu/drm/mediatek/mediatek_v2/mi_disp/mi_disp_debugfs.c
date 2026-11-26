@@ -12,7 +12,6 @@
  *
  */
 
-#define pr_fmt(fmt)	"mi-disp-debugfs:[%s:%d] " fmt, __func__, __LINE__
 #include <linux/slab.h>
 #include <linux/fs.h>
 #include <linux/types.h>
@@ -24,6 +23,10 @@
 #include "mi_disp_core.h"
 #include "mi_disp_feature.h"
 #include "mi_disp_print.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt)	"mi-disp-debugfs:[%s:%d] " fmt, __func__, __LINE__
 
 #define DEBUG_LOG_DEBUGFS_NAME  "debug_log"
 
@@ -63,9 +66,12 @@ static int mi_disp_debugfs_debug_log_init(void)
 		return 0;
 	}
 
-	disp_debugfs.debug_log = debugfs_create_bool(DEBUG_LOG_DEBUGFS_NAME,
+	/* debugfs_create_bool() returns nothing on 6.12; look the entry up */
+	debugfs_create_bool(DEBUG_LOG_DEBUGFS_NAME,
 		S_IRUGO | S_IWUSR, disp_core->debugfs_dir,
 		&disp_debugfs.enable_debug_log);
+	disp_debugfs.debug_log = debugfs_lookup(DEBUG_LOG_DEBUGFS_NAME,
+		disp_core->debugfs_dir);
 	if (!disp_debugfs.debug_log) {
 		DISP_ERROR("create debugfs entry failed for %s\n", DEBUG_LOG_DEBUGFS_NAME);
 		ret = -ENODEV;

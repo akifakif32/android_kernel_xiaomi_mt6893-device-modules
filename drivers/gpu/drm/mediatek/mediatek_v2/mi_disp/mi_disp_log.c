@@ -3,7 +3,6 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
-#define pr_fmt(fmt) "mi_disp_log:[%s:%d] " fmt, __func__, __LINE__
 
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -23,6 +22,10 @@
 
 #include "mi_disp_core.h"
 #include "mi_disp_log.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt) "mi_disp_log:[%s:%d] " fmt, __func__, __LINE__
 
 #define DISP_LOG_DEVICE_NAME "disp_log"
 
@@ -162,13 +165,13 @@ EXPORT_SYMBOL(disp_log_printk);
 
 void disp_log_printk_utc(const char *format, ...)
 {
-	struct timespec ts;
+	struct timespec64 ts;
 	struct rtc_time tm;
 	struct va_format vaf;
 	va_list args;
 
-	getnstimeofday(&ts);
-	rtc_time_to_tm(ts.tv_sec, &tm);
+	ktime_get_real_ts64(&ts);
+	rtc_time64_to_tm(ts.tv_sec, &tm);
 
 	va_start(args, format);
 	vaf.fmt = format;

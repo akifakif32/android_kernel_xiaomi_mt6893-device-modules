@@ -92,3 +92,10 @@ config MTK_SE_SUPPORT
 	  reduce the driver's footprint.
 
 source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_edp/Kconfig"
+
+config MI_ESD_CHECK
+	bool "Xiaomi ESD check thread"
+	depends on DRM_MEDIATEK_V2
+	help
+	  Use the Xiaomi ESD check of the mi_disp display layer instead of
+	  the MediaTek one, as the stock Xiaomi 11T (agate) kernel does.

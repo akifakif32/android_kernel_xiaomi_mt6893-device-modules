@@ -3,7 +3,6 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
-#define pr_fmt(fmt)	"mi_disp_sysfs:[%s] " fmt, __func__
 
 #include <linux/device.h>
 #include <linux/err.h>
@@ -16,6 +15,10 @@
 #include "mi_dsi_display.h"
 #include "mi_disp_print.h"
 #include "mi_dsi_panel.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt)	"mi_disp_sysfs:[%s] " fmt, __func__
 //#define to_dsi_bridge(x)     container_of((x), struct dsi_bridge, base)
 
 #define to_disp_display(d) dev_get_drvdata(d)

@@ -3,7 +3,6 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
-#define pr_fmt(fmt) "mi_disp_core:[%s:%d] " fmt, __func__, __LINE__
 
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -16,6 +15,10 @@
 #include <linux/debugfs.h>
 
 #include "mi_disp_core.h"
+
+/* after the includes: MTK header inlines must not get the extra arguments */
+#undef pr_fmt
+#define pr_fmt(fmt) "mi_disp_core:[%s:%d] " fmt, __func__, __LINE__
 
 static struct disp_core *g_disp_core = NULL;
 
@@ -119,7 +122,7 @@ int mi_disp_core_init(void)
 		goto err_exit;
 	}
 
-	disp_core->class = class_create(THIS_MODULE, MI_DISPLAY_CLASS);
+	disp_core->class = class_create(MI_DISPLAY_CLASS);
 	if (IS_ERR(disp_core->class)) {
 		pr_err("class_create failed for %s\n", MI_DISPLAY_CLASS);
 		ret = PTR_ERR(disp_core->class);
