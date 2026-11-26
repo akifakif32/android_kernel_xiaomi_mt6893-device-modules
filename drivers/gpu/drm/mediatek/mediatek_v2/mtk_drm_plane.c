@@ -41,6 +41,29 @@ static const u32 formats[] = {
 	DRM_FORMAT_Y410,
 };
 
+/*
+ * The framebuffer modifiers the HWC sets (DrmModeResource::addFb): vendor 0x0a
+ * plus the MTK_FMT_MODIFIER bits, MTK_FMT_PREMULTIPLIED for a layer with
+ * premultiplied blending and MTK_FMT_SECURE for a secure buffer (see
+ * mtk_drm_mode_fb_create()).
+ *
+ * 4.14 checked only the pixel format of a plane in drm_atomic_plane_check(),
+ * and the cores the allow_fb_modifiers note in mtk_drm_kms_init() was written
+ * for accepted any modifier on a plane registered without a list. 6.12 gives
+ * such a plane DRM_FORMAT_MOD_LINEAR only, so drm_plane_has_format() failed
+ * every commit with a premultiplied layer, the first being the keyguard's, and
+ * no frame reached the panel after the boot animation. List what the HWC sends.
+ */
+#define MTK_FMT_MOD(bits) (((u64)0x0a << 56) | (bits))
+
+static const u64 modifiers[] = {
+	DRM_FORMAT_MOD_LINEAR,
+	MTK_FMT_MOD(MTK_FMT_PREMULTIPLIED),
+	MTK_FMT_MOD(MTK_FMT_SECURE),
+	MTK_FMT_MOD(MTK_FMT_PREMULTIPLIED | MTK_FMT_SECURE),
+	DRM_FORMAT_MOD_INVALID
+};
+
 #if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 unsigned int to_crtc_plane_index(unsigned int plane_index)
 {
@@ -926,7 +949,7 @@ int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
 
 	err = drm_universal_plane_init(dev, &plane->base, possible_crtcs,
 				       &mtk_plane_funcs, formats,
-				       ARRAY_SIZE(formats), NULL,
+				       ARRAY_SIZE(formats), modifiers,
 				       type, NULL);
 	if (err) {
 		DRM_ERROR("%s:%d failed to initialize plane\n", __func__,
