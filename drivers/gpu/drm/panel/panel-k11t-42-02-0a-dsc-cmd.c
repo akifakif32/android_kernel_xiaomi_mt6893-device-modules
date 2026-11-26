@@ -981,6 +981,9 @@ static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
 	ret = mtk_ddic_dsi_send_cmd(&cmd_msg, false);
 	if (ret != 0) {
 		pr_err("%s mtk_ddic_dsi_send_cmd error\n", __func__);
+	} else {
+		/* 6.12: restored after the init sequence (lcm_prepare) */
+		lcm_bl_level = level;
 	}
 
 	pr_info("%s level = %d, high_bl = 0x%x, low_bl = 0x%x \n", __func__, level, bl_tb[1], bl_tb[2]);

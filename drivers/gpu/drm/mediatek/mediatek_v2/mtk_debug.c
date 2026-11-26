@@ -755,6 +755,24 @@ int __mtkfb_set_backlight_level(unsigned int level, unsigned int panel_ext_param
 		DDPPR_ERR("%s failed to find crtc\n", __func__);
 		return -EINVAL;
 	}
+	/*
+	 * Xiaomi, stock 4.14: a brightness level goes through the Xiaomi display
+	 * layer (MI_DSI_SET_BL: the panel setbacklight_control DDIC command),
+	 * which keeps the last level for its HBM, DC and doze logic. Done here,
+	 * before mtk_drm_setbacklight() takes the crtc lock: the DDIC command
+	 * path takes the commit and crtc locks itself.
+	 */
+	if (!group && cfg_flag == (0x1 << SET_BACKLIGHT_LEVEL)) {
+		struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+		struct mtk_ddp_comp *comp = mtk_ddp_comp_request_output(mtk_crtc);
+
+		if (mtk_crtc->enabled && comp && comp->funcs && comp->funcs->io_cmd &&
+		    mtk_ddp_comp_get_type(comp->id) == MTK_DSI) {
+			comp->funcs->io_cmd(comp, NULL, MI_DSI_SET_BL, &level);
+			return 0;
+		}
+	}
+
 	if (group == true)
 		ret = mtk_drm_setbacklight_grp(crtc, level, panel_ext_param, cfg_flag);
 	else
