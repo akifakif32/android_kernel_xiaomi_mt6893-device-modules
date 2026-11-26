@@ -2764,8 +2764,37 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 			state->base.fb->format->has_alpha, state->base.pixel_blend_mode);
 	}
 
+	/*
+	 * The HWC of this platform, made for the 4.14 driver, sets neither the
+	 * pixel blend mode nor the alpha property. It enables the pixel alpha of
+	 * a layer with PLANE_PROP_ALPHA_CON and asks for premultiplied blending
+	 * with MTK_FMT_PREMULTIPLIED in the framebuffer modifier, and 4.14 never
+	 * set CONST_BLD: a layer with an alpha channel blended with its pixel
+	 * alpha whenever ALPHA_CON was on. Left at PIXEL_NONE (mtk_plane_reset()),
+	 * the blend mode set CONST_BLD on every layer here and the transparent
+	 * parts of the layers came out black. Take it from those instead.
+	 */
+	if (pixel_blend_mode == DRM_MODE_BLEND_PIXEL_NONE && state->base.fb &&
+	    state->base.fb->format->has_alpha &&
+	    pending->prop_val[PLANE_PROP_ALPHA_CON])
+		pixel_blend_mode = (pending->modifier & MTK_FMT_PREMULTIPLIED) ?
+				   DRM_MODE_BLEND_PREMULTI :
+				   DRM_MODE_BLEND_COVERAGE;
+
 	if (pixel_blend_mode == DRM_MODE_BLEND_PREMULTI)
 		modifier |= MTK_FMT_PREMULTIPLIED;
+
+	/*
+	 * And the plane alpha in PLANE_PROP_PLANE_ALPHA: take it as 4.14 did, on
+	 * top of the alpha property (opaque unless set), or a dim layer is
+	 * opaque.
+	 */
+	alpha = alpha * (0xFF & pending->prop_val[PLANE_PROP_PLANE_ALPHA]) / 0xFF;
+	alpha_con = pending->prop_val[PLANE_PROP_ALPHA_CON];
+	if (alpha == 0xFF &&
+	    (fmt == DRM_FORMAT_RGBX8888 || fmt == DRM_FORMAT_BGRX8888 ||
+	     fmt == DRM_FORMAT_XRGB8888 || fmt == DRM_FORMAT_XBGR8888))
+		alpha_con = 0;
 
 	con = ovl_fmt_convert(ovl, fmt, modifier,
 			pending->prop_val[PLANE_PROP_COMPRESS]);

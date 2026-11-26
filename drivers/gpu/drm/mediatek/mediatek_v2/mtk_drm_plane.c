@@ -184,6 +184,14 @@ char *mtk_get_format_name(uint32_t format)
 static struct mtk_drm_property mtk_plane_property[PLANE_PROP_MAX] = {
 	{DRM_MODE_PROP_ATOMIC, "NEXT_BUFF_IDX", 0, UINT_MAX, 0},	/* 0 */
 	{DRM_MODE_PROP_ATOMIC, "LYE_BLOB_IDX", 0, UINT_MAX, 0},
+	/*
+	 * The HWC of this platform sets the plane alpha and its enable with
+	 * these, as the 4.14 driver had them, and knows neither the alpha nor
+	 * the pixel blend mode property that replaced them; mtk_ovl_layer_config()
+	 * takes both.
+	 */
+	{DRM_MODE_PROP_ATOMIC, "PLANE_PROP_ALPHA_CON", 0, 0x1, 0x1},
+	{DRM_MODE_PROP_ATOMIC, "PLANE_PROP_PLANE_ALPHA", 0, 0xFF, 0xFF},
 	{DRM_MODE_PROP_ATOMIC, "DATASPACE", 0, INT_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "VPITCH", 0, UINT_MAX, 0},	/* 5 */
 	{DRM_MODE_PROP_ATOMIC, "COMPRESS", 0, UINT_MAX, 0},
@@ -221,6 +229,9 @@ static void mtk_plane_reset(struct drm_plane *plane)
 	/* Linux alpha property use 16 bit to convey alpha value, so set default to 0xFFFF */
 	plane->state->alpha = DRM_BLEND_ALPHA_OPAQUE;
 	plane->state->pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
+	/* The defaults of the 4.14 driver: enabled, opaque */
+	state->prop_val[PLANE_PROP_ALPHA_CON] = 0x1;
+	state->prop_val[PLANE_PROP_PLANE_ALPHA] = 0xFF;
 
 	state->base.plane = plane;
 	state->pending.format = DRM_FORMAT_RGB565;
