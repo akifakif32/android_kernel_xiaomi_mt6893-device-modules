@@ -88,7 +88,6 @@
 //#define FTS_FOD_AREA_REPORT
 /*#define FTS_DEBUG_FS*/
 /* Xiaomi display notifier (drm/mi_disp_notifier.h) for panel on/off. */
-/*#define FTS_MI_DISP_NOTIFIER*/
 #ifndef FTS_XIAOMI_TOUCHFEATURE
 static inline void last_touch_events_collect(int slot, int state) { }
 #define copy_touch_rawdata(...)			do { } while (0)
@@ -100,10 +99,10 @@ static inline void last_touch_events_collect(int slot, int state) { }
 #define BTN_INFO		0x152	/* Xiaomi; capability not set without the touch feature */
 #endif
 /*
- * Panel on/off from the MediaTek display notifier instead of the Xiaomi one:
- * the touch sleeps while the panel is off, as on 4.14.
+ * Panel power from the Xiaomi display notifier (mi_disp), as on 4.14: it also
+ * reports the doze (AOD) states, which the MediaTek notifier does not.
  */
-#define FTS_MTK_DISP_NOTIFIER
+#define FTS_MI_DISP_NOTIFIER
 #ifdef FTS_MI_DISP_NOTIFIER
 #include <drm/mi_disp_notifier.h>
 #elif defined(FTS_MTK_DISP_NOTIFIER)
