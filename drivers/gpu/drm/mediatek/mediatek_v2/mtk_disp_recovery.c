@@ -46,6 +46,8 @@
 #ifdef OPLUS_TRACKPOINT_REPORT
 #include "oplus_display_trackpoint_report.h"
 #endif /* OPLUS_TRACKPOINT_REPORT */
+/* Xiaomi display layer, stock 4.14 */
+#include "mi_disp/mi_disp_feature.h"
 
 #define ESD_TRY_CNT 5
 #define ESD_CHK_TRY_CNT 5
@@ -833,6 +835,10 @@ int mtk_drm_esd_recover(struct drm_crtc *crtc)
 	if (is_bdg_supported())
 		mtk_output_bdg_enable(dsi, false);
 	mtk_ddp_comp_io_cmd(output_comp, NULL, CONNECTOR_PANEL_ENABLE, NULL);
+#ifdef CONFIG_MI_ESD_CHECK
+	/* Xiaomi, stock 4.14 */
+	mtk_ddp_comp_io_cmd(output_comp, NULL, ESD_RESTORE_BACKLIGHT, NULL);
+#endif
 
 	CRTC_MMP_MARK(index, esd_recovery, 0, 4);
 
@@ -944,7 +950,22 @@ int mtk_drm_esd_testing_process(struct mtk_drm_esd_ctx *esd_ctx, bool need_lock)
 
 			DDPPR_ERR("[ESD%u]esd check fail, will do esd recovery. try=%d\n",
 				crtc_idx, i);
-			mtk_drm_esd_recover(crtc);
+			/* Xiaomi, stock 4.14: tell the display layer the panel died */
+			if (crtc_idx == 0) {
+				u8 panel_dead = 1;
+				struct disp_event event = {
+					.disp_id = MI_DISP_PRIMARY,
+					.type = MI_DISP_EVENT_PANEL_DEAD,
+					.length = sizeof(panel_dead),
+				};
+
+				mi_disp_feature_event_notify(&event, &panel_dead);
+				mtk_drm_esd_recover(crtc);
+				panel_dead = 0;
+				mi_disp_feature_event_notify(&event, &panel_dead);
+			} else {
+				mtk_drm_esd_recover(crtc);
+			}
 			recovery_flg = 1;
 			mtk_crtc->recovery_flg = true;
 			mtk_drm_trace_end();

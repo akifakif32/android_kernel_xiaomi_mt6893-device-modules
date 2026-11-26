@@ -56,6 +56,7 @@
 #include "mtk_drm_assert.h"
 #include "mtk_drm_mmp.h"
 #include "mtk_disp_recovery.h"
+#include "mi_disp/mi_disp_esd_check.h"
 #include "mtk_drm_arr.h"
 #include "mtk_drm_trace.h"
 #include "cmdq-util.h"
@@ -25098,6 +25099,8 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 		mtk_drm_cwb_init(&mtk_crtc->base);
 
 	mtk_disp_chk_recover_init(&mtk_crtc->base);
+	/* Xiaomi, stock 4.14: the panel error flag pin check */
+	mi_disp_esd_chk_init(&mtk_crtc->base);
 
 	if (output_comp && mtk_ddp_comp_get_type(output_comp->id) == MTK_DSI)
 		mtk_drm_fake_vsync_init(&mtk_crtc->base);
