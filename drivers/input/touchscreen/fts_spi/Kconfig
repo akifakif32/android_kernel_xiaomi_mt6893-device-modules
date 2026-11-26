@@ -4,8 +4,8 @@ config TOUCHSCREEN_ST_FTS_V521_SPI
 	depends on SPI && INPUT_TOUCHSCREEN
 	help
 	  ST FingerTip touch controller on SPI, as used by the Xiaomi 11T
-	  (agate). Port of the stock 4.14 driver limited to touch reporting:
-	  no firmware update, no Xiaomi touch features.
+	  (agate). Port of the stock 4.14 driver with the Xiaomi touch
+	  feature and double tap gesture, without firmware update.
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called fts_touch_spi.

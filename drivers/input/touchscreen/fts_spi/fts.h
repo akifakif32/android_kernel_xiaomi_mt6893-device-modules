@@ -61,8 +61,9 @@
 /*
  * 6.12 port for agate: only the touch reporting path is built. No firmware
  * update (the chip keeps the firmware flashed by the stock kernel; probe
- * calls fts_init_sensing() directly), no Xiaomi touch features, no display
- * notifier, no gestures or extra modes, no test/proc/debugfs nodes.
+ * calls fts_init_sensing() directly), the MediaTek display notifier in place
+ * of the Xiaomi one, no extra modes (charger, glove, cover, stylus), no
+ * test/proc/debugfs nodes.
  */
 /*#define DRIVER_TEST*/
 
@@ -82,7 +83,7 @@
 #define LIMITS_ARRAY_NAME myArray2
 #endif
 
-/*#define FTS_XIAOMI_TOUCHFEATURE*/
+#define FTS_XIAOMI_TOUCHFEATURE
 //K11 S/T doesnot support FOD
 //#define FTS_FOD_AREA_REPORT
 /*#define FTS_DEBUG_FS*/
@@ -129,7 +130,7 @@ static inline void last_touch_events_collect(int slot, int state) { }
 
 /*#define PHONE_KEY*/
 
-/*#define GESTURE_MODE*/
+#define GESTURE_MODE
 #ifdef GESTURE_MODE
 #define USE_GESTURE_MASK
 #endif
