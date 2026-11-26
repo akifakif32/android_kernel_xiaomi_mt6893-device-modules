@@ -6585,8 +6585,15 @@ static int fts_drm_state_chg_callback(struct notifier_block *nb,
 		blank = *(int *)(evdata->data);
 		logError(1, "%s %s: val:%lu,blank:%u\n", tag, __func__, val, blank);
 
-		if (val == MI_DISP_DPMS_EARLY_EVENT && (blank == MI_DISP_DPMS_POWERDOWN ||
-			blank == MI_DISP_DPMS_LP1 || blank == MI_DISP_DPMS_LP2)) {
+		/*
+		 * The stock driver sleeps only on the early event, but going to
+		 * doze (AOD) with the panel on sends LP1 as a plain event only:
+		 * the touch stayed scanning in AOD and double tap could not wake
+		 * the phone. Enter the gesture mode on that LP1 too.
+		 */
+		if ((val == MI_DISP_DPMS_EARLY_EVENT && (blank == MI_DISP_DPMS_POWERDOWN ||
+			blank == MI_DISP_DPMS_LP1 || blank == MI_DISP_DPMS_LP2)) ||
+		    (val == MI_DISP_DPMS_EVENT && blank == MI_DISP_DPMS_LP1)) {
 			if (info->sensor_sleep)
 				return NOTIFY_OK;
 
