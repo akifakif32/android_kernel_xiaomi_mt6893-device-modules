@@ -58,6 +58,8 @@ struct LCM_mipi_read_write lcm_mipi_read_write = {0};
 struct LCM_led_i2c_read_write lcm_led_i2c_read_write = {0};
 //extern struct frame_stat fm_stat;
 struct mi_disp_notifier g_notify_data;
+/* used by the panel driver, a module on 6.12 */
+EXPORT_SYMBOL(g_notify_data);
 int ishasCalibed = 0;
 
 #define DEFAULT_MAX_BRIGHTNESS_CLONE 8191

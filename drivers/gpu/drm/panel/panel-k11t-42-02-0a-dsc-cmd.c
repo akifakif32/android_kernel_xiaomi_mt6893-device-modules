@@ -7,8 +7,8 @@
  *
  * Ported from the 4.14 driver (panel-k11t-42-02-0a-dsc-cmd.c): the power
  * sequence, the initialisation table, the 60 and 120 Hz modes, the backlight
- * command and the ESD check. The MIUI display features (doze, CRC, DC
- * dimming, GIR, BIST) are left out.
+ * command, the ESD check and the Xiaomi display features of mi_disp (HBM,
+ * doze, CRC, DC dimming, GIR, BIST), whose functions are the stock ones.
  */
 
 #include <linux/backlight.h>
@@ -28,6 +28,13 @@
 
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
 #include "../mediatek/mediatek_v2/mtk_drm_graphics_base.h"
+#include "../mediatek/mediatek_v2/mtk_log.h"
+#include "../mediatek/mediatek_v2/mtk_debug.h"
+#include "../mediatek/mediatek_v2/mi_disp/mi_disp_calib.h"
+#include "../mediatek/mediatek_v2/mi_disp/mi_disp_feature.h"
+#include <drm/mi_disp_notifier.h>
+#include <linux/vmalloc.h>
+#include <linux/of_gpio.h>
 
 #define REGFLAG_DELAY		0xFFFC
 #define REGFLAG_END_OF_TABLE	0xFFFD
@@ -49,12 +56,100 @@ struct lcm {
 	bool prepared;
 	bool enabled;
 	int error;
+
+	/* Xiaomi display features, stock 4.14 */
+	const char *panel_info;
+	int dynamic_fps;
+	u32 doze_brightness_state;
+	struct pinctrl *pinctrl_gpios;
+	struct pinctrl_state *err_flag_irq;
+	bool bist_mode_enabled;
+	bool round_enable;
 };
 
 static inline struct lcm *panel_to_lcm(struct drm_panel *panel)
 {
 	return container_of(panel, struct lcm, panel);
 }
+
+/* Stock 4.14 globals of the Xiaomi display features */
+
+bool gir_status;
+
+static char enter_dc_lut_setting_60hz[] = {
+			0xD2, 0x10, 0x10, 0x10, 0x10, 0x10,
+			0x0E, 0x0E, 0x0E, 0x0E, 0x0A,
+			0x11, 0x11, 0x11, 0x11, 0x0E,
+			0x18, 0x18, 0x18, 0x18, 0x14,
+			0x12, 0x12, 0x12, 0x12, 0x0D,
+			0x2A, 0x2A, 0x2A, 0x2A, 0x1A,
+			0x1A, 0x1A, 0x1A, 0x1A, 0x1A,
+			0x1A, 0x1A, 0x1A, 0x1A, 0x12,
+			0x25, 0x25, 0x25, 0x25, 0x19,
+			0x25, 0x25, 0x25, 0x25, 0x20,
+			0x05, 0x05, 0x05, 0x05, 0x10,
+			0x0B, 0x0B, 0x0B, 0x0B, 0x0A,
+			0x10, 0x10, 0x10, 0x10, 0x0C,
+			0x16, 0x16, 0x16, 0x16, 0x16,
+			0x11, 0x11, 0x11, 0x11, 0x11};
+static char exit_dc_lut_setting_60hz[] = {
+			0xD2, 0x48, 0x45, 0x0C, 0x10, 0x10,
+			0x48, 0x45, 0x16, 0x0E, 0x0A,
+			0x48, 0x23, 0x16, 0x11, 0x0E,
+			0x44, 0x20, 0x16, 0x18, 0x14,
+			0x44, 0x20, 0x16, 0x12, 0x0D,
+			0x90, 0x80, 0x50, 0x2A, 0x1A,
+			0x90, 0x60, 0x30, 0x1A, 0x1A,
+			0x90, 0x40, 0x30, 0x1A, 0x12,
+			0xA0, 0x40, 0x30, 0x25, 0x19,
+			0x6A, 0x30, 0x30, 0x25, 0x20,
+			0x40, 0x40, 0x12, 0x05, 0x10,
+			0x40, 0x40, 0x10, 0x0B, 0x0A,
+			0x40, 0x13, 0x10, 0x10, 0x0C,
+			0x30, 0x1A, 0x10, 0x16, 0x16,
+			0x30, 0x1A, 0x10, 0x11, 0x11};
+static char enter_dc_lut_setting_120hz[] = {
+			0xD4, 0x0A, 0x0A, 0x0A, 0x0A, 0x09,
+			0x12, 0x12, 0x12, 0x12, 0x16,
+			0x17, 0x17, 0x17, 0x17, 0x0C,
+			0x32, 0x32, 0x32, 0x32, 0x30,
+			0x2E, 0x2E, 0x2E, 0x2E, 0x13,
+			0x35, 0x35, 0x35, 0x35, 0x17,
+			0x18, 0x18, 0x18, 0x18, 0x18,
+			0x20, 0x20, 0x20, 0x20, 0x1F,
+			0x3A, 0x3A, 0x3A, 0x3A, 0x22,
+			0x30, 0x30, 0x30, 0x30, 0x30,
+			0x0A, 0x0A, 0x0A, 0x0A, 0x05,
+			0x0D, 0x0D, 0x0D, 0x0D, 0x09,
+			0x1C, 0x1C, 0x1C, 0x1C, 0x09,
+			0x0E, 0x0E, 0x0E, 0x0E, 0x0B,
+			0x20, 0x20, 0x20, 0x20, 0x0C};
+static char exit_dc_lut_setting_120hz[] = {
+			0xD4, 0x29, 0x20, 0x20, 0x0A, 0x09,
+			0x29, 0x20, 0x10, 0x12, 0x16,
+			0x40, 0x20, 0x10, 0x17, 0x0C,
+			0x40, 0x1F, 0x1F, 0x32, 0x30,
+			0x5f, 0x76, 0x44, 0x2E, 0x13,
+			0x58, 0x58, 0x58, 0x35, 0x17,
+			0x6A, 0x6A, 0x58, 0x18, 0x18,
+			0x8D, 0x68, 0x50, 0x20, 0x1F,
+			0xF0, 0x68, 0x50, 0x3A, 0x22,
+			0x90, 0x54, 0x50, 0x30, 0x30,
+			0x30, 0x30, 0x24, 0x0A, 0x05,
+			0x32, 0x20, 0x20, 0x0D, 0x09,
+			0x40, 0x20, 0x20, 0x1C, 0x09,
+			0x30, 0x2C, 0x18, 0x0E, 0x0B,
+			0xB5, 0x88, 0x38, 0x20, 0x0C};
+
+
+
+
+const char *panel_name = "panel_name=mdss_dsi_k11t_42_02_0a_dsc_cmd";
+static char bl_tb0[] = {0x51, 0x3, 0xff};
+struct mtk_ddic_dsi_msg cmd_msg = {0};
+
+extern struct panel_package_cmd_set gcmd;
+char gir_on_write_cmd3[5] = {0xB9, 0x00, 0x00, 0x00, 0x3D};
 
 
 /* Initialisation sequence of the panel (from the 4.14 driver). */
@@ -382,6 +477,35 @@ static struct k11t_lcm_cmd init_setting[] = {
 	{REGFLAG_END_OF_TABLE, 0x00, {} }
 };
 
+static struct k11t_lcm_cmd bist_init_setting[] = {
+	/* DSC Setting  */
+	{0x90, 01, {0x01} },
+	{0x91, 18, {0x89, 0x28, 0x00, 0x28, 0xC2, 0x00, 0x03, 0x1C, 0x05, 0x2D, 0x00, 0x0F, 0x02, 0x77, 0x01, 0x46, 0x10, 0xF0} },
+	{0x2C, 00, {} },
+	/* Dimming ON Setting  */
+	{0x53, 01, {0x28} },
+	/* TE ON Setting  */
+	{0x35, 00, {} },
+	/* CASET/RASET Setting */
+	{0x2A, 04, {0x00, 0x00, 0x04, 0x37} },
+	{0x2B, 04, {0x00, 0x00, 0x09, 0x5F} },
+	/* Frame Rate 60Hz*/
+	{0x2F, 01, {0x01} },
+	/* Err Flag Setting  Active Low */
+	{0xF0, 05, {0x55, 0xAA, 0x52, 0x08, 0x00} },
+	{0XBE, 02, {0x0E, 0x0B} },
+	{0x6F, 01, {0x05} },
+	{0XBE, 01, {0x88} },
+	/* BIST MODE enable */
+	{0xF0, 05, {0x55, 0xAA, 0x52, 0x08, 0x00} },
+	{0x6F, 01, {0x19} },
+	{0xD4, 01, {0x00} },
+	{0xEF, 07, {0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x17, 0xFF} },
+	{0xEE, 04, {0x87, 0x78, 0x02, 0x40} },
+	{REGFLAG_END_OF_TABLE, 0x00, {} }
+};
+
+
 static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 {
 	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
@@ -407,6 +531,23 @@ static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 		lcm_dcs_write(ctx, d, ARRAY_SIZE(d));			\
 	})
 
+static int lcm_dcs_read(struct lcm *ctx, u8 cmd, void *data, size_t len)
+{
+	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
+	ssize_t ret;
+
+	if (ctx->error < 0)
+		return 0;
+
+	ret = mipi_dsi_dcs_read(dsi, cmd, data, len);
+	if (ret < 0) {
+		dev_err(ctx->dev, "error %d reading dcs seq:(%#x)\n", ret, cmd);
+		ctx->error = ret;
+	}
+
+	return ret;
+}
+
 static void push_table(struct lcm *ctx, struct k11t_lcm_cmd *table,
 		       unsigned int count)
 {
@@ -428,6 +569,44 @@ static void push_table(struct lcm *ctx, struct k11t_lcm_cmd *table,
 			lcm_dcs_write(ctx, temp, table[i].count + 1);
 		}
 	}
+}
+
+static int mi_panel_send_package_dsi_cmd(struct lcm *ctx, struct panel_package_cmd_set cmd)
+{
+	int rc = 0, i = 0;
+	struct panel_package_dsi_cmd_desc *cmds;
+	u32 count;
+
+	cmds = cmd.cmds;
+	count = cmd.count;
+	pr_err("panel_send_cmds: mi_panel_send_package_dsi_cmd cmd.count = %d\n", cmd.count);
+
+	if (count == 0) {
+		pr_err("panel_send_cmds: No commands to be sent\n");
+		goto error;
+	}
+
+	for (i = 0; i < count; i++) {
+		lcm_dcs_write(ctx, cmds->msg.tx_buf, cmds->msg.tx_len);
+
+		if (cmds->post_wait_ms)
+			usleep_range(cmds->post_wait_ms*1000,
+					((cmds->post_wait_ms*1000)+10));
+		cmds++;
+	}
+error:
+	return rc;
+}
+
+static int mi_panel_send_package_dsi_cmd_panel(struct drm_panel *panel)
+{
+	int rc = 0;
+	struct lcm *ctx = panel_to_lcm(panel);
+	if (!ctx->enabled)
+		return 0;
+
+	rc = mi_panel_send_package_dsi_cmd(ctx, gcmd);
+	return rc;
 }
 
 static void lcm_panel_reset(struct lcm *ctx)
@@ -502,6 +681,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 
 	ctx->error = 0;
 	ctx->prepared = false;
+	ctx->doze_brightness_state = DOZE_TO_NORMAL;
 
 	return 0;
 }
@@ -529,7 +709,12 @@ static int lcm_prepare(struct drm_panel *panel)
 	}
 
 	lcm_panel_reset(ctx);
-	push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
+	/* stock lcm_panel_init(): calibration package, then the init table */
+	mi_panel_send_package_dsi_cmd(ctx, gcmd);
+	if (ctx->bist_mode_enabled)
+		push_table(ctx, bist_init_setting, ARRAY_SIZE(bist_init_setting));
+	else
+		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
 
 	if (lcm_bl_level) {
 		u8 bl[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
@@ -649,6 +834,11 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 	if (!cb)
 		return -1;
 
+	/* stock: bl_tb0 keeps the last non-zero level for ESD restore */
+	if (level) {
+		bl_tb0[1] = (level >> 8) & 0xFF;
+		bl_tb0[2] = level & 0xFF;
+	}
 	bl_tb[1] = (level >> 8) & 0xFF;
 	bl_tb[2] = level & 0xFF;
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
@@ -731,11 +921,17 @@ static int mode_switch(struct drm_panel *panel, struct drm_connector *connector,
 		return 0;
 
 	if (dst_mode == 1) {
-		lcm_dcs_write_seq_static(ctx, 0x2F, 0x02);
+		if (gir_status)
+			lcm_dcs_write_seq_static(ctx, 0x2F, 0x04);
+		else
+			lcm_dcs_write_seq_static(ctx, 0x2F, 0x02);
 		lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x01);
 		lcm_dcs_write_seq_static(ctx, 0xC3, 0x94, 0x01, 0x90, 0xD0, 0x20, 0x01, 0x00);
 	} else {
-		lcm_dcs_write_seq_static(ctx, 0x2F, 0x01);
+		if (gir_status)
+			lcm_dcs_write_seq_static(ctx, 0x2F, 0x03);
+		else
+			lcm_dcs_write_seq_static(ctx, 0x2F, 0x01);
 		/*
 		 * As the stock driver, let the panel run a frame at 60 Hz before
 		 * its timing in 0xC3 changes; without it the top lines flashed
@@ -748,8 +944,1149 @@ static int mode_switch(struct drm_panel *panel, struct drm_connector *connector,
 	}
 	dev_info(ctx->dev, "switched to %u Hz\n", dst_mode == 1 ? 120 : 60);
 
+	/* stock: tell the Xiaomi display layer and its dynamic_fps node */
+	ctx->dynamic_fps = dst_mode == 1 ? 120 : 60;
+	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+	g_notify_data.data = &ctx->dynamic_fps;
+	mi_disp_notifier_call_chain(MI_DISP_CHANGE_FPS, &g_notify_data);
+	mi_disp_feature_sysfs_notify(MI_SYSFS_DYNAMIC_FPS);
+
 	return 0;
 }
+
+extern bool get_dsi_doze_state(void);
+
+static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
+{
+
+	char bl_tb[] = {0x51, 0x07, 0xff};
+	int ret = 0;
+
+	/* the stock check of panel->connector is gone: drm_panel has none on 6.12 */
+	if (level > 8) {
+		bl_tb0[1] = (level >> 8) & 0xFF;
+		bl_tb0[2] = level & 0xFF;
+	}
+	bl_tb[1] = (level >> 8) & 0xFF;
+	bl_tb[2] = level & 0xFF;
+
+	cmd_msg.channel = 0;
+	cmd_msg.flags = 0;
+	cmd_msg.tx_cmd_num = 1;
+
+	cmd_msg.type[0] = 0x39;
+	cmd_msg.tx_buf[0] = bl_tb;
+	cmd_msg.tx_len[0] = 3;
+
+	ret = mtk_ddic_dsi_send_cmd(&cmd_msg, false);
+	if (ret != 0) {
+		pr_err("%s mtk_ddic_dsi_send_cmd error\n", __func__);
+	}
+
+	pr_info("%s level = %d, high_bl = 0x%x, low_bl = 0x%x \n", __func__, level, bl_tb[1], bl_tb[2]);
+
+	return ret;
+}
+
+
+static int lcm_fps_switch_mode_set_cmdq(struct drm_panel *panel, void *dsi,
+			      dcs_write_gce cb, void *handle)
+{
+	char fps_switch_mode_tb[] = {0x2F, 0x01};
+
+	if (!cb)
+		return -1;
+
+	pr_info("%s+, fps switch mode begin\n", __func__);
+	cb(dsi, handle, fps_switch_mode_tb, ARRAY_SIZE(fps_switch_mode_tb));
+	pr_info("%s+, fps switch mode end\n", __func__);
+	return 0;
+}
+
+
+
+static int panel_hbm_fod_control(struct drm_panel *panel, bool en)
+{
+	struct mtk_ddic_dsi_msg *cmd_msg =
+			vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+	int ret;
+	char bl_tb[] = {0x51, 0x07, 0xff};
+
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return -ENOMEM;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	if (en) {
+		bl_tb[1] = 0x0F;
+		bl_tb[2] = 0xFF;
+	} else {
+		bl_tb[1] = bl_tb0[1];
+		bl_tb[2] = bl_tb0[2];
+	}
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 1;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = bl_tb;
+	cmd_msg->tx_len[0] = 3;
+
+	pr_info("%s+,high_bl = 0x%x, low_bl = 0x%x \n", __func__, bl_tb[1], bl_tb[2]);
+
+	ret = mtk_ddic_dsi_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		pr_err("%s mtk_ddic_dsi_send_cmd error:%d\n", __func__, ret);
+	}
+
+	vfree(cmd_msg);
+	pr_info("%s-\n", __func__);
+
+	return 0;
+}
+
+static int panel_get_panel_info(struct drm_panel *panel, char *buf)
+{
+	int count = 0;
+	struct lcm *ctx;
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		return -EAGAIN;
+	}
+
+	ctx = panel_to_lcm(panel);
+	count = snprintf(buf, PAGE_SIZE, "%s\n", ctx->panel_info);
+
+	return count;
+}
+
+static int panel_get_dynamic_fps(struct drm_panel *panel, u32 *fps)
+{
+	int count = 0;
+	struct lcm *ctx;
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		return -EAGAIN;
+	}
+
+	ctx = panel_to_lcm(panel);
+	*fps = ctx->dynamic_fps;
+
+	return count;
+}
+
+static int panel_doze_enable(struct drm_panel *panel,
+	void *dsi, dcs_write_gce cb, void *handle)
+{
+	struct lcm *ctx = panel_to_lcm(panel);
+	int fps = 30;
+
+	char fps_tb[] = {0x2F, 0x01};
+	char gir_page_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x08};
+	char gir_value_tb[] = {0x6F, 0X07};
+	char gir_off_tb[] = {0xB9, 0x00, 0x00, 0x00, 0x3D};
+	char page_tb0[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char doze_brightness_cmd1[] = {0xB2, 0x08};
+
+	char page_tb1[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x01};
+	char doze_brightness_cmd2[] = {0xCE, 0x08};
+
+	char doze_brightness_cmd3[] = {0x39};
+	char doze_brightness_cmd4[] = {0x65, 0x01};
+	char doze_brightness_cmd5[] = {0x2C};
+	char bl_tb[] = {0x51, 0x07, 0xFF, 0x01, 0x55};
+	// char bl_tb[] = {0x51, 0x00, 0x00, 0x01, 0x55};
+
+	pr_info("%s +\n", __func__);
+
+	cb(dsi, handle, fps_tb, ARRAY_SIZE(fps_tb));
+	usleep_range(20 * 1000, 20 * 1000 + 10);
+	cb(dsi, handle, gir_page_tb, ARRAY_SIZE(gir_page_tb));
+	cb(dsi, handle, gir_value_tb, ARRAY_SIZE(gir_value_tb));
+	cb(dsi, handle, gir_off_tb, ARRAY_SIZE(gir_off_tb));
+	cb(dsi, handle, page_tb0, ARRAY_SIZE(page_tb0));
+	cb(dsi, handle, doze_brightness_cmd1, ARRAY_SIZE(doze_brightness_cmd1));
+	cb(dsi, handle, page_tb1, ARRAY_SIZE(page_tb1));
+	cb(dsi, handle, doze_brightness_cmd2, ARRAY_SIZE(doze_brightness_cmd2));
+	cb(dsi, handle, doze_brightness_cmd3, ARRAY_SIZE(doze_brightness_cmd3));
+	cb(dsi, handle, doze_brightness_cmd4, ARRAY_SIZE(doze_brightness_cmd4));
+	cb(dsi, handle, doze_brightness_cmd5, ARRAY_SIZE(doze_brightness_cmd5));
+	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+
+	ctx->doze_brightness_state = DOZE_BRIGHTNESS_LBM;
+
+	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+	g_notify_data.data = &fps;
+	mi_disp_notifier_call_chain(MI_DISP_CHANGE_FPS, &g_notify_data);
+
+	pr_info("%s -\n", __func__);
+	return 0;
+}
+
+static int panel_doze_disable(struct drm_panel *panel,
+	void *dsi, dcs_write_gce cb, void *handle)
+{
+	struct lcm *ctx = panel_to_lcm(panel);
+	int fps = 60;
+
+	char fps_tb[] = {0x2F, 0x01};
+	char page_tb0[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char doze_brightness_cmd1[] = {0xB2, 0x18};
+	char doze_brightness_cmd2[] = {0x65, 0x00};
+	char doze_brightness_cmd3[] = {0x38};
+	char doze_brightness_cmd4[] = {0x2C};
+	char bl_tb[] = {0x51, bl_tb0[1], bl_tb0[2]};
+
+	char page_tb1[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x01};
+	char doze_brightness_cmd5[] = {0xCE, 0x0C};
+
+	pr_info("%s +\n", __func__);
+
+	cb(dsi, handle, page_tb0, ARRAY_SIZE(page_tb0));
+	cb(dsi, handle, doze_brightness_cmd1, ARRAY_SIZE(doze_brightness_cmd1));
+	cb(dsi, handle, doze_brightness_cmd2, ARRAY_SIZE(doze_brightness_cmd2));
+	cb(dsi, handle, doze_brightness_cmd3, ARRAY_SIZE(doze_brightness_cmd3));
+	cb(dsi, handle, doze_brightness_cmd4, ARRAY_SIZE(doze_brightness_cmd4));
+	cb(dsi, handle, fps_tb, ARRAY_SIZE(fps_tb));
+	usleep_range(20 * 1000, 20 * 1000 + 10);
+	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	cb(dsi, handle, page_tb1, ARRAY_SIZE(page_tb1));
+	cb(dsi, handle, doze_brightness_cmd5, ARRAY_SIZE(doze_brightness_cmd5));
+
+	ctx->doze_brightness_state = DOZE_TO_NORMAL;
+
+	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+	g_notify_data.data = &fps;
+	mi_disp_notifier_call_chain(MI_DISP_CHANGE_FPS, &g_notify_data);
+
+	pr_info("%s -\n", __func__);
+
+	return 0;
+}
+
+
+int panel_set_doze_brightness(struct drm_panel *panel, int doze_brightness)
+{
+	struct lcm *ctx;
+	int ret = 0;
+	char bl_tb[] = {0x51, 0x07, 0xFF, 0x0F, 0xFF};
+
+	struct mtk_ddic_dsi_msg *cmd_msg = NULL;
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		return -1;
+	}
+
+	cmd_msg = vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return -1;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	ctx = panel_to_lcm(panel);
+
+	if (ctx->doze_brightness_state == doze_brightness) {
+		pr_info("%s skip same doze_brightness set:%d\n", __func__, doze_brightness);
+		return 0;
+	}
+	pr_info("%s+ doze_brightness:%d\n", __func__, doze_brightness);
+
+	if (DOZE_BRIGHTNESS_HBM == doze_brightness) {
+		bl_tb[3] = 0x0F;
+		bl_tb[4] = 0xFF;
+	}
+	else if(DOZE_BRIGHTNESS_LBM == doze_brightness) {
+		bl_tb[3] = 0x01;
+		bl_tb[4] = 0x55;
+	}
+	else {
+		bl_tb[1] = bl_tb0[1];
+		bl_tb[2] = bl_tb0[2];
+	}
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 1;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = bl_tb;
+	cmd_msg->tx_len[0] = ARRAY_SIZE(bl_tb);
+
+	ret = mtk_ddic_dsi_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+	}
+
+	vfree(cmd_msg);
+
+	pr_info("%s end -\n", __func__);
+
+	return 0;
+}
+
+int panel_get_doze_brightness(struct drm_panel *panel, u32 *doze_brightness)
+{
+	int count = 0;
+	struct lcm *ctx = panel_to_lcm(panel);
+	if (!panel) {
+		pr_err("invalid params\n");
+		return -EAGAIN;
+	}
+
+	*doze_brightness = ctx->doze_brightness_state;
+	return count;
+}
+
+static void lcm_esd_restore_backlight(struct drm_panel *panel)
+{
+	struct lcm *ctx = panel_to_lcm(panel);
+
+	lcm_dcs_write(ctx, bl_tb0, ARRAY_SIZE(bl_tb0));
+
+	pr_info("%s high_bl = 0x%x, low_bl = 0x%x \n", __func__, bl_tb0[1], bl_tb0[2]);
+
+	return;
+}
+
+static struct mtk_ddic_dsi_msg *get_esd_check_read_prepare_cmdmesg(void)
+{
+	static char page_tb[] = {0xFF, 0xAA, 0x55, 0xA5, 0x81};
+	static char page_tb1[] = {0x6F, 0x0F};
+	struct mtk_ddic_dsi_msg *cmd_msg = NULL;
+
+	cmd_msg = vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return NULL;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 2;
+	cmd_msg->tx_cmd_num = 2;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page_tb;
+	cmd_msg->tx_len[0] = ARRAY_SIZE(page_tb);
+
+	cmd_msg->type[1] = 0x15;
+	cmd_msg->tx_buf[1] = page_tb1;
+	cmd_msg->tx_len[1] = ARRAY_SIZE(page_tb1);
+
+	return cmd_msg;
+}
+
+static void panel_set_gir_on_read_B8reg(void)
+{
+	int ret = 0, j = 0;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char gir_on_write_cmd1[] = {0x6F, 0x3F};
+	char gir_on_read_cmd1[] = {0xB8};
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 1;
+	cmd_msg->flags = 2;
+	cmd_msg->tx_cmd_num = 2;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page0_enable_tb;
+	cmd_msg->tx_len[0] = 6;
+
+	cmd_msg->type[1] = 0x15;
+	cmd_msg->tx_buf[1] = gir_on_write_cmd1;
+	cmd_msg->tx_len[1] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, true);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+	cmd_msg->channel = 0;
+	cmd_msg->tx_cmd_num = 1;
+
+	cmd_msg->type[0] = 0x06;
+	cmd_msg->tx_buf[0] = gir_on_read_cmd1;
+	cmd_msg->tx_len[0] = 1;
+
+	cmd_msg->rx_cmd_num = 1;
+	cmd_msg->rx_len[0] = 4;
+	cmd_msg->rx_buf[0] = kzalloc(cmd_msg->rx_len[0] * sizeof(unsigned char), GFP_KERNEL);
+	if (!cmd_msg->rx_buf[0]) {
+		pr_err("%s: memory allocation failed\n", __func__);
+		goto done;
+	} else {
+		pr_info("%s memory allocation success", __func__);
+	}
+
+	ret = mtk_ddic_dsi_read_cmd(cmd_msg);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+	for (j = 0; j < cmd_msg->rx_len[0]; j++) {
+		gir_on_write_cmd3[j+1] = *(char *)(cmd_msg->rx_buf[0] + j);
+		pr_info("%s read lcm addr:%pad--byte:%d,val:%pad gir_on_write_cmd3:%x\n", __func__,
+			&(*(char *)(cmd_msg->tx_buf[0])), j,
+			&(*(char *)(cmd_msg->rx_buf[0] + j)), gir_on_write_cmd3[j+1]);
+	}
+
+	pr_info("%s:cmd_msg->rx_len[0] = %d cmd_msg->rx_buf %02x%02x%02x%02x\n", __func__, cmd_msg->rx_len[0],
+		*(unsigned char *)(cmd_msg->rx_buf[0]), *(unsigned char *)(cmd_msg->rx_buf[0] + 1),
+		*(unsigned char *)(cmd_msg->rx_buf[0] + 2), *(unsigned char *)(cmd_msg->rx_buf[0] + 3));
+	pr_info("%s read lcm gir_on_write_cmd3 %x %x %x %x %x\n", __func__,
+		gir_on_write_cmd3[0], gir_on_write_cmd3[1], gir_on_write_cmd3[2], gir_on_write_cmd3[3], gir_on_write_cmd3[4]);
+
+done:
+	kfree(cmd_msg->rx_buf[0]);
+	vfree(cmd_msg);
+
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_gir_on(struct drm_panel *panel)
+{
+	int ret = 0;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char gir_on_fs_60_cmd[] = {0x2F, 0x03};
+	char gir_on_fs_120_cmd[] = {0x2F, 0x04};
+	char page8_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x08};
+	char gir_on_write_cmd2[] = {0x6F, 0x07};
+	char gir_on_write_cmd4[] = {0x6F, 0x08};
+	char gir_on_write_demura_cmd[] = {0xC0, 0x44};
+	struct lcm *ctx = panel_to_lcm(panel);
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 1;
+	cmd_msg->flags = 2;
+	cmd_msg->tx_cmd_num = 7;
+
+	cmd_msg->type[0] = 0x15;
+	if (ctx->dynamic_fps == 60) {
+		pr_info("%s fps == 60", __func__);
+		cmd_msg->tx_buf[0] = gir_on_fs_60_cmd;
+	} else {
+		pr_info("%s fps == 120", __func__);
+		cmd_msg->tx_buf[0] = gir_on_fs_120_cmd;
+	}
+	cmd_msg->tx_len[0] = 2;
+
+	cmd_msg->type[1] = 0x39;
+	cmd_msg->tx_buf[1] = page8_enable_tb;
+	cmd_msg->tx_len[1] = 6;
+
+	cmd_msg->type[2] = 0x15;
+	cmd_msg->tx_buf[2] = gir_on_write_cmd2;
+	cmd_msg->tx_len[2] = 2;
+
+	cmd_msg->type[3] = 0x39;
+	cmd_msg->tx_buf[3] = gir_on_write_cmd3;
+	cmd_msg->tx_len[3] = 5;
+
+	cmd_msg->type[4] = 0x39;
+	cmd_msg->tx_buf[4] = page0_enable_tb;
+	cmd_msg->tx_len[4] = 6;
+
+	cmd_msg->type[5] = 0x15;
+	cmd_msg->tx_buf[5] = gir_on_write_cmd4;
+	cmd_msg->tx_len[5] = 2;
+
+	cmd_msg->type[6] = 0x15;
+	cmd_msg->tx_buf[6] = gir_on_write_demura_cmd;
+	cmd_msg->tx_len[6] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, true);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	kfree(cmd_msg->rx_buf[0]);
+	gir_status = true;
+	vfree(cmd_msg);
+
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_gir_off(struct drm_panel *panel)
+{
+	int ret;
+	char gir_off_fs_60_cmd[] = {0x2F, 0x01};
+	char gir_off_fs_120_cmd[] = {0x2F, 0x02};
+	char page8_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x08};
+	char gir_off_write_cmd1[] = {0x6F, 0x07};
+	char gir_off_write_cmd2[] = {0xB9, 0x00, 0x00, 0x00, 0x3D};
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char gir_off_write_cmd3[] = {0x6F, 0x08};
+	char gir_off_write_demura_cmd[] = {0xC0, 0x40};
+	struct lcm *ctx = panel_to_lcm(panel);
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 1;
+	cmd_msg->flags = 2;
+	cmd_msg->tx_cmd_num = 7;
+
+	cmd_msg->type[0] = 0x15;
+	if (ctx->dynamic_fps == 60) {
+		pr_info("%s fps == 60", __func__);
+		cmd_msg->tx_buf[0] = gir_off_fs_60_cmd;
+	} else {
+		pr_info("%s fps == 120", __func__);
+		cmd_msg->tx_buf[0] = gir_off_fs_120_cmd;
+	}
+	cmd_msg->tx_len[0] = 2;
+
+	cmd_msg->type[1] = 0x39;
+	cmd_msg->tx_buf[1] = page8_enable_tb;
+	cmd_msg->tx_len[1] = 6;
+
+	cmd_msg->type[2] = 0x15;
+	cmd_msg->tx_buf[2] = gir_off_write_cmd1;
+	cmd_msg->tx_len[2] = 2;
+
+	cmd_msg->type[3] = 0x39;
+	cmd_msg->tx_buf[3] = gir_off_write_cmd2;
+	cmd_msg->tx_len[3] = 5;
+
+	cmd_msg->type[4] = 0x39;
+	cmd_msg->tx_buf[4] = page0_enable_tb;
+	cmd_msg->tx_len[4] = 6;
+
+	cmd_msg->type[5] = 0x15;
+	cmd_msg->tx_buf[5] = gir_off_write_cmd3;
+	cmd_msg->tx_len[5] = 2;
+
+	cmd_msg->type[6] = 0x15;
+	cmd_msg->tx_buf[6] = gir_off_write_demura_cmd;
+	cmd_msg->tx_len[6] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	gir_status = false;
+	vfree(cmd_msg);
+
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_crc_off(struct drm_panel *panel)
+{
+	int ret;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char crc_off1_tb[] = {0x6F, 0x19};
+	char crc_off2_tb[] = {0xD4, 0x00};
+	char crc_off3_tb[] = {0x57, 0x02};
+	char page7_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07};
+	char crc_round_conner_tb[] = {0xC0, 0x01, 0x02};
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 6;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page7_enable_tb;
+	cmd_msg->tx_len[0] = 6;
+
+	cmd_msg->type[1] = 0x39;
+	cmd_msg->tx_buf[1] = crc_round_conner_tb;
+	cmd_msg->tx_len[1] = 3;
+
+	cmd_msg->type[2] = 0x39;
+	cmd_msg->tx_buf[2] = page0_enable_tb;
+	cmd_msg->tx_len[2] = 6;
+
+	cmd_msg->type[3] = 0x15;
+	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_len[3] = 2;
+
+	cmd_msg->type[4] = 0x15;
+	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_len[4] = 2;
+
+	cmd_msg->type[5] = 0x15;
+	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_len[5] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	vfree(cmd_msg);
+
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_crc_srgb(struct drm_panel *panel)
+{
+	int ret;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char crc_off1_tb[] = {0x6F, 0x19};
+	char crc_off2_tb[] = {0xD4, 0x80};
+	char crc_off3_tb[] = {0x57, 0x00};
+	char page7_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07};
+	char crc_round_conner_tb[] = {0xC0, 0x01, 0x08};
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 6;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page7_enable_tb;
+	cmd_msg->tx_len[0] = 6;
+
+	cmd_msg->type[1] = 0x39;
+	cmd_msg->tx_buf[1] = crc_round_conner_tb;
+	cmd_msg->tx_len[1] = 3;
+
+	cmd_msg->type[2] = 0x39;
+	cmd_msg->tx_buf[2] = page0_enable_tb;
+	cmd_msg->tx_len[2] = 6;
+
+	cmd_msg->type[3] = 0x15;
+	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_len[3] = 2;
+
+	cmd_msg->type[4] = 0x15;
+	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_len[4] = 2;
+
+	cmd_msg->type[5] = 0x15;
+	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_len[5] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	vfree(cmd_msg);
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_crc_p3_d65(struct drm_panel *panel)
+{
+	int ret;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char crc_off1_tb[] = {0x6F, 0x19};
+	char crc_off2_tb[] = {0xD4, 0x80};
+	char crc_off3_tb[] = {0x57, 0x01};
+	char page7_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07};
+	char crc_round_conner_tb[] = {0xC0, 0x01, 0x08};
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 6;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page7_enable_tb;
+	cmd_msg->tx_len[0] = 6;
+
+	cmd_msg->type[1] = 0x39;
+	cmd_msg->tx_buf[1] = crc_round_conner_tb;
+	cmd_msg->tx_len[1] = 3;
+
+	cmd_msg->type[2] = 0x39;
+	cmd_msg->tx_buf[2] = page0_enable_tb;
+	cmd_msg->tx_len[2] = 6;
+
+	cmd_msg->type[3] = 0x15;
+	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_len[3] = 2;
+
+	cmd_msg->type[4] = 0x15;
+	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_len[4] = 2;
+
+	cmd_msg->type[5] = 0x15;
+	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_len[5] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	vfree(cmd_msg);
+
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_crc_p3(struct drm_panel *panel)
+{
+	int ret;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char crc_off1_tb[] = {0x6F, 0x19};
+	char crc_off2_tb[] = {0xD4, 0x80};
+	char crc_off3_tb[] = {0x57, 0x02};
+	char page7_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07};
+	char crc_round_conner_tb[] = {0xC0, 0x01, 0x08};
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 6;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page7_enable_tb;
+	cmd_msg->tx_len[0] = 6;
+
+	cmd_msg->type[1] = 0x39;
+	cmd_msg->tx_buf[1] = crc_round_conner_tb;
+	cmd_msg->tx_len[1] = 3;
+
+	cmd_msg->type[2] = 0x39;
+	cmd_msg->tx_buf[2] = page0_enable_tb;
+	cmd_msg->tx_len[2] = 6;
+
+	cmd_msg->type[3] = 0x15;
+	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_len[3] = 2;
+
+	cmd_msg->type[4] = 0x15;
+	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_len[4] = 2;
+
+	cmd_msg->type[5] = 0x15;
+	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_len[5] = 2;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	vfree(cmd_msg);
+	pr_info("%s end -\n", __func__);
+}
+
+static void panel_set_dc(struct drm_panel *panel, bool enable)
+{
+	int ret = -1;
+	char page0_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char page4_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x04};
+	char enter_dc_gain_setting1[] = {0xB2, 0x98};
+	char enter_dc_gain_setting2[] = {0x6F, 0x0F};
+	char enter_dc_gain_setting3[] = {0xB2, 0x00, 0x00, 0x01, 0x47, 0x01, 0x47, 0x00, 0x00};
+	char enter_dc_gain_setting4[] = {
+				0xB3, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x07, 0xFF,
+				0x0F, 0xFF};
+	char enter_dc_gain_setting5[] = {0x6F, 0xAC};
+	char enter_dc_gain_setting6[] = {
+				0xB2, 0x00, 0x00, 0x01, 0x0A,
+				0x01, 0x6C, 0x01, 0xB6, 0x01,
+				0xF3, 0x02, 0x28, 0x02, 0x58,
+				0x02, 0x84, 0x02, 0xAC, 0x02,
+				0xD2, 0x02, 0xF5, 0x03, 0x17,
+				0x03, 0x37, 0x04, 0xE0, 0x06,
+				0x09, 0x06, 0xFA, 0x07, 0xC9,
+				0x08, 0x81, 0x09, 0x28, 0x09,
+				0xC1, 0x0A, 0x51, 0x0A, 0xD7,
+				0x0B, 0x56, 0x0B, 0xCF, 0x0C,
+				0x42, 0x0C, 0xB0, 0x0D, 0x1A,
+				0x0D, 0x80, 0x0D, 0xE3, 0x0E,
+				0x42, 0x0E, 0x9F, 0x0E, 0xF9,
+				0x0F, 0x50, 0x0F, 0xA5, 0x0F,
+				0xFF};
+	char enter_dc_gain_setting7[] = {0x6F, 0x52};
+	char enter_dc_gain_setting8[] = {
+				0xB3, 0x00, 0x05, 0x00, 0x0A,
+				0x00, 0x0F, 0x00, 0x14, 0x00,
+				0x19, 0x00, 0x1E, 0x00, 0x23,
+				0x00, 0x28, 0x00, 0x2D, 0x00,
+				0x32, 0x00, 0x37, 0x00, 0x3C,
+				0x00, 0x96, 0x00, 0xF0, 0x01,
+				0x4A, 0x01, 0xA4, 0x01, 0xFE,
+				0x02, 0x58, 0x02, 0xB2, 0x03,
+				0x0C, 0x03, 0x66, 0x03, 0xC0,
+				0x04, 0x1A, 0x04, 0x74, 0x04,
+				0xCE, 0x05, 0x28, 0x05, 0x82,
+				0x05, 0xDC, 0x06, 0x36, 0x06,
+				0x90, 0x06, 0xEA, 0x07, 0x44,
+				0x07, 0x9E, 0x07, 0xFF};
+
+	char enter_normal_gain_setting1[] = {0xB2, 0x18};
+	char enter_normal_gain_setting2[] = {0x6F, 0x0F};
+	char enter_normal_gain_setting3[] = {0xB2, 0x20, 0x20, 0x21, 0x47, 0x21, 0x47, 0x20, 0x00};
+	char enter_normal_gain_setting4[] = {
+				0xB3, 0x00, 0x08, 0x00, 0x18,
+				0x00, 0x18, 0x00, 0x31, 0x00,
+				0x31, 0x00, 0x62, 0x00, 0x62,
+				0x00, 0xC0, 0x00, 0xC0, 0x01,
+				0x32, 0x01, 0x32, 0x01, 0x47,
+				0x01, 0x47, 0x03, 0x33, 0x03,
+				0x33, 0x07, 0xFF, 0x07, 0xFF,
+				0x0F, 0xFF};
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 2;
+
+	pr_info("%s begin + enable = %d\n", __func__, enable);
+
+	if (enable) {
+		cmd_msg->tx_cmd_num = 12;
+
+		cmd_msg->type[0] = 0x39;
+		cmd_msg->tx_buf[0] = page0_enable_tb;
+		cmd_msg->tx_len[0] = sizeof(page0_enable_tb)/sizeof(char);
+
+		cmd_msg->type[1] = 0x15;
+		cmd_msg->tx_buf[1] = enter_dc_gain_setting1;
+		cmd_msg->tx_len[1] = sizeof(enter_dc_gain_setting1)/sizeof(char);
+
+		cmd_msg->type[2] = 0x15;
+		cmd_msg->tx_buf[2] = enter_dc_gain_setting2;
+		cmd_msg->tx_len[2] = sizeof(enter_dc_gain_setting2)/sizeof(char);
+
+		cmd_msg->type[3] = 0x39;
+		cmd_msg->tx_buf[3] = enter_dc_gain_setting3;
+		cmd_msg->tx_len[3] = sizeof(enter_dc_gain_setting3)/sizeof(char);
+
+		cmd_msg->type[4] = 0x39;
+		cmd_msg->tx_buf[4] = enter_dc_gain_setting4;
+		cmd_msg->tx_len[4] = sizeof(enter_dc_gain_setting4)/sizeof(char);
+
+		cmd_msg->type[5] = 0x15;
+		cmd_msg->tx_buf[5] = enter_dc_gain_setting5;
+		cmd_msg->tx_len[5] = sizeof(enter_dc_gain_setting5)/sizeof(char);
+
+		cmd_msg->type[6] = 0x39;
+		cmd_msg->tx_buf[6] = enter_dc_gain_setting6;
+		cmd_msg->tx_len[6] = sizeof(enter_dc_gain_setting6)/sizeof(char);
+
+		cmd_msg->type[7] = 0x15;
+		cmd_msg->tx_buf[7] = enter_dc_gain_setting7;
+		cmd_msg->tx_len[7] = sizeof(enter_dc_gain_setting7)/sizeof(char);
+
+		cmd_msg->type[8] = 0x39;
+		cmd_msg->tx_buf[8] = enter_dc_gain_setting8;
+		cmd_msg->tx_len[8] = sizeof(enter_dc_gain_setting8)/sizeof(char);
+
+		cmd_msg->type[9] = 0x39;
+		cmd_msg->tx_buf[9] = page4_enable_tb;
+		cmd_msg->tx_len[9] = sizeof(page4_enable_tb)/sizeof(char);
+
+		cmd_msg->type[10] = 0x39;
+		cmd_msg->tx_buf[10] = enter_dc_lut_setting_60hz;
+		cmd_msg->tx_len[10] = sizeof(enter_dc_lut_setting_60hz)/sizeof(char);
+
+		cmd_msg->type[11] = 0x39;
+		cmd_msg->tx_buf[11] = enter_dc_lut_setting_120hz;
+		cmd_msg->tx_len[11] = sizeof(enter_dc_lut_setting_120hz)/sizeof(char);
+
+		pr_info("%s DC enable\n", __func__);
+	} else {
+		cmd_msg->tx_cmd_num = 8;
+
+		cmd_msg->type[0] = 0x39;
+		cmd_msg->tx_buf[0] = page0_enable_tb;
+		cmd_msg->tx_len[0] = sizeof(page0_enable_tb)/sizeof(char);
+
+		cmd_msg->type[1] = 0x15;
+		cmd_msg->tx_buf[1] = enter_normal_gain_setting1;
+		cmd_msg->tx_len[1] = sizeof(enter_normal_gain_setting1)/sizeof(char);
+
+		cmd_msg->type[2] = 0x15;
+		cmd_msg->tx_buf[2] = enter_normal_gain_setting2;
+		cmd_msg->tx_len[2] = sizeof(enter_normal_gain_setting2)/sizeof(char);
+
+		cmd_msg->type[3] = 0x39;
+		cmd_msg->tx_buf[3] = enter_normal_gain_setting3;
+		cmd_msg->tx_len[3] = sizeof(enter_normal_gain_setting3)/sizeof(char);
+
+		cmd_msg->type[4] = 0x39;
+		cmd_msg->tx_buf[4] = enter_normal_gain_setting4;
+		cmd_msg->tx_len[4] = sizeof(enter_normal_gain_setting4)/sizeof(char);
+
+		cmd_msg->type[5] = 0x39;
+		cmd_msg->tx_buf[5] = page4_enable_tb;
+		cmd_msg->tx_len[5] = sizeof(page4_enable_tb)/sizeof(char);
+
+		cmd_msg->type[6] = 0x39;
+		cmd_msg->tx_buf[6] = exit_dc_lut_setting_60hz;
+		cmd_msg->tx_len[6] = sizeof(exit_dc_lut_setting_60hz)/sizeof(char);
+
+		cmd_msg->type[7] = 0x39;
+		cmd_msg->tx_buf[7] = exit_dc_lut_setting_120hz;
+		cmd_msg->tx_len[7] = sizeof(exit_dc_lut_setting_120hz)/sizeof(char);
+
+		pr_info("%s DC disable\n", __func__);
+	}
+
+	ret = mtk_ddic_dsi_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s mtk_ddic_dsi_send_cmd error\n", __func__);
+	}
+
+	vfree(cmd_msg);
+	pr_info("%s end -\n", __func__);
+	return;
+}
+
+static void panel_set_bist_enable(struct drm_panel *panel, bool enable)
+{
+	struct lcm *ctx;
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		return;
+	}
+
+	ctx = panel_to_lcm(panel);
+
+	ctx->bist_mode_enabled = enable;
+
+	pr_info("%s %s\n", __func__, enable ? "enable" : "disable");
+
+	return;
+}
+
+static void panel_set_round_enable(struct drm_panel *panel, bool enable)
+{
+	struct lcm *ctx;
+	char page7_enable_tb[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07};
+	char crc_round_conner_close[] = {0xC0, 0x00, 0x02};
+	char crc_round_conner_open[] = {0xC0, 0x01, 0x02};
+	int ret = 0;
+
+	struct mtk_ddic_dsi_msg *cmd_msg =
+		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		vfree(cmd_msg);
+		return;
+	}
+	ctx = panel_to_lcm(panel);
+	ctx->round_enable = enable;
+
+	pr_info("%s begin +\n", __func__);
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		vfree(cmd_msg);
+		return;
+	}
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 0;
+	cmd_msg->tx_cmd_num = 2;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = page7_enable_tb;
+	cmd_msg->tx_len[0] = 6;
+
+	cmd_msg->type[1] = 0x39;
+	if(enable)
+		cmd_msg->tx_buf[1] = crc_round_conner_open;
+	else
+		cmd_msg->tx_buf[1] = crc_round_conner_close;
+	cmd_msg->tx_len[1] = 3;
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s error\n", __func__);
+		goto  done;
+	}
+
+done:
+	vfree(cmd_msg);
+	pr_info("%s %s\n", __func__, enable ? "enable" : "disable");
+
+	return;
+}
+
+static void panel_set_bist_color(struct drm_panel *panel, u8 *rgb)
+{
+	struct lcm *ctx;
+	char bist_page[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
+	char offset_3d_lut[] = {0x6F, 0x19};
+	char disable_3d_lut[] = {0xD4, 0x00};
+	char bist_color[] = {0xEF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x17, 0xFF};
+	char bist_enable[] = {0xEE, 0x87, 0x78, 0x02, 0x40};
+	struct mtk_ddic_dsi_msg *cmd_msg = NULL;
+	int ret = 0;
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		return;
+	}
+
+	ctx = panel_to_lcm(panel);
+
+	if (!ctx->bist_mode_enabled)
+			pr_info("%s skip bist color set as bist mode is disabled\n", __func__);
+
+	cmd_msg = vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+
+	if (unlikely(!cmd_msg)) {
+		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
+		return;
+	}
+
+	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
+
+	bist_color[3] = rgb[0]; /* red */
+	bist_color[4] = rgb[1]; /* green */
+	bist_color[5] = rgb[2]; /* blue*/
+
+	cmd_msg->channel = 0;
+	cmd_msg->flags = 2;
+	cmd_msg->tx_cmd_num = 5;
+
+	cmd_msg->type[0] = 0x39;
+	cmd_msg->tx_buf[0] = bist_page;
+	cmd_msg->tx_len[0] = sizeof(bist_page)/sizeof(char);
+
+	cmd_msg->type[1] = 0x15;
+	cmd_msg->tx_buf[1] = offset_3d_lut;
+	cmd_msg->tx_len[1] = sizeof(offset_3d_lut)/sizeof(char);
+
+	cmd_msg->type[2] = 0x15;
+	cmd_msg->tx_buf[2] = disable_3d_lut;
+	cmd_msg->tx_len[2] = sizeof(disable_3d_lut)/sizeof(char);
+
+	cmd_msg->type[3] = 0x39;
+	cmd_msg->tx_buf[3] = bist_color;
+	cmd_msg->tx_len[3] = sizeof(bist_color)/sizeof(char);
+
+	cmd_msg->type[4] = 0x39;
+	cmd_msg->tx_buf[4] = bist_enable;
+	cmd_msg->tx_len[4] = sizeof(bist_enable)/sizeof(char);
+
+	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
+	if (ret != 0) {
+		DDPPR_ERR("%s mtk_ddic_dsi_send_cmd error\n", __func__);
+	}
+
+	vfree(cmd_msg);
+	pr_info("%s R:%d G:%d B:%d\n", __func__, rgb[0], rgb[1], rgb[2]);
+
+	return;
+}
+
+static void panel_set_dc_lut_params(struct drm_panel *panel, char *exitDClut60, char *enterDClut60, char *exitDClut120, char *enterDClut120, int count)
+{
+	int i = 0;
+
+	if (!panel) {
+		pr_err("invalid params\n");
+		return;
+	}
+
+	for(i = 0; i < count; i++) {
+		enter_dc_lut_setting_60hz[i + 1] = enterDClut60[i];
+		exit_dc_lut_setting_60hz[i + 1] = exitDClut60[i];
+		enter_dc_lut_setting_120hz[i + 1] = enterDClut120[i];
+		exit_dc_lut_setting_120hz[i + 1] = exitDClut120[i];
+		pr_debug("%s enterDClut60[%d] = %x exitDClut60[%d] = %x enterDClut120[%d] = %x exitDClut120[%d] = %x\n", __func__, i, enterDClut60[i], i, exitDClut60[i], i, enterDClut120[i], i, exitDClut120[i]);
+		pr_debug("%s enter_dc_lut_setting_60hz[%d] = %x exit_dc_lut_setting_60hz[%d] = %x enter_dc_lut_setting_120hz[%d] = %x exit_dc_lut_setting_120hz[%d] = %x\n", __func__, i, enter_dc_lut_setting_60hz[i + 1], i, exit_dc_lut_setting_60hz[i + 1], i, enter_dc_lut_setting_120hz[i + 1], i, exit_dc_lut_setting_120hz[i + 1]);
+	}
+	return;
+}
+
 
 static struct mtk_panel_funcs ext_funcs = {
 	.reset = panel_ext_reset,
@@ -757,6 +2094,31 @@ static struct mtk_panel_funcs ext_funcs = {
 	.ext_param_set = mtk_panel_ext_param_set,
 	.ext_param_get = mtk_panel_ext_param_get,
 	.mode_switch = mode_switch,
+	/* Xiaomi display features, stock 4.14 */
+	.hbm_fod_control = panel_hbm_fod_control,
+	.get_panel_info = panel_get_panel_info,
+	.get_panel_dynamic_fps =  panel_get_dynamic_fps,
+	.doze_enable = panel_doze_enable,
+	.doze_disable = panel_doze_disable,
+	.set_doze_brightness = panel_set_doze_brightness,
+	.get_doze_brightness = panel_get_doze_brightness,
+	.setbacklight_control = lcm_setbacklight_control,
+	.esd_restore_backlight = lcm_esd_restore_backlight,
+	.fps_switch_mode_set_cmdq = lcm_fps_switch_mode_set_cmdq,
+	.panel_set_crc_off = panel_set_crc_off,
+	.panel_set_crc_srgb = panel_set_crc_srgb,
+	.panel_set_crc_p3_d65 = panel_set_crc_p3_d65,
+	.panel_set_crc_p3 = panel_set_crc_p3,
+	.panel_set_dc = panel_set_dc,
+	.get_esd_check_read_prepare_cmdmesg = get_esd_check_read_prepare_cmdmesg,
+	.mi_panel_send_package_dsi_cmd_panel = mi_panel_send_package_dsi_cmd_panel,
+	.panel_set_gir_on = panel_set_gir_on,
+	.panel_set_gir_off = panel_set_gir_off,
+	.panel_set_bist_enable = panel_set_bist_enable,
+	.panel_set_bist_color = panel_set_bist_color,
+	.panel_set_round_enable = panel_set_round_enable,
+	.panel_set_gir_on_read_B8reg = panel_set_gir_on_read_B8reg,
+	.panel_set_dc_lut_params = panel_set_dc_lut_params,
 };
 
 static int lcm_get_modes(struct drm_panel *panel, struct drm_connector *connector)
@@ -849,8 +2211,29 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->dvdd_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->dvdd_gpio), "dvdd-gpios\n");
 
+	/*
+	 * Xiaomi ESD error flag pin. The stock driver used
+	 * of_get_named_gpio_flags(), gone on 6.12: take the GPIO and the raw
+	 * flags cell of the specifier, which mi_disp uses as the IRQ trigger.
+	 */
+	{
+		struct of_phandle_args args;
+
+		ext_params.err_flag_irq_gpio = of_get_named_gpio(dev->of_node,
+						"mi,esd-err-irq-gpio", 0);
+		if (!of_parse_phandle_with_args(dev->of_node, "mi,esd-err-irq-gpio",
+						"#gpio-cells", 0, &args)) {
+			if (args.args_count > 1)
+				ext_params.err_flag_irq_flags = args.args[1];
+			of_node_put(args.np);
+		}
+	}
+
 	ext_params_120hz = ext_params;
 	ext_params_120hz.data_rate = 820;
+
+	ctx->panel_info = panel_name;
+	ctx->dynamic_fps = 60;
 
 	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
 	drm_panel_add(&ctx->panel);

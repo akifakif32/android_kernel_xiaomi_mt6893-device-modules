@@ -119,6 +119,7 @@ int mtkfb_force_partial_height(void);
 
 int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool blocking);
 int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg);
+int mtk_ddic_dsi_wait_te_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool blocking);
 int mtk_mbrain2disp_register_hrt_cb(hrt_notify_callback func);
 int mtk_mbrain2disp_unregister_hrt_cb(hrt_notify_callback func);
 void mtk_disp2mbrain_notify(int threshold);

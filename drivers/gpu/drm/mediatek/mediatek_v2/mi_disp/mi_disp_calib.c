@@ -1,5 +1,7 @@
 #include "mi_disp_calib.h"
 struct panel_package_cmd_set gcmd;
+/* used by the panel driver, a module on 6.12 */
+EXPORT_SYMBOL(gcmd);
 static int dsi_panel_get_cmd_pkt_count(const char *data, u32 length, u32 *cnt)
 {
 	const u32 cmd_set_min_size = 7;

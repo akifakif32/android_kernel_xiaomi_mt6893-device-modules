@@ -319,6 +319,7 @@ void mi_disp_feature_sysfs_notify(int sysfs_node)
 		}
 	}
 }
+EXPORT_SYMBOL(mi_disp_feature_sysfs_notify);
 
 static ssize_t disp_param_store(struct device *device,
 			   struct device_attribute *attr,
