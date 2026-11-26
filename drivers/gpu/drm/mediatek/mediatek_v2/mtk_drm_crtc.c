@@ -6422,6 +6422,18 @@ static void _mtk_crtc_lye_addon_module_connect(
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 
 	DDPINFO("%s +\n", __func__);
+	/*
+	 * 4.14 connected the addon modules of the layering scenario only
+	 * (lye_state->scn): ONE_SCALING, the RSZ between OVL0_2L and OVL0, only
+	 * for a layer the layering rule resizes (rpo_lye). Here the MT6885
+	 * family (MT6893 too) connected it on every frame; with no resized layer
+	 * the RSZ has no ROI (in_len 0), and OVL0, which then takes the OVL0_2L
+	 * output from the RSZ (LC input, BGCLR_IN_SEL 0), got a black frame
+	 * instead: all that OVL0_2L composed was lost and only the OVL0 layers
+	 * showed. Connect it only for a resized layer, as 4.14;
+	 * _mtk_crtc_lye_addon_module_disconnect() puts back the OVL0_2L to OVL0
+	 * path on every frame before this.
+	 */
 	if (lye_state->rpo_lye ||
 		priv->data->mmsys_id == MMSYS_MT6768 ||
 		priv->data->mmsys_id == MMSYS_MT6761 ||
@@ -6429,7 +6441,6 @@ static void _mtk_crtc_lye_addon_module_connect(
 		priv->data->mmsys_id == MMSYS_MT6789 ||
 		priv->data->mmsys_id == MMSYS_MT6877 ||
 		priv->data->mmsys_id == MMSYS_MT6833 ||
-		priv->data->mmsys_id == MMSYS_MT6885 ||
 		priv->data->mmsys_id == MMSYS_MT6853 ||
 		priv->data->mmsys_id == MMSYS_MT6855 ||
 		priv->data->mmsys_id == MMSYS_MT6895 ||
