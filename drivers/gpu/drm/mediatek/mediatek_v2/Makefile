@@ -260,6 +260,12 @@ mediatek-drm-y += \
 	mi_disp/mi_dsi_panel_count.o \
 	mi_disp/mi_drm_crtc.o
 
+# The warnings this Makefile silences are errors for mi_disp: 4.14 code with
+# a stale 6.12 prototype builds and then trips kCFI at run time
+MI_DISP_STRICT := -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
+	-Werror=incompatible-function-pointer-types -Werror=int-conversion -Werror=return-type
+$(foreach o,$(wildcard $(src)/mi_disp/*.c),$(eval CFLAGS_mi_disp/$(notdir $(o:.c=.o)) += $(MI_DISP_STRICT)))
+
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
 # Separate Bazel targets that mediatek-drm links against (find_panel_ext, disp notifiers, sync fences)

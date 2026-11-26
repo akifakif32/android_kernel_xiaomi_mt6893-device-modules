@@ -100,7 +100,8 @@ struct disp_core * mi_get_disp_core(void)
 	return g_disp_core;
 }
 
-static char *mi_disp_devnode(struct device *dev, umode_t *mode)
+/* 6.12 class devnode takes a const device; a mismatch trips kCFI */
+static char *mi_disp_devnode(const struct device *dev, umode_t *mode)
 {
 	return kasprintf(GFP_KERNEL, "%s/%s", MI_DISPLAY_CLASS, dev_name(dev));
 }
