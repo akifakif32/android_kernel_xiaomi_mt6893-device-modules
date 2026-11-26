@@ -98,8 +98,17 @@ static inline void last_touch_events_collect(int slot, int state) { }
 #ifndef BTN_INFO
 #define BTN_INFO		0x152	/* Xiaomi; capability not set without the touch feature */
 #endif
+/*
+ * Panel on/off from the MediaTek display notifier instead of the Xiaomi one:
+ * the touch sleeps while the panel is off, as on 4.14.
+ */
+#define FTS_MTK_DISP_NOTIFIER
 #ifdef FTS_MI_DISP_NOTIFIER
 #include <drm/mi_disp_notifier.h>
+#elif defined(FTS_MTK_DISP_NOTIFIER)
+#include "mtk_disp_notify.h"
+#define mi_disp_register_client(nb)	mtk_disp_notifier_register("fts", nb)
+#define mi_disp_unregister_client(nb)	mtk_disp_notifier_unregister(nb)
 #else
 #define mi_disp_register_client(nb)		0
 #define mi_disp_unregister_client(nb)		0

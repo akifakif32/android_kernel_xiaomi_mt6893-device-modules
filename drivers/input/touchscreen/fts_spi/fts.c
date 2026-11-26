@@ -6608,10 +6608,43 @@ static int fts_drm_state_chg_callback(struct notifier_block *nb,
 	}
 	return NOTIFY_OK;
 }
+#elif defined(FTS_MTK_DISP_NOTIFIER)
+/*
+ * The MediaTek notifier passes an int: MTK_DISP_BLANK_POWERDOWN before the
+ * panel goes off (doze included) and MTK_DISP_BLANK_UNBLANK once it is on.
+ */
+static int fts_drm_state_chg_callback(struct notifier_block *nb,
+				      unsigned long val, void *data)
+{
+	struct fts_ts_info *info =
+	    container_of(nb, struct fts_ts_info, notifier);
+	int blank;
+
+	if (!data || !info)
+		return NOTIFY_OK;
+
+	blank = *(int *)data;
+	logError(1, "%s %s: val:%lu,blank:%d\n", tag, __func__, val, blank);
+
+	if (val == MTK_DISP_EARLY_EVENT_BLANK &&
+	    blank == MTK_DISP_BLANK_POWERDOWN) {
+		if (info->sensor_sleep)
+			return NOTIFY_OK;
+		flush_workqueue(info->event_wq);
+		queue_work(info->event_wq, &info->suspend_work);
+	} else if (val == MTK_DISP_EVENT_BLANK &&
+		   blank == MTK_DISP_BLANK_UNBLANK) {
+		if (!info->sensor_sleep)
+			return NOTIFY_OK;
+		flush_workqueue(info->event_wq);
+		queue_work(info->event_wq, &info->resume_work);
+	}
+	return NOTIFY_OK;
+}
 #endif /* FTS_MI_DISP_NOTIFIER */
 
 static struct notifier_block fts_noti_block = {
-#ifdef FTS_MI_DISP_NOTIFIER
+#if defined(FTS_MI_DISP_NOTIFIER) || defined(FTS_MTK_DISP_NOTIFIER)
 	.notifier_call = fts_drm_state_chg_callback,
 #endif
 };
