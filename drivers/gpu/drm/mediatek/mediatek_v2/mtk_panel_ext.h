@@ -668,6 +668,8 @@ struct mtk_panel_params {
 	unsigned int lcm_cmd_if;
 	unsigned int hbm_en_time;
 	unsigned int hbm_dis_time;
+	/* TE periods to wait in a frame rate switch, as in 4.14 */
+	unsigned int fps_switch_en_time;
 	unsigned int lcm_index;
 	unsigned int wait_sof_before_dec_vfp;
 	unsigned int doze_delay;
@@ -1069,6 +1071,8 @@ int mtk_panel_attach(struct mtk_panel_ctx *ctx, struct drm_panel *panel);
 int mtk_panel_detach(struct mtk_panel_ctx *ctx);
 struct mtk_panel_ext *find_panel_ext(struct drm_panel *panel);
 struct mtk_panel_ctx *find_panel_ctx(struct drm_panel *panel);
+struct drm_crtc;
+int mtk_drm_crtc_fps_switch_mode_wait(struct drm_crtc *crtc);
 int mtk_panel_ext_create(struct device *dev,
 			 struct mtk_panel_params *ext_params,
 			 struct mtk_panel_funcs *ext_funcs,

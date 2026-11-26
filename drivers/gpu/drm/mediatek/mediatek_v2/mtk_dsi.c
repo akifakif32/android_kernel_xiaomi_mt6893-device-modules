@@ -4735,9 +4735,12 @@ irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 				wake_up_interruptible(&(mtk_crtc->signal_irq_for_pre_fence_wq));
 			}
 
-			if (mtk_drm_helper_get_opt(priv->helper_opt,
-							   MTK_DRM_OPT_HBM))
-				wakeup_dsi_wq(&dsi->te_rdy);
+			/*
+			 * Every TE wakes te_rdy, as on 4.14, not only with
+			 * MTK_DRM_OPT_HBM: the frame rate switch of the panel
+			 * waits a TE too (mtk_drm_crtc_fps_switch_mode_wait()).
+			 */
+			wakeup_dsi_wq(&dsi->te_rdy);
 
 #ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
 			if (oplus_ofp_is_supported()) {

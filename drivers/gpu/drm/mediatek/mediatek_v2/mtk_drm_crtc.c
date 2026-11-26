@@ -4328,6 +4328,36 @@ int mtk_drm_crtc_hbm_wait(struct drm_crtc *crtc, bool en)
 	return 0;
 }
 
+/*
+ * mtk_drm_crtc_fps_switch_mode_wait() of 4.14: wait fps_switch_en_time TE
+ * periods, for a panel that needs a frame between the steps of a frame rate
+ * switch. DSI_HBM_WAIT waits one TE in command mode, as the 4.14
+ * DSI_FPS_SWITCH_MODE_WAIT did.
+ */
+int mtk_drm_crtc_fps_switch_mode_wait(struct drm_crtc *crtc)
+{
+	struct mtk_panel_params *panel_ext;
+	struct mtk_ddp_comp *comp;
+	unsigned int wait_count;
+
+	if (!crtc)
+		return -EINVAL;
+	panel_ext = mtk_drm_get_lcm_ext_params(crtc);
+	comp = mtk_ddp_comp_request_output(to_mtk_crtc(crtc));
+	if (!panel_ext || !(comp && comp->funcs && comp->funcs->io_cmd))
+		return -EINVAL;
+
+	wait_count = panel_ext->fps_switch_en_time;
+	DDPINFO("LCM fps switch mode wait %u-TE\n", wait_count);
+	while (wait_count--) {
+		mtk_drm_idlemgr_kick(__func__, crtc, 0);
+		comp->funcs->io_cmd(comp, NULL, DSI_HBM_WAIT, NULL);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(mtk_drm_crtc_fps_switch_mode_wait);
+
 void mtk_drm_crtc_disable_vblank(struct drm_crtc *crtc)
 {
 	struct drm_device *drm = crtc->dev;

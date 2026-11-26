@@ -638,6 +638,7 @@ static struct mtk_panel_params ext_params = {
 		.rc_tgt_offset_lo = 3,
 	},
 	.data_rate = 416,
+	.fps_switch_en_time = 1,
 };
 
 static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
@@ -735,6 +736,13 @@ static int mode_switch(struct drm_panel *panel, struct drm_connector *connector,
 		lcm_dcs_write_seq_static(ctx, 0xC3, 0x94, 0x01, 0x90, 0xD0, 0x20, 0x01, 0x00);
 	} else {
 		lcm_dcs_write_seq_static(ctx, 0x2F, 0x01);
+		/*
+		 * As the stock driver, let the panel run a frame at 60 Hz before
+		 * its timing in 0xC3 changes; without it the top lines flashed
+		 * when going down from 120 Hz.
+		 */
+		mtk_drm_crtc_fps_switch_mode_wait(connector && connector->state ?
+						  connector->state->crtc : NULL);
 		lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x01);
 		lcm_dcs_write_seq_static(ctx, 0xC3, 0x8A, 0x01, 0x8C, 0xD0, 0x20, 0x01, 0x00);
 	}
