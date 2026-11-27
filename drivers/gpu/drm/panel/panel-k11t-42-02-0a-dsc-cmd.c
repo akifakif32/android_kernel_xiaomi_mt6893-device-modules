@@ -694,6 +694,53 @@ static int lcm_unprepare(struct drm_panel *panel)
  */
 static unsigned int lcm_bl_level;
 
+/*
+ * The panel color mode (CRC) set last through disp_param. The init table
+ * resets it at each power on, and the stock kernel left setting it again
+ * to the Xiaomi display feature HAL, which this ROM does not have: set it
+ * again after the init table. The CRC sequences differ in three bytes: the
+ * round corner (C0 01 x), D4 and 57.
+ */
+enum k11t_crc {
+	K11T_CRC_NONE = -1,
+	K11T_CRC_OFF,
+	K11T_CRC_SRGB,
+	K11T_CRC_P3_D65,
+	K11T_CRC_P3,
+};
+
+static const u8 k11t_crc_regs[][3] = {
+	[K11T_CRC_OFF]		= { 0x02, 0x00, 0x02 },
+	[K11T_CRC_SRGB]		= { 0x08, 0x80, 0x00 },
+	[K11T_CRC_P3_D65]	= { 0x08, 0x80, 0x01 },
+	[K11T_CRC_P3]		= { 0x08, 0x80, 0x02 },
+};
+
+static int k11t_crc = K11T_CRC_NONE;
+
+static void lcm_restore_crc(struct lcm *ctx)
+{
+	u8 corner[] = { 0xC0, 0x01, 0x00 };
+	u8 d4[] = { 0xD4, 0x00 };
+	u8 r57[] = { 0x57, 0x00 };
+	int mode = READ_ONCE(k11t_crc);
+
+	if (mode == K11T_CRC_NONE)
+		return;
+
+	corner[2] = k11t_crc_regs[mode][0];
+	d4[1] = k11t_crc_regs[mode][1];
+	r57[1] = k11t_crc_regs[mode][2];
+
+	lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07);
+	lcm_dcs_write(ctx, corner, ARRAY_SIZE(corner));
+	lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0x6F, 0x19);
+	lcm_dcs_write(ctx, d4, ARRAY_SIZE(d4));
+	lcm_dcs_write(ctx, r57, ARRAY_SIZE(r57));
+	dev_info(ctx->dev, "restored color mode (CRC) %d\n", mode);
+}
+
 static int lcm_prepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
@@ -715,6 +762,7 @@ static int lcm_prepare(struct drm_panel *panel)
 		push_table(ctx, bist_init_setting, ARRAY_SIZE(bist_init_setting));
 	else
 		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
+	lcm_restore_crc(ctx);
 
 	if (lcm_bl_level) {
 		u8 bl[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
@@ -1527,6 +1575,7 @@ static void panel_set_crc_off(struct drm_panel *panel)
 	struct mtk_ddic_dsi_msg *cmd_msg =
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
+	WRITE_ONCE(k11t_crc, K11T_CRC_OFF);
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1586,6 +1635,7 @@ static void panel_set_crc_srgb(struct drm_panel *panel)
 	struct mtk_ddic_dsi_msg *cmd_msg =
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
+	WRITE_ONCE(k11t_crc, K11T_CRC_SRGB);
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1645,6 +1695,7 @@ static void panel_set_crc_p3_d65(struct drm_panel *panel)
 	struct mtk_ddic_dsi_msg *cmd_msg =
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
+	WRITE_ONCE(k11t_crc, K11T_CRC_P3_D65);
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1704,6 +1755,7 @@ static void panel_set_crc_p3(struct drm_panel *panel)
 	struct mtk_ddic_dsi_msg *cmd_msg =
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
+	WRITE_ONCE(k11t_crc, K11T_CRC_P3);
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
