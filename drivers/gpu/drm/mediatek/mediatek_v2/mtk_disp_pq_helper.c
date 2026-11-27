@@ -822,6 +822,38 @@ int disp_pq_proxy_virtual_type_impl(struct drm_crtc *crtc, struct drm_device *de
 	return ret;
 }
 
+/*
+ * The PQ proxy on a kernel buffer: the dispatch of mtk_drm_ioctl_pq_proxy(),
+ * also used by the 4.14 PQ ioctls of the stock vendor PQ service
+ * (mtk_disp_pq_v414.c).
+ */
+int mtk_drm_pq_proxy_kdata(struct drm_crtc *crtc, struct drm_device *dev,
+			   struct drm_file *file_priv, unsigned int full_cmd,
+			   void *kdata, unsigned int usize)
+{
+	unsigned int pq_type = full_cmd >> 16;
+	unsigned int cmd = full_cmd & 0xffff;
+	struct mtk_ddp_comp *comp;
+	unsigned int i, j;
+	int ret = -1;
+
+	if (pq_type == MTK_DISP_VIRTUAL_TYPE) {
+		ret = disp_pq_proxy_virtual_type_impl(crtc, dev, cmd, kdata, usize, file_priv);
+	} else {
+		for_each_comp_in_cur_crtc_path(comp, to_mtk_crtc(crtc), i, j) {
+			if (disp_pq_is_comp_for_pq_type(pq_type, comp)) {
+				ret = mtk_ddp_comp_pq_ioctl_transact(comp, cmd, kdata,
+									usize);
+				if (ret < 0)
+					PQ_ERR("%s:%d, ioctl transact failed, comp:%d,%d\n",
+						__func__, __LINE__, comp->id, cmd);
+			}
+		}
+	}
+
+	return ret;
+}
+
 int mtk_drm_ioctl_pq_proxy(struct drm_device *dev, void *data, struct drm_file *file_priv)
 {
 	struct drm_crtc *crtc;
@@ -891,19 +923,7 @@ int mtk_drm_ioctl_pq_proxy(struct drm_device *dev, void *data, struct drm_file *
 		copy_from_user(kdata, (void __user *)params->data, usize) != 0)
 		goto err;
 
-	if (pq_type == MTK_DISP_VIRTUAL_TYPE) {
-		ret = disp_pq_proxy_virtual_type_impl(crtc, dev, cmd, kdata, usize, file_priv);
-	} else {
-		for_each_comp_in_cur_crtc_path(comp, to_mtk_crtc(crtc), i, j) {
-			if (disp_pq_is_comp_for_pq_type(pq_type, comp)) {
-				ret = mtk_ddp_comp_pq_ioctl_transact(comp, cmd, kdata,
-									usize);
-				if (ret < 0)
-					PQ_ERR("%s:%d, ioctl transact failed, comp:%d,%d\n",
-						__func__, __LINE__, comp->id, cmd);
-			}
-		}
-	}
+	ret = mtk_drm_pq_proxy_kdata(crtc, dev, file_priv, params->cmd, kdata, usize);
 	if (cmd > PQ_GET_CMD_START) {
 		if (copy_to_user((void __user *)params->data, kdata, out_size) != 0)
 			goto err;
@@ -994,8 +1014,29 @@ int mtk_drm_ioctl_pq_frame_config(struct drm_device *dev, void *data,
 	return ret;
 }
 
+static int __disp_pq_helper_frame_config(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_handle,
+	void *data, bool user_lock, bool kernel_data);
+
 int disp_pq_helper_frame_config(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_handle,
 	void *data, bool user_lock)
+{
+	return __disp_pq_helper_frame_config(crtc, cmdq_handle, data, user_lock, false);
+}
+
+/*
+ * Frame config with the requests and their data in kernel memory, for the
+ * 4.14 PQ ioctls of the stock vendor PQ service (mtk_disp_pq_v414.c).
+ */
+int disp_pq_helper_frame_config_kdata(struct drm_crtc *crtc,
+	struct mtk_drm_pq_config_ctl *params)
+{
+	if (atomic_read(&to_mtk_crtc(crtc)->pq_data->pipe_info_filled) != 1)
+		return -1;
+	return __disp_pq_helper_frame_config(crtc, NULL, params, true, true);
+}
+
+static int __disp_pq_helper_frame_config(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_handle,
+	void *data, bool user_lock, bool kernel_data)
 {
 	struct mtk_drm_pq_config_ctl *params = data;
 	unsigned int cmds_len = params->len;
@@ -1023,7 +1064,9 @@ int disp_pq_helper_frame_config(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_han
 		return -1;
 	}
 
-	if (copy_from_user(&requests, params->data, sizeof(struct mtk_drm_pq_param) * cmds_len)) {
+	if (kernel_data)
+		memcpy(&requests, params->data, sizeof(struct mtk_drm_pq_param) * cmds_len);
+	else if (copy_from_user(&requests, params->data, sizeof(struct mtk_drm_pq_param) * cmds_len)) {
 		mtk_drm_trace_end();
 
 		return -1;
@@ -1115,7 +1158,9 @@ int disp_pq_helper_frame_config(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_han
 							__func__, __LINE__, comp->id, cmd);
 					continue;
 				}
-				if (copy_from_user(kdata, (void __user *)requests[k].data,
+				if (kernel_data)
+					memcpy(kdata, requests[k].data, usize);
+				if (kernel_data || copy_from_user(kdata, (void __user *)requests[k].data,
 						usize) == 0) {
 					mtk_drm_trace_begin("frame_config(compId: %d)", comp->id);
 

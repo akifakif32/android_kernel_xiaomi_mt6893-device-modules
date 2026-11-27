@@ -239,7 +239,8 @@ mediatek-drm-y := mtk_drm_drv.o \
 	mtk_disp_relay.o \
 	mtk_dvo.o \
 	mtk_dsi_lpc.o \
-	mtk_disp_dbgtp.o
+	mtk_disp_dbgtp.o \
+	mtk_disp_pq_v414.o
 
 # Xiaomi display layer, built into mediatek-drm as on the stock 4.14 kernel
 mediatek-drm-y += \
@@ -265,6 +266,7 @@ mediatek-drm-y += \
 MI_DISP_STRICT := -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
 	-Werror=incompatible-function-pointer-types -Werror=int-conversion -Werror=return-type
 $(foreach o,$(wildcard $(src)/mi_disp/*.c),$(eval CFLAGS_mi_disp/$(notdir $(o:.c=.o)) += $(MI_DISP_STRICT)))
+CFLAGS_mtk_disp_pq_v414.o += $(MI_DISP_STRICT)
 
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 

@@ -40,6 +40,7 @@
 #include "mtk_drm_debugfs.h"
 #include "mtk_drm_drv.h"
 #include "mi_disp/mi_disp_feature.h"
+#include "mtk_disp_pq_v414.h"
 #include "mi_disp/mi_disp_log.h"
 #include "mtk_drm_fb.h"
 #include "mtk_drm_gem.h"
@@ -11752,6 +11753,12 @@ static long mtk_drm_unlocked_ioctl(struct file *filp, unsigned int cmd,
 				   unsigned long arg)
 {
 	struct drm_file *file_priv = filp->private_data;
+	long ret;
+
+	/* the 4.14 PQ ioctls of the vendor PQ service */
+	ret = mtk_drm_pq_ioctl_v414(file_priv, cmd, (void __user *)arg);
+	if (ret != -ENOIOCTLCMD)
+		return ret;
 
 	switch (cmd) {
 	case DRM_IOCTL_MTK_GET_DISPLAY_CAPS_V414:

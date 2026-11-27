@@ -65,6 +65,12 @@ extern const struct pq_cmd_prop g_pq_cmd_map[];
 
 int mtk_drm_ioctl_pq_frame_config(struct drm_device *dev, void *data,
 	struct drm_file *file_priv);
+struct mtk_drm_pq_config_ctl;
+int disp_pq_helper_frame_config_kdata(struct drm_crtc *crtc,
+	struct mtk_drm_pq_config_ctl *params);
+int mtk_drm_pq_proxy_kdata(struct drm_crtc *crtc, struct drm_device *dev,
+			   struct drm_file *file_priv, unsigned int full_cmd,
+			   void *kdata, unsigned int usize);
 int mtk_drm_ioctl_pq_proxy(struct drm_device *dev, void *data,
 	struct drm_file *file_priv);
 int disp_pq_helper_frame_config(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_handle,
