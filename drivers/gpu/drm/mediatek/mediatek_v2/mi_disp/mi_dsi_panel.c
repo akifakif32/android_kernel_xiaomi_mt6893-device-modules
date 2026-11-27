@@ -221,7 +221,8 @@ ssize_t dsi_panel_write_mipi_reg(char *buf, size_t count)
 		goto exit;
 	} else {
 		lcm_mipi_read_write.lcm_setting_table.count = (unsigned char)packet_count;
-		memcpy(lcm_mipi_read_write.lcm_setting_table.para_list, "",64);
+		memset(lcm_mipi_read_write.lcm_setting_table.para_list, 0,
+		       sizeof(lcm_mipi_read_write.lcm_setting_table.para_list));
 		if(count > 8)
 		{
 			data = kzalloc(count - 6, GFP_KERNEL);
