@@ -48,6 +48,8 @@ struct mtk_dmdp_aal_data {
 	bool support_shadow;
 	bool need_bypass_shadow;
 	u32 block_info_00_mask;
+	/* set up as the 4.14 driver did: see disp_mdp_aal_config() */
+	bool legacy_dre3;
 };
 
 struct mtk_disp_mdp_primary {
@@ -131,11 +133,13 @@ void disp_mdp_aal_bypass(struct mtk_ddp_comp *comp, int bypass,
 		if (primary_data->relay_state != 0) {
 			primary_data->relay_state &= ~(1 << caller);
 			if (primary_data->relay_state == 0) {
+				u32 cfg = data->data->legacy_dre3 ? 0x00400022 : 0x00400026;
+
 				cmdq_pkt_write(handle, comp->cmdq_base,
-					comp->regs_pa + DMDP_AAL_CFG, 0x00400026, ~0);
+					comp->regs_pa + DMDP_AAL_CFG, cfg, ~0);
 				if (comp->mtk_crtc->is_dual_pipe && companion)
 					cmdq_pkt_write(handle, companion->cmdq_base,
-						companion->regs_pa + DMDP_AAL_CFG, 0x00400026, ~0);
+						companion->regs_pa + DMDP_AAL_CFG, cfg, ~0);
 			}
 		}
 	}
@@ -238,6 +242,29 @@ static void disp_mdp_aal_config(struct mtk_ddp_comp *comp,
 	}
 
 	DDPINFO("%s: size 0x%08x\n", __func__, size);
+
+	/*
+	 * The DRE3 of the mt6885 class (mt6893), as the 4.14 driver set it up
+	 * (mtk_dmdp_aal_config, mtk_dmdp_aal_first_cfg): its configuration is
+	 * 0x00400022, its bilateral filter is off, and it has none of the
+	 * output offset, DRE ROI and MISC_CTRL settings of the newer DMDP AAL.
+	 */
+	if (data->data->legacy_dre3) {
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DMDP_AAL_CFG,
+			       (data->primary_data->dre30_support == 0 ||
+				data->primary_data->relay_state != 0) ?
+			       0x00400003 : 0x00400022, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DMDP_AAL_SIZE, size, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + DMDP_AAL_OUTPUT_SIZE, out_size, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + DMDP_AAL_DRE_BILATERAL, 0, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + DMDP_AAL_DRE_BITPLUS_00, 0, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DMDP_AAL_Y2R_00, 0, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DMDP_AAL_R2Y_00, 0, ~0);
+		return;
+	}
 
 	if (data->primary_data->dre30_support == 0 || data->primary_data->relay_state != 0)
 		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DMDP_AAL_CFG, 0x00400003, ~0);
@@ -639,6 +666,7 @@ static const struct mtk_dmdp_aal_data mt6885_dmdp_aal_driver_data = {
 	.support_shadow = false,
 	.need_bypass_shadow = false,
 	.block_info_00_mask = 0x3FFFFFF,
+	.legacy_dre3 = true,
 };
 
 static const struct mtk_dmdp_aal_data mt6895_dmdp_aal_driver_data = {

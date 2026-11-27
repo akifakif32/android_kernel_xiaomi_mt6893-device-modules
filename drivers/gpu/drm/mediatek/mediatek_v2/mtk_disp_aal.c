@@ -3334,8 +3334,18 @@ static void disp_aal_config(struct mtk_ddp_comp *comp,
 			(aal_data->roi_height + top_overhead_v + bot_overhead_v);
 	}
 
-	cmdq_pkt_write(handle, comp->cmdq_base, dre3_pa + DMDP_AAL_DRE_BILATEAL, 1, ~0);
-	cmdq_pkt_write(handle, comp->cmdq_base, dre3_pa + DMDP_AAL_DRE_BILATERAL_Blending_00, 0, 0x1);
+	/*
+	 * The bilateral filter of the newer DRE. The DRE3 of the mt6885 class
+	 * has it at the same offset, and the 4.14 driver kept it off there
+	 * (mtk_dmdp_aal_config writes 0): turned on with none of its
+	 * parameters set, it flashed the top left of the first frame after
+	 * each power on, which here comes with each refresh rate change.
+	 */
+	if (!aal_data->data->legacy_dre3) {
+		cmdq_pkt_write(handle, comp->cmdq_base, dre3_pa + DMDP_AAL_DRE_BILATEAL, 1, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       dre3_pa + DMDP_AAL_DRE_BILATERAL_Blending_00, 0, 0x1);
+	}
 
 	if (aal_data->primary_data->aal_param_valid) {
 		disp_aal_write_dre_to_reg(comp, handle, &aal_data->primary_data->aal_param);
@@ -3749,6 +3759,7 @@ static const struct mtk_disp_aal_data mt6885_aal_driver_data = {
 	.aal_dre_gain_start = 4224,
 	.aal_dre_gain_end   = 6396,
 	.bitShift = 13,
+	.legacy_dre3 = true,
 };
 
 static const struct mtk_disp_aal_data mt6833_aal_driver_data = {

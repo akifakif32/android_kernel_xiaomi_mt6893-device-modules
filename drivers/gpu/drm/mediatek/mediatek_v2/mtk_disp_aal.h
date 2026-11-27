@@ -54,6 +54,11 @@ struct mtk_disp_aal_data {
 	bool aal_dre3_auto_inc;
 	bool mdp_aal_ghist_support;
 	int bitShift;
+	/*
+	 * The DRE3 of the mt6885 class (mt6893): the DMDP AAL is set up as the
+	 * 4.14 driver did, with its bilateral filter off.
+	 */
+	bool legacy_dre3;
 };
 
 struct dre3_node {
