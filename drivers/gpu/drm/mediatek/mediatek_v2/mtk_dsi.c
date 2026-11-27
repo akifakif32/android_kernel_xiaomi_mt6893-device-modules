@@ -57,6 +57,7 @@
 #include "mi_disp/mi_disp_feature.h"
 #include "mi_disp/mi_disp_esd_check.h"
 #include "mi_disp/mi_dsi_display.h"
+#include "mi_disp/mi_disp_sysfs.h"
 
 void mi_dsi_panel_mi_cfg_state_update(struct mtk_dsi *dsi, int power_state);
 #include "mtk_disp_notify.h"
@@ -7530,6 +7531,105 @@ static const struct drm_encoder_helper_funcs mtk_dsi_encoder_helper_funcs = {
 	.atomic_check = mtk_dsi_atomic_check,
 };
 
+/*
+ * The Xiaomi attributes of the connector device (card0-DSI-1), which the
+ * stock 4.14 kernel added in drm_sysfs.c: the Xiaomi display feature HAL
+ * sets the panel features through disp_param and reads the panel
+ * registers through mipi_reg.
+ */
+static ssize_t disp_param_store(struct device *device,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct drm_connector *connector = dev_get_drvdata(device);
+	u32 param;
+
+	if (sscanf(buf, "0x%x", &param) != 1)
+		return -EINVAL;
+
+	mi_drm_sysfs_set_disp_param(connector, param);
+	return count;
+}
+
+static ssize_t disp_param_show(struct device *device,
+			       struct device_attribute *attr, char *buf)
+{
+	return mi_drm_sysfs_get_disp_param(dev_get_drvdata(device), buf);
+}
+
+static ssize_t mipi_reg_store(struct device *device,
+			      struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	return mi_drm_sysfs_write_mipi_reg(dev_get_drvdata(device),
+					   (char *)buf, count);
+}
+
+static ssize_t mipi_reg_show(struct device *device,
+			     struct device_attribute *attr, char *buf)
+{
+	return mi_drm_sysfs_read_mipi_reg(dev_get_drvdata(device), buf);
+}
+
+static ssize_t led_i2c_reg_store(struct device *device,
+				 struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	return mi_drm_sysfs_led_i2c_reg_write(dev_get_drvdata(device),
+					      (char *)buf, count);
+}
+
+static ssize_t led_i2c_reg_show(struct device *device,
+				struct device_attribute *attr, char *buf)
+{
+	return mi_drm_sysfs_led_i2c_reg_read(dev_get_drvdata(device), buf);
+}
+
+static ssize_t panel_info_show(struct device *device,
+			       struct device_attribute *attr, char *buf)
+{
+	return mi_drm_sysfs_read_panel_info(dev_get_drvdata(device), buf);
+}
+
+static ssize_t panel_event_show(struct device *device,
+				struct device_attribute *attr, char *buf)
+{
+	struct drm_connector *connector = dev_get_drvdata(device);
+
+	return sysfs_emit(buf, "%d\n", connector_to_dsi(connector)->panel_event);
+}
+
+static DEVICE_ATTR_RW(disp_param);
+static DEVICE_ATTR_RW(mipi_reg);
+static DEVICE_ATTR_RW(led_i2c_reg);
+static DEVICE_ATTR_RO(panel_info);
+static DEVICE_ATTR_RO(panel_event);
+
+static struct attribute *mtk_dsi_mi_conn_attrs[] = {
+	&dev_attr_disp_param.attr,
+	&dev_attr_mipi_reg.attr,
+	&dev_attr_led_i2c_reg.attr,
+	&dev_attr_panel_info.attr,
+	&dev_attr_panel_event.attr,
+	NULL
+};
+
+static const struct attribute_group mtk_dsi_mi_conn_group = {
+	.attrs = mtk_dsi_mi_conn_attrs,
+};
+
+/* the connector device exists from here: drm_sysfs_connector_add() */
+static int mtk_dsi_connector_late_register(struct drm_connector *connector)
+{
+	return sysfs_create_group(&connector->kdev->kobj,
+				  &mtk_dsi_mi_conn_group);
+}
+
+static void mtk_dsi_connector_early_unregister(struct drm_connector *connector)
+{
+	sysfs_remove_group(&connector->kdev->kobj, &mtk_dsi_mi_conn_group);
+}
+
 static const struct drm_connector_funcs mtk_dsi_connector_funcs = {
 	/*.dpms = drm_atomic_helper_connector_dpms,*/
 	.detect = mtk_dsi_connector_detect,
@@ -7540,6 +7640,8 @@ static const struct drm_connector_funcs mtk_dsi_connector_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
 	.atomic_set_property = mtk_dsi_connector_set_property,
 	.atomic_get_property = mtk_dsi_connector_get_property,
+	.late_register = mtk_dsi_connector_late_register,
+	.early_unregister = mtk_dsi_connector_early_unregister,
 };
 
 static const struct drm_connector_helper_funcs mtk_dsi_conn_helper_funcs = {
