@@ -784,6 +784,7 @@ static struct mtk_panel_params ext_params = {
 	.lcm_esd_check_table[0] = {
 		.cmd = 0x0A, .count = 1, .para_list[0] = 0x9C,
 	},
+	.lcm_color_mode = MTK_DRM_COLOR_MODE_DISPLAY_P3,
 	.physical_width_um = 70200,
 	.physical_height_um = 152100,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
