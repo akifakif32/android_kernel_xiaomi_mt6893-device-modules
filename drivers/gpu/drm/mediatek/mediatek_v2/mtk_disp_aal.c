@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/workqueue.h>
 #include <linux/delay.h>
+#include <linux/iopoll.h>
 #include <linux/time.h>
 #include <linux/sched.h>
 #include <linux/vmalloc.h>
@@ -855,6 +856,27 @@ static bool disp_aal_read_ghist(struct mtk_ddp_comp *comp)
 	return read_success;
 }
 
+/*
+ * Without address auto-increment (mt6885 and its kind), the DRE3 SRAM is
+ * accessed a word at a time through RW_IF: after the address is written it
+ * flags in SRAM_STATUS when it is ready for the data, and an access before
+ * that is lost. The 4.14 driver waited for it on each word
+ * (disp_aal_sram_write/read, 10 us steps up to 1 ms).
+ */
+#define DRE3_SRAM_WRITE_READY	BIT(16)
+#define DRE3_SRAM_READ_READY	BIT(17)
+#define DRE3_SRAM_POLL_US	10
+#define DRE3_SRAM_TIMEOUT_US	1000
+
+static bool disp_aal_dre3_sram_ready(void __iomem *dre3_va, u32 ready)
+{
+	u32 status;
+
+	return !readl_poll_timeout_atomic(dre3_va + DMDP_AAL_SRAM_STATUS, status,
+					  status & ready, DRE3_SRAM_POLL_US,
+					  DRE3_SRAM_TIMEOUT_US);
+}
+
 static bool disp_aal_read_dre3_hist(struct mtk_ddp_comp *comp,
 	const int dre_blk_x_num, const int dre_blk_y_num)
 {
@@ -886,8 +908,11 @@ static bool disp_aal_read_dre3_hist(struct mtk_ddp_comp *comp,
 	writel(hist_offset, dre3_va + DMDP_AAL_SRAM_RW_IF_2);
 	for (; hist_offset <= aal_data->data->aal_dre_hist_end;
 			hist_offset += 4) {
-		if (!aal_dre3_auto_inc)
+		if (!aal_dre3_auto_inc) {
 			writel(hist_offset, dre3_va + DMDP_AAL_SRAM_RW_IF_2);
+			if (!disp_aal_dre3_sram_ready(dre3_va, DRE3_SRAM_READ_READY))
+				return false;
+		}
 		read_value = readl(dre3_va + DMDP_AAL_SRAM_RW_IF_3);
 
 		if (arry_offset >= AAL_DRE30_HIST_REGISTER_NUM)
@@ -1003,8 +1028,12 @@ static bool disp_aal_write_dre3_curve(struct mtk_ddp_comp *comp, bool force_writ
 		if (arry_offset >= AAL_DRE30_GAIN_REGISTER_NUM)
 			return false;
 		write_value = aal_data->primary_data->dre30_gain.dre30_gain[arry_offset++];
-		if (!aal_data->data->aal_dre3_auto_inc)
+		if (!aal_data->data->aal_dre3_auto_inc) {
 			writel(gain_offset, dre3_va + sram_waddr);
+			if (!aal_data->data->aal_dre3_curve_sram &&
+			    !disp_aal_dre3_sram_ready(dre3_va, DRE3_SRAM_WRITE_READY))
+				return false;
+		}
 		writel(write_value, dre3_va + sram_wdata);
 	}
 	return true;
