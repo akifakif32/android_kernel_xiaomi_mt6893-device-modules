@@ -13621,7 +13621,26 @@ static void mtk_drm_remove(struct platform_device *pdev)
 #endif
 }
 
+/*
+ * Xiaomi, stock 4.14: set from the system sleep prepare to complete, so that
+ * mtk_drm_early_resume() of the fingerprint waits for the resume to finish
+ */
+atomic_t resume_pending;
+DECLARE_WAIT_QUEUE_HEAD(resume_wait_q);
+
 #ifdef CONFIG_PM_SLEEP
+static int mtk_drm_sys_prepare(struct device *dev)
+{
+	atomic_inc(&resume_pending);
+	return 0;
+}
+
+static void mtk_drm_sys_complete(struct device *dev)
+{
+	atomic_set(&resume_pending, 0);
+	wake_up_all(&resume_wait_q);
+}
+
 static int mtk_drm_sys_suspend(struct device *dev)
 {
 	struct mtk_drm_private *private = dev_get_drvdata(dev);
@@ -13688,8 +13707,13 @@ static int mtk_drm_sys_resume(struct device *dev)
 }
 #endif
 
-static SIMPLE_DEV_PM_OPS(mtk_drm_pm_ops, mtk_drm_sys_suspend,
-			 mtk_drm_sys_resume);
+static const struct dev_pm_ops mtk_drm_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(mtk_drm_sys_suspend, mtk_drm_sys_resume)
+#ifdef CONFIG_PM_SLEEP
+	.prepare = mtk_drm_sys_prepare,
+	.complete = mtk_drm_sys_complete,
+#endif
+};
 
 static const struct of_device_id mtk_drm_of_ids[] = {
 	{.compatible = "mediatek,mt2701-mmsys",

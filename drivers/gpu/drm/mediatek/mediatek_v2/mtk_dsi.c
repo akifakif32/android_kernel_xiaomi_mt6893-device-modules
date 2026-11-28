@@ -661,6 +661,94 @@ static struct mtk_dsi *mi_primary_dsi;
 
 static bool mtk_dsi_doze_state(struct mtk_dsi *dsi);
 
+/* Xiaomi, stock 4.14: early panel resume for the fingerprint */
+#define WAIT_RESUME_TIMEOUT 200
+extern atomic_t resume_pending;
+extern wait_queue_head_t resume_wait_q;
+static DEFINE_MUTEX(mi_panel_event_lock);
+static struct wakeup_source *prim_panel_wakelock;
+static void mtk_drm_suspend_delayed_work_handle(struct work_struct *work);
+static DECLARE_DELAYED_WORK(mtk_drm_suspend_delayed_work,
+			    mtk_drm_suspend_delayed_work_handle);
+
+static void mi_notify_panel_event(struct mtk_dsi *dsi)
+{
+	struct disp_event event;
+
+	event.disp_id = MI_DISP_PRIMARY;
+	event.type = MI_DISP_EVENT_PANEL_EVENT;
+	event.length = sizeof(dsi->panel_event);
+	mi_disp_feature_event_notify(&event, (u8 *)&dsi->panel_event);
+}
+
+static void mtk_drm_suspend_delayed_work_handle(struct work_struct *work)
+{
+	struct mtk_dsi *dsi = mi_primary_dsi;
+
+	if (!dsi)
+		return;
+
+	mutex_lock(&mi_panel_event_lock);
+	dsi->panel_event = 0;
+	pr_info("%s panel_event=%d\n", __func__, dsi->panel_event);
+	mi_notify_panel_event(dsi);
+	mutex_unlock(&mi_panel_event_lock);
+}
+
+/**
+ *  mtk_drm_early_resume - Panel light on interface for fingerprint
+ *  In order to improve panel light on performance when unlock device by
+ *  fingerprint, export this interface for fingerprint.Once finger touch
+ *  happened, it could light on LCD panel in advance of android resume.
+ *
+ *  @timeout: wait time for android resume and set panel on.
+ *            If timeout, mtk drm dsi will disable panel to avoid fingerprint
+ *            touch by mistake.
+ */
+int mtk_drm_early_resume(int timeout)
+{
+	struct mtk_dsi *dsi = mi_primary_dsi;
+	int ret = 0;
+
+	if (!dsi || !dsi->panel) {
+		pr_err("%s: no primary DSI\n", __func__);
+		return -EINVAL;
+	}
+
+	if (dsi->panel->prepared) {
+		pr_info("Skip early resume as panel already initialized\n");
+		return ret;
+	}
+
+	ret = wait_event_timeout(resume_wait_q,
+		!atomic_read(&resume_pending),
+		msecs_to_jiffies(WAIT_RESUME_TIMEOUT));
+	if (!ret) {
+		pr_err("Primary fb resume timeout\n");
+		return -ETIMEDOUT;
+	}
+	ret = 0;
+
+	mutex_lock(&mi_panel_event_lock);
+
+	if (prim_panel_wakelock)
+		__pm_stay_awake(prim_panel_wakelock);
+
+	dsi->panel_event = 1;
+	pr_info("%s panel_event=%d\n", __func__, dsi->panel_event);
+	mi_notify_panel_event(dsi);
+
+	if (timeout > 0)
+		schedule_delayed_work(&mtk_drm_suspend_delayed_work, msecs_to_jiffies(timeout));
+
+	if (prim_panel_wakelock)
+		__pm_relax(prim_panel_wakelock);
+
+	mutex_unlock(&mi_panel_event_lock);
+	return ret;
+}
+EXPORT_SYMBOL(mtk_drm_early_resume);
+
 /* Xiaomi, stock 4.14: doze state of the primary display for the panel */
 bool get_dsi_doze_state(void)
 {
@@ -17357,6 +17445,8 @@ static int mtk_dsi_bind(struct device *dev, struct device *master, void *data)
 	/* Xiaomi, stock 4.14: the display layer gets the primary DSI */
 	if (!mi_primary_dsi) {
 		mi_primary_dsi = dsi;
+		atomic_set(&resume_pending, 0);
+		prim_panel_wakelock = wakeup_source_register(dev, "prim_panel_wakelock");
 		ret = mi_disp_feature_attach_display(dsi, MI_DISP_PRIMARY, MI_INTF_DSI);
 		if (ret)
 			pr_err("failed to attach %s display(%s intf)\n",
@@ -17386,6 +17476,9 @@ static void mtk_dsi_unbind(struct device *dev, struct device *master,
 	mipi_dsi_host_unregister(&dsi->host);
 	mtk_ddp_comp_unregister(drm, &dsi->ddp_comp);
 	if (mi_primary_dsi == dsi) {
+		cancel_delayed_work_sync(&mtk_drm_suspend_delayed_work);
+		wakeup_source_unregister(prim_panel_wakelock);
+		prim_panel_wakelock = NULL;
 		mi_disp_feature_detach_display(dsi, MI_DISP_PRIMARY, MI_INTF_DSI);
 		mi_primary_dsi = NULL;
 	}
