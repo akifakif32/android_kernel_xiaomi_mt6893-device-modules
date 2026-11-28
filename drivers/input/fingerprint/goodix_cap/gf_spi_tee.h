@@ -9,7 +9,7 @@
 #include <linux/netlink.h>
 #include <linux/cdev.h>
 #include <linux/input.h>
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 #include "mtk_spi.h"
 #endif
 #ifdef CONFIG_HAS_EARLYSUSPEND
@@ -160,7 +160,7 @@ struct gf_device {
 	struct class *class;
 	struct spi_device *spi;
 	int device_count;
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	struct mt_chip_conf spi_mcc;
 #endif
 
@@ -229,7 +229,7 @@ struct gf_device {
 #define ERR_PREPARE_FAIL 113
 
 /**********************function defination**********************/
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 void gf_spi_setup_conf_ree(struct gf_device *gf_dev, u32 speed,
 			   enum spi_transfer_mode mode);
 #endif
@@ -241,10 +241,10 @@ int gf_spi_read_byte_ree(struct gf_device *gf_dev, u16 addr, u8 * value);
 int gf_spi_write_byte_ree(struct gf_device *gf_dev, u16 addr, u8 value);
 int gf_ioctl_transfer_raw_cmd(struct gf_device *gf_dev, unsigned long arg,
 			      unsigned int bufsiz);
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 int gf_ioctl_spi_init_cfg_cmd(struct mt_chip_conf *mcc, unsigned long arg);
 #endif
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 extern void mt_spi_enable_master_clk(struct spi_device *spidev);
 extern void mt_spi_disable_master_clk(struct spi_device *spidev);
 #endif

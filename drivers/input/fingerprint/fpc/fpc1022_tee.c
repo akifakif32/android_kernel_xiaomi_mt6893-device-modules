@@ -42,17 +42,18 @@
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spi/spi.h>
 #include <teei_fp.h>
 #include <linux/fb.h>
 #include <linux/atomic.h>
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 #include "mtk_spi.h"
 #include "mtk_spi_hal.h"
 #endif
 
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 #include "mtk_gpio.h"
 #include "mach/gpio_const.h"
 #endif
@@ -83,7 +84,7 @@
 #define FPC1540A_CHIP 0x1800
 #define FPC1542_CHIP_MASK_SENSOR_TYPE 0xff00
 
-#define GPIO_GET(pin) __gpio_get_value(pin)	//get input pin value
+#define GPIO_GET(pin) gpio_get_value(pin)	//get input pin value
 
 #define GPIOIRQ 2		//XPT
 //void mt_spi_enable_clk(struct mt_spi_t *ms);
@@ -99,7 +100,7 @@ struct regulator *regu_buck;
 
 extern struct regulator *buck;
 
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 extern void mt_spi_enable_master_clk(struct spi_device *spidev);
 extern void mt_spi_disable_master_clk(struct spi_device *spidev);
 #endif
@@ -210,7 +211,7 @@ static struct fpc1022_data *fpc1022;
 
 static int check_hwid(struct spi_device *spi);
 
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 static const struct mt_chip_conf spi_mcc = {
 	.setuptime = 20,
 	.holdtime = 20,
@@ -239,7 +240,7 @@ static const struct mt_chip_conf spi_mcc = {
 };
 #endif
 
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 u32 spi_speed = 1 * 1000000;
 #endif
 
@@ -412,7 +413,7 @@ static ssize_t irq_get(struct device *device,
 		       struct device_attribute *attribute, char *buffer)
 {
 	struct fpc1022_data *fpc1022 = dev_get_drvdata(device);
-	int irq = __gpio_get_value(fpc1022->irq_gpio);
+	int irq = gpio_get_value(fpc1022->irq_gpio);
 	return scnprintf(buffer, PAGE_SIZE, "%i\n", irq);
 }
 
@@ -752,7 +753,7 @@ err_no_of_node:
 	return ret;
 }
 
-static int fpc1022_platform_remove(struct platform_device *pldev)
+static void fpc1022_platform_remove(struct platform_device *pldev)
 {
 	struct device *dev = &pldev->dev;
 	struct fpc1022_data *fpc1022 = dev_get_drvdata(dev);
@@ -770,7 +771,6 @@ static int fpc1022_platform_remove(struct platform_device *pldev)
 	input_unregister_device(fpc1022->idev);
 	devm_kfree(dev, fpc1022);
 
-	return 0;
 }
 
 static struct of_device_id fpc1022_of_match[] = {
@@ -810,9 +810,10 @@ static int spi_read_hwid(struct spi_device *spi, u8 * rx_buf)
 	tmp_buf[0] = addr;
 	xfer[0].tx_buf = tmp_buf;
 	xfer[0].len = 1;
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[0].speed_hz = spi_speed;
 	pr_err("%s %d, now spi-clock:%d\n",
 	       __func__, __LINE__, xfer[0].speed_hz);
@@ -823,9 +824,10 @@ static int spi_read_hwid(struct spi_device *spi, u8 * rx_buf)
 	xfer[1].tx_buf = tmp_buf + 2;
 	xfer[1].rx_buf = tmp_buf + 4;
 	xfer[1].len = 2;
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[1].speed_hz = spi_speed;
 #endif
 
@@ -902,7 +904,7 @@ static int fpc1022_spi_probe(struct spi_device *spi)
 	//pr_err("%s() switch miso pin mode\n", __func__);
 	//pinctrl_select_state(fpc1022->pinctrl, fpc1022->pins_miso_spi);
 
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	spi->controller_data = (void *)&spi_mcc;
 
 	spi->mode = SPI_MODE_0;
@@ -938,7 +940,7 @@ static int fpc1022_spi_probe(struct spi_device *spi)
 	return error;
 
 err_check_hwid:
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 err_spi_setup:
 #endif
 	platform_driver_unregister(&fpc1022_driver);
@@ -964,7 +966,6 @@ static struct of_device_id fpc1022_spi_of_match[] = {
 	{}
 };
 #endif
-MODULE_DEVICE_TABLE(of, fpc1022_spi_of_match);
 
 #if 0
 static struct spi_driver spi_driver = {
@@ -979,6 +980,16 @@ static struct spi_driver spi_driver = {
 };
 
 #endif
+/*
+ * The stock 4.14 kernel built both sensor drivers in: with a Goodix sensor
+ * found, this initcall returned -EINVAL, which was only logged, and the FPC
+ * driver stayed unregistered. Here both are first-stage modules, and a module
+ * whose init fails stops the strict first-stage module loading: init aborts
+ * with "Failed to load kernel modules" and the phone reboots. Keep the 4.14
+ * outcome, no FPC driver next to a Goodix sensor, without failing the load.
+ */
+static bool fpc1022_registered;
+
 static int __init fpc1022_init(void)
 {
 	printk(KERN_INFO "%s\n", __func__);
@@ -993,7 +1004,7 @@ static int __init fpc1022_init(void)
 		pr_err
 		    ("%s goodix sensor has been detected, so exit FPC sensor detect.\n",
 		     __func__);
-		return -EINVAL;
+		return 0;
 	}
 
 	if (0 != platform_driver_register(&fpc1022_driver)) {
@@ -1003,6 +1014,7 @@ static int __init fpc1022_init(void)
 	} else
 		printk(KERN_INFO "%s: register platform driver success\n",
 		       __func__);
+	fpc1022_registered = true;
 
 	return 0;
 }
@@ -1011,7 +1023,8 @@ static void __exit fpc1022_exit(void)
 {
 	printk(KERN_INFO "%s\n", __func__);
 
-	platform_driver_unregister(&fpc1022_driver);
+	if (fpc1022_registered)
+		platform_driver_unregister(&fpc1022_driver);
 	//spi_unregister_driver(&spi_driver);
 }
 

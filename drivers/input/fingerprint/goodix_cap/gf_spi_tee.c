@@ -15,7 +15,10 @@
 #include <asm/atomic.h>
 #include <linux/timer.h>
 #include <linux/input.h>
-#include "cpu_ctrl.h"
+#include <linux/pinctrl/consumer.h>
+#include <linux/platform_device.h>
+#include <linux/of_device.h>
+#include <linux/uaccess.h>
 
 #include "teei_fp.h"
 #include "tee_client_api.h"
@@ -48,7 +51,7 @@
 #include <linux/spi/spidev.h>
 
 /* MTK header */
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 #include "mtk_spi.h"
 #include "mtk_spi_hal.h"
 #endif
@@ -59,7 +62,6 @@
 #include "mach/gpio_const.h"
 #endif
 
-#include <mt-plat/sync_write.h>
 #include <linux/of_address.h>
 
 #include "gf_spi_tee.h"
@@ -93,16 +95,18 @@
 #define ROUND_UP(x, align)		((x+(align-1))&~(align-1))
 
 /* for Upstream SPI ,just tell SPI about the clock */
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 u32 gf_spi_speed = 1 * 1000000;
 #endif
 
 bool goodix_fp_exist = false;
+EXPORT_SYMBOL(goodix_fp_exist);
 extern bool fpc1022_fp_exist;
 //int mtkfb_prim_panel_unblank(int timeout);
 //extern int mtk_dsi_enable_ext_interface(int timeout);
 extern int mtk_drm_early_resume(int timeout);
 struct spi_device *spi_fingerprint;
+EXPORT_SYMBOL(spi_fingerprint);
 struct TEEC_UUID uuid_ta_gf = { 0x8888c03f, 0xc30c, 0x4dd0,
 	{0xa3, 0x19, 0xea, 0x29, 0x64, 0x3d, 0x4d, 0x4b}
 };
@@ -111,7 +115,7 @@ struct TEEC_UUID uuid_ta_gf = { 0x8888c03f, 0xc30c, 0x4dd0,
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
 
-static struct wakeup_source fp_wakesrc;
+static struct wakeup_source *fp_wakesrc;
 static int cluster_num;
 //static struct ppm_limit_data *freq_to_set;
 static atomic_t boosted = ATOMIC_INIT(0);
@@ -138,6 +142,7 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		      u8 * rx_buf);
 
 struct regulator *buck;
+EXPORT_SYMBOL(buck);
 /* for netlink use */
 static int pid = 0;
 
@@ -178,7 +183,7 @@ static const struct attribute_group performance_attr_group = {
 	.name = "authen_fd"
 };
 
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 const struct mt_chip_conf spi_ctrdata = {
 	.setuptime = 10,
 	.holdtime = 10,
@@ -719,7 +724,7 @@ static ssize_t gf_read(struct file *filp, char __user * buf, size_t count,
 	}
 
 	/* set spi to high speed */
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	gf_spi_setup_conf_ree(gf_dev, HIGH_SPEED, DMA_TRANSFER);
 #else
 	gf_spi_speed = 6 * 1000000;
@@ -756,7 +761,7 @@ static ssize_t gf_read(struct file *filp, char __user * buf, size_t count,
 	}
 
 	/* restore to low speed */
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	gf_spi_setup_conf_ree(gf_dev, LOW_SPEED, FIFO_TRANSFER);
 #else
 	gf_spi_speed = 1 * 1000000;
@@ -784,7 +789,7 @@ static irqreturn_t gf_irq(int irq, void *handle)
 	uint32_t key_input = 0;
 	FUNC_ENTRY();
 
-	__pm_wakeup_event(&fp_wakesrc, WAKELOCK_HOLD_TIME);
+	__pm_wakeup_event(fp_wakesrc, WAKELOCK_HOLD_TIME);
 	gf_netlink_send(gf_dev, GF_NETLINK_IRQ);
 	gf_dev->sig_count++;
 #ifndef GOODIX_DRM_INTERFACE_WA
@@ -829,12 +834,12 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	 */
 	if (_IOC_DIR(cmd) & _IOC_READ)
 		retval =
-		    !access_ok(VERIFY_WRITE, (void __user *)arg,
+		    !access_ok((void __user *)arg,
 			       _IOC_SIZE(cmd));
 
 	if (retval == 0 && _IOC_DIR(cmd) & _IOC_WRITE)
 		retval =
-		    !access_ok(VERIFY_READ, (void __user *)arg, _IOC_SIZE(cmd));
+		    !access_ok((void __user *)arg, _IOC_SIZE(cmd));
 
 	if (retval)
 		return -EINVAL;
@@ -1297,9 +1302,6 @@ static ssize_t gf_debug_store(struct device *dev,
 	unsigned char rx_test[10] = { 0 };
 
 	u8 flag = 0;
-	struct mt_spi_t *ms = NULL;
-
-	ms = spi_master_get_devdata(gf_dev->spi->master);
 
 	if (!strncmp(buf, "-8", 2)) {
 		gf_debug(INFO_LOG,
@@ -1481,7 +1483,7 @@ static void gf_miso_gpio_cfg(struct gf_device *gf_dev, u8 pullhigh)
   * speed: 1, 4, 6, 8 unit:MHz
   * mode: DMA mode or FIFO mode
   */
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 void gf_spi_setup_conf_ree(struct gf_device *gf_dev, u32 speed,
 			   enum spi_transfer_mode mode)
 {
@@ -1563,7 +1565,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	*(tmp_buf + 2) = (u8) (addr & 0xFF);
 	xfer[0].tx_buf = tmp_buf;
 	xfer[0].len = 3;
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1579,7 +1582,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	else
 		xfer[1].len = data_len + 1;
 
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[1], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1599,7 +1603,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		*(tmp_buf + 2) = (u8) (addr & 0xFF);
 		xfer[2].tx_buf = tmp_buf;
 		xfer[2].len = 3;
-		xfer[2].delay_usecs = 5;
+		xfer[2].delay.value = 5;
+	xfer[2].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[2], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
@@ -1608,7 +1613,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		xfer[3].tx_buf = tmp_buf + 4;
 		xfer[3].rx_buf = tmp_buf + 4;
 		xfer[3].len = reminder + 1;
-		xfer[3].delay_usecs = 5;
+		xfer[3].delay.value = 5;
+	xfer[3].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[3], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
@@ -1653,7 +1659,7 @@ int gf_spi_write_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	tmp_buf = gf_dev->spi_buffer;
 
 	/* switch to DMA mode if transfer length larger than 32 bytes */
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	if ((data_len + 3) > 32) {
 		gf_dev->spi_mcc.com_mod = DMA_TRANSFER;
 		spi_setup(gf_dev->spi);
@@ -1672,10 +1678,11 @@ int gf_spi_write_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		xfer[0].len = data_len + 3;
 	}
 	xfer[0].tx_buf = tmp_buf;
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[0].speed_hz = gf_spi_speed;
 #endif
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1688,8 +1695,9 @@ int gf_spi_write_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		memcpy(tmp_buf + 3, (tx_buf + package * 1024 - 3), reminder);
 		xfer[1].tx_buf = tmp_buf;
 		xfer[1].len = reminder + 3;
-		xfer[1].delay_usecs = 5;
-#ifdef CONFIG_SPI_MT65XX
+		xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 		xfer[1].speed_hz = gf_spi_speed;
 #endif
 		spi_message_add_tail(&xfer[1], &msg);
@@ -1697,7 +1705,7 @@ int gf_spi_write_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	}
 
 	/* restore to FIFO mode if has used DMA */
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	if ((data_len + 3) > 32) {
 		gf_dev->spi_mcc.com_mod = FIFO_TRANSFER;
 		spi_setup(gf_dev->spi);
@@ -1729,10 +1737,11 @@ int gf_spi_read_byte_ree(struct gf_device *gf_dev, u16 addr, u8 * value)
 
 	xfer[0].tx_buf = gf_dev->spi_buffer;
 	xfer[0].len = 3;
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[0].speed_hz = gf_spi_speed;
 #endif
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1742,10 +1751,11 @@ int gf_spi_read_byte_ree(struct gf_device *gf_dev, u16 addr, u8 * value)
 	xfer[1].tx_buf = gf_dev->spi_buffer + 4;
 	xfer[1].rx_buf = gf_dev->spi_buffer + 4;
 	xfer[1].len = 2;
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[1].speed_hz = gf_spi_speed;
 #endif
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[1], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1777,10 +1787,11 @@ int gf_spi_write_byte_ree(struct gf_device *gf_dev, u16 addr, u8 value)
 
 	xfer[0].tx_buf = gf_dev->spi_buffer;
 	xfer[0].len = 3 + 1;
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[0].speed_hz = gf_spi_speed;
 #endif
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1955,7 +1966,7 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 
 	tmp_buf = gf_dev->spi_buffer;
 
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	/* switch to DMA mode if transfer length larger than 32 bytes */
 	if ((data_len + 1) > 32) {
 		gf_dev->spi_mcc.com_mod = DMA_TRANSFER;
@@ -1970,13 +1981,14 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	xfer[0].tx_buf = tmp_buf;
 	xfer[0].len = 3;
 
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[0].speed_hz = gf_spi_speed;
 	gf_debug(INFO_LOG, "%s %d, now spi-clock:%d\n",
 		 __func__, __LINE__, xfer[0].speed_hz);
 #endif
 
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1992,10 +2004,11 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	else
 		xfer[1].len = data_len + 1;
 
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	xfer[1].speed_hz = gf_spi_speed;
 #endif
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[1], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -2015,10 +2028,11 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		*(tmp_buf + 2) = (u8) (addr & 0xFF);
 		xfer[2].tx_buf = tmp_buf;
 		xfer[2].len = 3;
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 		xfer[2].speed_hz = gf_spi_speed;
 #endif
-		xfer[2].delay_usecs = 5;
+		xfer[2].delay.value = 5;
+	xfer[2].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[2], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
@@ -2027,17 +2041,18 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		xfer[3].tx_buf = tmp_buf + 4;
 		xfer[3].rx_buf = tmp_buf + 4;
 		xfer[3].len = reminder + 1;
-#ifdef CONFIG_SPI_MT65XX
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 		xfer[2].speed_hz = gf_spi_speed;
 #endif
-		xfer[3].delay_usecs = 5;
+		xfer[3].delay.value = 5;
+	xfer[3].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[3], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
 		memcpy((rx_buf + package * 1024 - 1), (tmp_buf + 6),
 		       (reminder - 1));
 	}
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	/* restore to FIFO mode if has used DMA */
 	if ((data_len + 1) > 32) {
 		gf_dev->spi_mcc.com_mod = FIFO_TRANSFER;
@@ -2052,7 +2067,7 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 }
 
 static int gf_probe(struct spi_device *spi);
-static int gf_remove(struct spi_device *spi);
+static void gf_remove(struct spi_device *spi);
 
 static struct spi_driver gf_spi_driver = {
 	.driver = {
@@ -2087,7 +2102,7 @@ static int gf_probe(struct spi_device *spi)
 		goto err;
 	}
 
-	cluster_num = arch_get_nr_clusters();
+	cluster_num = 0;
 	gf_debug(INFO_LOG, "cluster_num = %d \n", cluster_num);
 
 #if 0
@@ -2133,7 +2148,7 @@ static int gf_probe(struct spi_device *spi)
 	gf_dev->spi->mode = SPI_MODE_0;
 	gf_dev->spi->bits_per_word = 8;
 	gf_dev->spi->max_speed_hz = 1 * 1000 * 1000;
-#ifndef CONFIG_SPI_MT65XX
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_SPI_MT65XX)
 	memcpy(&gf_dev->spi_mcc, &spi_ctrdata, sizeof(struct mt_chip_conf));
 	gf_dev->spi->controller_data = (void *)&gf_dev->spi_mcc;
 
@@ -2284,7 +2299,7 @@ static int gf_probe(struct spi_device *spi)
 #endif //SUPPORT_REE_SPI
 
 	/* create class */
-	gf_dev->class = class_create(THIS_MODULE, GF_CLASS_NAME);
+	gf_dev->class = class_create(GF_CLASS_NAME);
 	if (IS_ERR(gf_dev->class)) {
 		gf_debug(ERR_LOG, "%s, Failed to create class.\n", __func__);
 		status = -ENODEV;
@@ -2384,7 +2399,7 @@ static int gf_probe(struct spi_device *spi)
 		goto err_input;
 	}
 
-	wakeup_source_init(&fp_wakesrc, "fp_wakesrc");
+	fp_wakesrc = wakeup_source_register(&spi->dev, "fp_wakesrc");
 
 	gf_dev->probe_finish = 1;
 	gf_dev->is_sleep_mode = 0;
@@ -2445,13 +2460,13 @@ err:
 	return status;
 }
 
-static int gf_remove(struct spi_device *spi)
+static void gf_remove(struct spi_device *spi)
 {
 	struct gf_device *gf_dev = spi_get_drvdata(spi);
 
 	FUNC_ENTRY();
 
-	wakeup_source_trash(&fp_wakesrc);
+	wakeup_source_unregister(fp_wakesrc);
 	/* make sure ops on existing fds can abort cleanly */
 	if (gf_dev->irq) {
 		free_irq(gf_dev->irq, gf_dev);
@@ -2471,7 +2486,7 @@ static int gf_remove(struct spi_device *spi)
 	if (gf_dev->input == NULL) {
                 kfree(gf_dev);
 		FUNC_EXIT();
-		return 0;
+		return;
 	}
 	mutex_lock(&gf_dev->release_lock);
 	input_unregister_device(gf_dev->input);
@@ -2509,7 +2524,6 @@ static int gf_remove(struct spi_device *spi)
 	kfree(gf_dev);
 	//kfree(freq_to_set);
 	FUNC_EXIT();
-	return 0;
 }
 
 /*-------------------------------------------------------------------------*/
