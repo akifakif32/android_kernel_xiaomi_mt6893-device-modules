@@ -1441,6 +1441,7 @@ static inline int typec_handle_pe_idle(struct tcpc_device *tcpc)
 #if CONFIG_USB_PD_WAIT_BC12
 static inline void typec_handle_pd_wait_bc12(struct tcpc_device *tcpc)
 {
+	struct power_supply *psy;
 	int ret = 0;
 	uint8_t type = TYPEC_UNATTACHED;
 	union power_supply_propval val = {.intval = 0};
@@ -1448,8 +1449,9 @@ static inline void typec_handle_pd_wait_bc12(struct tcpc_device *tcpc)
 	mutex_lock(&tcpc->access_lock);
 
 	type = tcpc->typec_attach_new;
-	ret = power_supply_get_property(tcpc->chg_psy,
-		POWER_SUPPLY_PROP_USB_TYPE, &val);
+	psy = tcpc_get_bc12_psy(tcpc);
+	ret = psy ? power_supply_get_property(psy,
+		POWER_SUPPLY_PROP_USB_TYPE, &val) : -ENODEV;
 	TYPEC_INFO("type=%d, ret,chg_type=%d,%d, count=%d\n", type,
 		ret, val.intval, tcpc->pd_wait_bc12_count);
 

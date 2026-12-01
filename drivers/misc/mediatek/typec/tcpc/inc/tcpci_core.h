@@ -372,7 +372,7 @@ struct tcpc_device {
 #endif /* CONFIG_USB_PD_REV30 */
 #if CONFIG_USB_PD_WAIT_BC12
 	uint8_t pd_wait_bc12_count;
-	struct power_supply *chg_psy;
+	struct power_supply *chg_psy;	/* use tcpc_get_bc12_psy() */
 #endif /* CONFIG_USB_PD_WAIT_BC12 */
 	wait_queue_head_t tx_wait_que;
 	atomic_t tx_pending;
@@ -580,4 +580,8 @@ enum {
 
 void sched_set_fifo(struct task_struct *p);
 int tcpc_class_complete_work(struct device *dev, void *data);
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY) && CONFIG_USB_PD_WAIT_BC12
+struct power_supply *tcpc_get_bc12_psy(struct tcpc_device *tcpc);
+#endif
+
 #endif /* #ifndef __LINUX_RT_TCPCI_CORE_H */

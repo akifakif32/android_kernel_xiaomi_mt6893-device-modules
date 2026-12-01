@@ -671,6 +671,7 @@ bool pd_put_cc_attached_event(
 #if CONFIG_USB_PD_WAIT_BC12
 	int rv = 0;
 	union power_supply_propval val = {.intval = 0};
+	struct power_supply *psy;
 #endif /* CONFIG_USB_PD_WAIT_BC12 */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
@@ -678,9 +679,12 @@ bool pd_put_cc_attached_event(
 
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 #if CONFIG_USB_PD_WAIT_BC12
-	rv = power_supply_get_property(tcpc->chg_psy,
-		POWER_SUPPLY_PROP_USB_TYPE, &val);
-	if ((type == TYPEC_ATTACHED_SNK || type == TYPEC_ATTACHED_DBGACC_SNK) &&
+	/* no charger supply yet: start PD without waiting, as before */
+	psy = tcpc_get_bc12_psy(tcpc);
+	rv = psy ? power_supply_get_property(psy,
+		POWER_SUPPLY_PROP_USB_TYPE, &val) : 0;
+	if (psy &&
+	    (type == TYPEC_ATTACHED_SNK || type == TYPEC_ATTACHED_DBGACC_SNK) &&
 		(rv < 0 || val.intval == POWER_SUPPLY_USB_TYPE_UNKNOWN)) {
 		tcpc->pd_wait_bc12_count = 1;
 		tcpc_enable_timer(tcpc, TYPEC_RT_TIMER_PD_WAIT_BC12);

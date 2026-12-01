@@ -618,6 +618,22 @@ static int bat_nb_call_func(
 }
 #endif /* CONFIG_USB_PD_REV30 */
 
+#if CONFIG_USB_PD_WAIT_BC12
+/* The supply behind the "charger" phandle, or NULL while it is not there */
+struct power_supply *tcpc_get_bc12_psy(struct tcpc_device *tcpc)
+{
+	struct power_supply *psy;
+
+	if (tcpc->chg_psy)
+		return tcpc->chg_psy;
+	psy = devm_power_supply_get_by_phandle(tcpc->dev.parent, "charger");
+	if (IS_ERR_OR_NULL(psy))
+		return NULL;
+	tcpc->chg_psy = psy;
+	return psy;
+}
+#endif /* CONFIG_USB_PD_WAIT_BC12 */
+
 static void tcpc_event_init_work(struct work_struct *work)
 {
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
@@ -629,13 +645,12 @@ static void tcpc_event_init_work(struct work_struct *work)
 
 	tcpci_lock_typec(tcpc);
 #if CONFIG_USB_PD_WAIT_BC12
-	tcpc->chg_psy = devm_power_supply_get_by_phandle(
-		tcpc->dev.parent, "charger");
-	if (IS_ERR_OR_NULL(tcpc->chg_psy)) {
-		tcpci_unlock_typec(tcpc);
-		TCPC_ERR("%s get charger psy fail\n", __func__);
-		return;
-	}
+	/*
+	 * The charger driver may register its supply after the TCPC (on the
+	 * Xiaomi 11T it is a later module): look it up when PD first needs
+	 * it, see tcpc_get_bc12_psy(), instead of leaving PD uninitialised.
+	 */
+	tcpc->chg_psy = NULL;
 #endif /* CONFIG_USB_PD_WAIT_BC12 */
 	tcpc->pd_inited_flag = 1;
 	pr_info("%s typec attach new = %d\n", __func__, tcpc->typec_attach_new);

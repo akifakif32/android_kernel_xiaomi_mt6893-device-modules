@@ -208,6 +208,12 @@
 #define CONFIG_USB_PD_PPS_REQUEST_INTERVAL	7000
 #endif	/* CONFIG_USB_PD_PPS_REQUEST_INTERVAL */
 
-#define CONFIG_USB_PD_WAIT_BC12		0
+/*
+ * Start PD only once the charger type is known, as 4.14 did on the
+ * Xiaomi 11T: its 67 W adapters restart the link right after attach;
+ * with PD already talking that restart is a Hard Reset and a visible
+ * charging drop, with PD still waiting it is a plain Type-C re-attach.
+ */
+#define CONFIG_USB_PD_WAIT_BC12		1
 
 #endif /* __LINUX_TCPC_PD_CONFIG_H */
