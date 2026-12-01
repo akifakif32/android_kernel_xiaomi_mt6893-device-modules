@@ -404,7 +404,14 @@ static int pd_get_cap(struct adapter_device *dev,
 	if (info == NULL || info->tcpc == NULL)
 		return MTK_ADAPTER_ERROR;
 
-	if (info->adapter_dev->verify_process)
+	/*
+	 * batterysecret talks to the adapter in custom VDMs while it verifies
+	 * it, so the queries that send PD messages wait. MTK_PD only reads the
+	 * source caps the PE already holds: refusing it too left PDC without
+	 * a profile for the whole session and the charger input at 100 mA
+	 * until the charge pumps took over.
+	 */
+	if (info->adapter_dev->verify_process && type != MTK_PD)
 		return -1;
 
 	if (type == MTK_PD_APDO) {

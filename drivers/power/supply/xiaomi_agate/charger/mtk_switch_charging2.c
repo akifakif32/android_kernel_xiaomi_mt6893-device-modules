@@ -1104,6 +1104,12 @@ static int mtk_switch_chr_pdc_run(struct charger_manager *info)
 		//return 0;
 	}
 
+	/* the adapter is being verified: stay in PDC on the current contract */
+	if (info->pd_adapter && info->pd_adapter->verify_process) {
+		pdc_hold_contract();
+		return 0;
+	}
+
 	ret = pdc_run();
 
 	if (ret == 2 && ((info->battery_67w &&
