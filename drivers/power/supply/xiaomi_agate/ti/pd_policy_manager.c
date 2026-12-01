@@ -1461,13 +1461,16 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
 		pr_debug("request_voltage:%d, request_current:%d\n",
 				pdpm->request_voltage, pdpm->request_current);
 		/*
-		 * FC2_ENTRY_2 tunes VBUS against VBAT with the main charger idle,
-		 * so the pumps start without an inrush from the cable drop. Idle
-		 * it only now that the PPS voltage is requested: idling it from
-		 * ENTRY on cost two more empty loops at about 100 mA.
+		 * FC2_ENTRY_2 tunes VBUS against VBAT with the main charger nearly
+		 * idle, so no large cable drop vanishes when the pumps start. Idle
+		 * it only now that the PPS voltage is requested, and to 500 mA
+		 * rather than 100 mA: the tune and the pump start in FC2_ENTRY_3
+		 * see the same load, and the phone keeps charging at some 4 W
+		 * instead of nearly nothing while the tune runs. The 100 mA of the
+		 * pump phase follow once the pumps run.
 		 */
 		if (pdpm->ch5_dev || (pdpm->ch1_dev && pdpm->battery_67w))
-			vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, true, 100000);
+			vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, true, 500000);
 
 		usbpd_pm_move_state(pdpm, PD_PM_STATE_FC2_ENTRY_2);
 
@@ -1552,6 +1555,10 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
 				usbpd_pm_move_state(pdpm, PD_PM_STATE_FC2_TUNE);
 				ibus_lmt_change_timer = 0;
 				fc2_taper_timer = 0;
+				/* the pumps run: main charger to 100 mA, see FC2_ENTRY_1 */
+				if (pdpm->ch5_dev || (pdpm->ch1_dev && pdpm->battery_67w))
+					vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER,
+					     true, 100000);
 			}
 		}
 		break;
