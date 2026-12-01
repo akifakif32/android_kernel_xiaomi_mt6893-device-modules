@@ -3036,6 +3036,15 @@ static int bq_fg_probe(struct i2c_client *client)
 
 	i2c_set_clientdata(client, bq);
 
+	/*
+	 * 4.14 initialized these after fg_get_manufacture_data() and
+	 * fg_set_fastcharge_mode(), which already take i2c_rw_lock. A zeroed
+	 * mutex happens to work, but with lock debugging it is reported and
+	 * lockdep turns itself off. Initialize them before the first I2C access.
+	 */
+	mutex_init(&bq->i2c_rw_lock);
+	mutex_init(&bq->data_lock);
+
 	bq_parse_dt(bq);
 
 	bq->regmap = devm_regmap_init_i2c(client, &i2c_bq27z561_regmap_config);
@@ -3045,8 +3054,6 @@ static int bq_fg_probe(struct i2c_client *client)
 	fg_get_manufacture_data(bq);
 	fg_set_fastcharge_mode(bq, false);
 
-	mutex_init(&bq->i2c_rw_lock);
-	mutex_init(&bq->data_lock);
 	device_init_wakeup(bq->dev, 1);
 
 	bq->chg1_dev = get_charger_by_name("primary_chg");
