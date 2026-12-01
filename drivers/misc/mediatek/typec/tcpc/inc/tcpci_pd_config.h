@@ -183,7 +183,13 @@
 #endif	/* CONFIG_USB_PD_VBUS_STABLE_TOUT */
 
 #ifndef CONFIG_USB_PD_CUSTOM_VDM_TOUT
-#define CONFIG_USB_PD_CUSTOM_VDM_TOUT	450
+/*
+ * Xiaomi fast charging adapters answer the authentication custom VDMs
+ * (session seed, digest) after 470-490 ms. With 450 ms the reply came
+ * after the timeout, was answered with Not_Supported and the adapter was
+ * never verified. 4.14 on the Xiaomi 11T used 500 ms.
+ */
+#define CONFIG_USB_PD_CUSTOM_VDM_TOUT	500
 #endif	/* CONFIG_USB_PD_CUSTOM_VDM_TOUT */
 
 #ifndef CONFIG_USB_PD_VCONN_READY_TOUT
