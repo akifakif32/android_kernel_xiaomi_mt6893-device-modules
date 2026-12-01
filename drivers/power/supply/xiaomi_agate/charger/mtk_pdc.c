@@ -441,7 +441,13 @@ int pdc_check_leave(void)
 	int max_mv = 0;
 
 	cap = &pd->cap;
-	max_mv = cap->max_mv[pd->pd_idx];
+	/*
+	 * No profile is set up while pd_idx is -1 (pdc_init()) or outside the
+	 * current table: 4.14 read cap->max_mv[pd_idx] anyway, out of bounds.
+	 * max_mv 0 leaves PDC below.
+	 */
+	if (pd->pd_idx >= 0 && pd->pd_idx < cap->nr)
+		max_mv = cap->max_mv[pd->pd_idx];
 
 	charger_get_ibus(&ibus);
 	ibus = ibus / 1000;
@@ -636,7 +642,13 @@ int pdc_run(void)
 	}
 
 #ifdef CONFIG_BQ2597X_CHARGE_PUMP
-	maxwatt_now = pd->cap.max_mv[pd->pd_idx] * pd->cap.ma[pd->pd_idx];
+	/*
+	 * pdc_get_setting() fails when adapter_get_cap() returns no capability;
+	 * pdc_setup() is skipped then and pd_idx can still be -1. 4.14 read
+	 * cap[-1] here; UBSAN traps it on 6.12. No profile, no limit.
+	 */
+	if (pd->pd_idx >= 0 && pd->pd_idx < pd->cap.nr)
+		maxwatt_now = pd->cap.max_mv[pd->pd_idx] * pd->cap.ma[pd->pd_idx];
 	chr_err("[%s] maxwatt_now:%d\n",
 			__func__, maxwatt_now);
 
