@@ -9,7 +9,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
-#include <linux/proc_fs.h>
+#include <linux/random.h>
 
 #define SMC_RET_NUM	4
 #define SEC_RND_SIZE	(sizeof(u32) * SMC_RET_NUM)
@@ -18,11 +18,6 @@
 #define HWRNG_SMC_FAST_CALL_VAL(func_num) \
 	ARM_SMCCC_CALL_VAL(ARM_SMCCC_FAST_CALL, ARM_SMCCC_SMC_32, \
 			   ARM_SMCCC_OWNER_SIP, (func_num))
-
-#define to_sec_rng(p)	container_of(p, struct sec_rng_priv, rng)
-
-#define sec_rng_log(p, s, fmt, args...) \
-	(p += scnprintf(p, sizeof(s) - strlen(s), fmt, ##args))
 
 struct sec_rng_priv {
 	const char *method;
@@ -62,64 +57,41 @@ __end:
 	return ret;
 }
 
-static int sec_rng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
+/*
+ * The SMC ends in ATF's plat_get_rnd_4(), which polls the TRNG ready bit
+ * without a timeout while holding its lock. On 6.12 khwrngd called it every
+ * few seconds during boot, and a call during the TEE's driver TA loading left
+ * the CPU spinning in EL3 with interrupts masked: an RCU stall at 6.5 s
+ * (4.14's mt67xx-rng only fed the pool when it ran low). Seed the CRNG from
+ * the TRNG once at probe, before the TEE starts, and register no hwrng, so
+ * Linux never enters that loop after boot.
+ */
+#define SEC_RNG_SEED_CALLS	4
+
+static void sec_rng_seed_once(struct sec_rng_priv *priv)
 {
-	struct sec_rng_priv *rng_priv = to_sec_rng(rng);
-	u32 val[4] = {0};
-	int retval = 0;
+	u32 buf[SEC_RNG_SEED_CALLS * SMC_RET_NUM];
+	size_t len = 0;
 	int i;
 
-	while (max >= SEC_RND_SIZE) {
-		if (!__sec_get_rnd(rng_priv, val))
-			return retval;
+	for (i = 0; i < SEC_RNG_SEED_CALLS; i++)
+		if (__sec_get_rnd(priv, buf + len / sizeof(u32)))
+			len += SEC_RND_SIZE;
 
-		for (i = 0; i < SMC_RET_NUM; i++) {
-			*(u32 *)buf = val[i];
-			buf += sizeof(u32);
-		}
-
-		retval += SEC_RND_SIZE;
-		max -= SEC_RND_SIZE;
+	if (!len) {
+		dev_warn(priv->dev, "no random data from the TRNG\n");
+		return;
 	}
 
-	return retval;
+	/* credit len * 8 bits scaled by the DT quality, per 1024 bits */
+	add_hwgenerator_randomness(buf, len, len * 8 * priv->rng.quality / 1024,
+				   false);
+	memzero_explicit(buf, sizeof(buf));
+	dev_info(priv->dev, "seeded the CRNG with %zu bytes\n", len);
 }
-
-ssize_t sec_rng_dbg_read(struct file *file, char __user *buffer,
-	size_t count, loff_t *ppos)
-{
-	struct sec_rng_priv *rng_priv = priv;
-	u32 val[4] = {0};
-	int i;
-	int len;
-#if IS_ENABLED(CONFIG_ARM64)
-	char buf[1024] = {0};
-#else
-	char buf[512] = {0};
-#endif
-	char *p = buf;
-
-	if (!__sec_get_rnd(rng_priv, val)) {
-		pr_info("failed to get rnd\n");
-		return -EFAULT;
-	}
-
-	for (i = 0; i < 4; i++)
-		sec_rng_log(p, buf, "rnd[%d]: 0x%x\n", i, val[i]);
-
-	len = p - buf;
-
-	return simple_read_from_buffer(buffer, count, ppos, buf, len);
-}
-
-static const struct proc_ops sec_rng_dbg_fops = {
-	.proc_read = sec_rng_dbg_read,
-};
 
 static int sec_rng_probe(struct platform_device *pdev)
 {
-	int ret;
-
 	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
@@ -136,18 +108,8 @@ static int sec_rng_probe(struct platform_device *pdev)
 				&priv->rng.quality))
 		return -ENXIO;
 
-	priv->rng.name = pdev->name;
-	priv->rng.read = sec_rng_read;
-	priv->rng.priv = (unsigned long)&pdev->dev;
 	priv->dev = &pdev->dev;
-
-	ret = devm_hwrng_register(&pdev->dev, &priv->rng);
-	if (ret) {
-		dev_err(&pdev->dev, "failed to register rng device: %d\n", ret);
-		return ret;
-	}
-
-	proc_create("sec_rng_dbg", 0660, NULL, &sec_rng_dbg_fops);
+	sec_rng_seed_once(priv);
 
 	return 0;
 }
