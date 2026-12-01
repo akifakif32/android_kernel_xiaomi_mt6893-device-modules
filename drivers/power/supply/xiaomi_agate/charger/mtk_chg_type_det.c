@@ -333,6 +333,30 @@ static int mt_charger_online(struct mt_charger *mtk_chg)
 }
 
 /* Power Supply Functions */
+/*
+ * The 6.12 TCPC holds PD back until this reports a type
+ * (CONFIG_USB_PD_WAIT_BC12), as the 4.14 TCPC waited for
+ * mt_get_charger_type(): on the Xiaomi 11T the type comes from xmusb350,
+ * not from the MT6360 charger the 6.12 TCPC would ask.
+ */
+static int mt_charger_usb_type(struct mt_charger *mtk_chg)
+{
+	/* mt_get_charger_type() without its supply lookup */
+	if (charger_manager_pd_is_online())
+		return POWER_SUPPLY_USB_TYPE_DCP;
+
+	switch (mtk_chg->chg_type) {
+	case CHARGER_UNKNOWN:
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	case STANDARD_HOST:
+		return POWER_SUPPLY_USB_TYPE_SDP;
+	case CHARGING_HOST:
+		return POWER_SUPPLY_USB_TYPE_CDP;
+	default:
+		return POWER_SUPPLY_USB_TYPE_DCP;
+	}
+}
+
 static int mt_charger_get_property(struct power_supply *psy,
 	enum power_supply_property psp, union power_supply_propval *val)
 {
@@ -352,6 +376,9 @@ static int mt_charger_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		val->intval = mtk_chg->chg_type;
+		break;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		val->intval = mt_charger_usb_type(mtk_chg);
 		break;
 	default:
 		return -EINVAL;
@@ -1121,6 +1148,7 @@ static int mt_main_is_writeable(struct power_supply *psy,
 
 static enum power_supply_property mt_charger_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_USB_TYPE,
 };
 
 static enum power_supply_property mt_ac_properties[] = {
@@ -1442,6 +1470,10 @@ static int mt_charger_probe(struct platform_device *pdev)
 	mt_chg->chg_desc.num_properties = ARRAY_SIZE(mt_charger_properties);
 	mt_chg->chg_desc.set_property = mt_charger_set_property;
 	mt_chg->chg_desc.get_property = mt_charger_get_property;
+	mt_chg->chg_desc.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+				     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+				     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+				     BIT(POWER_SUPPLY_USB_TYPE_DCP);
 	mt_chg->chg_cfg.drv_data = mt_chg;
 
 	mt_chg->ac_desc.name = "ac";
@@ -1469,6 +1501,10 @@ static int mt_charger_probe(struct platform_device *pdev)
 	mt_chg->main_desc.property_is_writeable = mt_main_is_writeable;
 	mt_chg->main_cfg.drv_data = mt_chg;
 
+	/*
+	 * Registered first: power_supply_get_by_phandle() matches the parent
+	 * device node, so the "charger" phandle of the TCPC finds this supply.
+	 */
 	mt_chg->chg_psy = power_supply_register(&pdev->dev,
 		&mt_chg->chg_desc, &mt_chg->chg_cfg);
 	if (IS_ERR(mt_chg->chg_psy)) {
