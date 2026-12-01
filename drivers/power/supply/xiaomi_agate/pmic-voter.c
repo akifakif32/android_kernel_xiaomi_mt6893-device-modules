@@ -37,6 +37,7 @@ struct votable {
 	int			effective_result;
 	int			override_result;
 	struct mutex		vote_lock;
+	struct lock_class_key	vote_lock_key;
 	void			*data;
 	int			(*callback)(struct votable *votable,
 						void *data,
@@ -775,7 +776,15 @@ struct votable *create_votable(const char *name,
 	votable->type = votable_type;
 	votable->data = data;
 	votable->override_result = -EINVAL;
+	/*
+	 * One lockdep class per votable: callbacks vote on other votables while
+	 * holding their own vote_lock (e.g. PL_ENABLE_INDIRECT), which with one
+	 * shared class is reported as recursive locking and turns lockdep off.
+	 */
+	lockdep_register_key(&votable->vote_lock_key);
 	mutex_init(&votable->vote_lock);
+	lockdep_set_class_and_name(&votable->vote_lock, &votable->vote_lock_key,
+				   votable->name);
 
 	/*
 	 * Because effective_result and client states are invalid
@@ -845,6 +854,8 @@ void destroy_votable(struct votable *votable)
 	for (i = 0; i < votable->num_clients && votable->client_strs[i]; i++)
 		kfree(votable->client_strs[i]);
 
+	mutex_destroy(&votable->vote_lock);
+	lockdep_unregister_key(&votable->vote_lock_key);
 	kfree(votable->name);
 	kfree(votable);
 }
