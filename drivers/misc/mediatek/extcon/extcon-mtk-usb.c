@@ -727,6 +727,23 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 		return PTR_ERR(extcon->role_sw);
 	}
 
+	/*
+	 * With mediatek,bypss-typec-sink the device role comes only from the
+	 * charger supply: probed without it, the port would stay off after the
+	 * first unplug. Wait until the supply is registered.
+	 */
+	if (of_property_read_bool(dev->of_node, "charger")) {
+		struct power_supply *psy =
+			power_supply_get_by_phandle(dev->of_node, "charger");
+
+		if (IS_ERR_OR_NULL(psy)) {
+			usb_role_switch_put(extcon->role_sw);
+			return dev_err_probe(dev, -EPROBE_DEFER,
+					     "waiting for the charger supply\n");
+		}
+		power_supply_put(psy);
+	}
+
 	/* initial usb role */
 	if (extcon->role_sw)
 		extcon->c_role = USB_ROLE_NONE;
