@@ -1099,9 +1099,13 @@ static int mtk_switch_chr_pdc_run(struct charger_manager *info)
 	if (adapter_is_support_pd_pps()) {
 		chr_err("PD2.0 is missing. leave pdc\n");
 		disable_pdc_voter();
-		goto stop;
-		//swchgalg->state = CHR_CC;
-		//return 0;
+		/*
+		 * The pumps take over on PPS next: keep the contract instead of
+		 * pdc_stop() requesting the 5 V default profile in between.
+		 */
+		info->leave_pdc = true;
+		swchgalg->state = CHR_CC;
+		return 0;
 	}
 
 	/* the adapter is being verified: stay in PDC on the current contract */

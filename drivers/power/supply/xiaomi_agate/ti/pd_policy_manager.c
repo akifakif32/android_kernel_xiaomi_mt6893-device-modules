@@ -1432,13 +1432,7 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
 			pr_info("hv charge disbale, waiting...\n");
 		} else {
 			pd_set_bq_charge_done(pdpm, false);
-			if (pdpm->ch5_dev) {
-				//charger_dev_set_input_current(pdpm->ch5_dev, 100000);
-				vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, true, 100000);
-			} else if (pdpm->ch1_dev && pdpm->battery_67w) {
-				//charger_dev_set_input_current(pdpm->ch1_dev, 100000);
-				vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, true, 100000);
-			}
+			/* the main charger is idled in FC2_ENTRY_1, see there */
 			pr_info("batt_volt-%d is ok, start flash charging\n",
 					pdpm->cp.vbat_volt);
 			usbpd_pm_move_state(pdpm, PD_PM_STATE_FC2_ENTRY);
@@ -1466,6 +1460,14 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
 		adapter_set_cap_start_bq(pdpm->request_voltage, pdpm->request_current);
 		pr_debug("request_voltage:%d, request_current:%d\n",
 				pdpm->request_voltage, pdpm->request_current);
+		/*
+		 * FC2_ENTRY_2 tunes VBUS against VBAT with the main charger idle,
+		 * so the pumps start without an inrush from the cable drop. Idle
+		 * it only now that the PPS voltage is requested: idling it from
+		 * ENTRY on cost two more empty loops at about 100 mA.
+		 */
+		if (pdpm->ch5_dev || (pdpm->ch1_dev && pdpm->battery_67w))
+			vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, true, 100000);
 
 		usbpd_pm_move_state(pdpm, PD_PM_STATE_FC2_ENTRY_2);
 
