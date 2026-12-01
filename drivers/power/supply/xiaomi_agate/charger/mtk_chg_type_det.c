@@ -357,6 +357,25 @@ static int mt_charger_usb_type(struct mt_charger *mtk_chg)
 	}
 }
 
+/*
+ * extcon-mtk-usb gives the USB controller the device role while this reports
+ * USB or USB_CDP, as 4.14 called mt_usb_connect() for SDP and CDP only (see
+ * mt_charger_set_property()). desc.type, which userspace reads, stays UNKNOWN.
+ */
+static int mt_charger_type(struct mt_charger *mtk_chg)
+{
+	switch (mtk_chg->chg_type) {
+	case CHARGER_UNKNOWN:
+		return POWER_SUPPLY_TYPE_UNKNOWN;
+	case STANDARD_HOST:
+		return POWER_SUPPLY_TYPE_USB;
+	case CHARGING_HOST:
+		return POWER_SUPPLY_TYPE_USB_CDP;
+	default:
+		return POWER_SUPPLY_TYPE_USB_DCP;
+	}
+}
+
 static int mt_charger_get_property(struct power_supply *psy,
 	enum power_supply_property psp, union power_supply_propval *val)
 {
@@ -376,6 +395,9 @@ static int mt_charger_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		val->intval = mtk_chg->chg_type;
+		break;
+	case POWER_SUPPLY_PROP_TYPE:
+		val->intval = mt_charger_type(mtk_chg);
 		break;
 	case POWER_SUPPLY_PROP_USB_TYPE:
 		val->intval = mt_charger_usb_type(mtk_chg);
@@ -482,6 +504,8 @@ static int mt_charger_set_property(struct power_supply *psy,
 			&info->wq_detcable, info->debounce_jiffies);
 	#endif
 
+	/* extcon-mtk-usb picks the device role on this, see mt_charger_type() */
+	power_supply_changed(mtk_chg->chg_psy);
 	power_supply_changed(mtk_chg->ac_psy);
 	power_supply_changed(mtk_chg->usb_psy);
 
@@ -1148,6 +1172,7 @@ static int mt_main_is_writeable(struct power_supply *psy,
 
 static enum power_supply_property mt_charger_properties[] = {
 	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_TYPE,
 	POWER_SUPPLY_PROP_USB_TYPE,
 };
 
@@ -1503,7 +1528,8 @@ static int mt_charger_probe(struct platform_device *pdev)
 
 	/*
 	 * Registered first: power_supply_get_by_phandle() matches the parent
-	 * device node, so the "charger" phandle of the TCPC finds this supply.
+	 * device node, so the "charger" phandles of the TCPC and of
+	 * extcon-mtk-usb find this supply.
 	 */
 	mt_chg->chg_psy = power_supply_register(&pdev->dev,
 		&mt_chg->chg_desc, &mt_chg->chg_cfg);
