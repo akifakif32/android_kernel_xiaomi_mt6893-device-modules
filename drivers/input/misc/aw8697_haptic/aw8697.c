@@ -494,6 +494,19 @@ static void aw8697_ram_loaded(const struct firmware *cont, void *context)
 	if (!cont) {
 		pr_err("%s: failed to read %s\n", __func__, aw8697_ram_name);
 		release_firmware(cont);
+#ifdef AWINIC_RAM_UPDATE_DELAY
+		/*
+		 * The load is a fixed 5 s after probe; when /vendor is mounted
+		 * later than that (a slower boot), the file is not there yet
+		 * and the RAM keeps no waveforms, so every effect plays garbage
+		 * through the motor. Retry until /vendor is up.
+		 */
+		if (aw8697->ram_retry < 10) {
+			aw8697->ram_retry++;
+			queue_delayed_work(aw8697->work_queue, &aw8697->ram_work,
+					   msecs_to_jiffies(1000));
+		}
+#endif
 		return;
 	}
 

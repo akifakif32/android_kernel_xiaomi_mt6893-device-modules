@@ -320,6 +320,7 @@ struct aw8697 {
 	struct work_struct rtp_work;
 	struct work_struct set_gain_work;
 	struct delayed_work ram_work;
+	unsigned int ram_retry;
 
 	struct fileops fileops;
 	struct ram ram;
