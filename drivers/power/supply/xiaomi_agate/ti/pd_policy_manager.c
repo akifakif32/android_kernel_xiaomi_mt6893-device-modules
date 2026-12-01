@@ -2048,6 +2048,16 @@ static int usbpd_psy_notifier_cb(struct notifier_block *nb,
 			}
 			spin_unlock_irqrestore(&pdpm->psy_change_lock, flags);
 		}
+	} else if (pdpm->pd_active && psy == pdpm->usb_psy) {
+		/*
+		 * The PD detach comes with VBUS already gone, which the branch
+		 * above ignores: while the PM runs, still let the usb supply work
+		 * see the PD type drop, so it stops the PM. Otherwise the PM ran
+		 * on after the unplug, restarted flash charging two seconds later
+		 * with no adapter and left its input current vote behind until
+		 * the next PD attach.
+		 */
+		schedule_work(&pdpm->usb_psy_change_work);
 	}
 
 	return NOTIFY_OK;
