@@ -1340,6 +1340,24 @@ static void usbpd_pm_move_state(struct usbpd_pm *pdpm, enum pm_state state)
 	pdpm->state = state;
 }
 
+/*
+ * The PPS output may sit a few hundred mV off the request (PPS allows 5%):
+ * moving it 20 mV per 260 ms loop, with the main charger held at 100 mA,
+ * left about 5 s of almost no charging before the pumps started. Correct
+ * by the measured error instead, in 20 mV units and at most 500 mV a loop,
+ * so the window is reached in one or two loops.
+ */
+#define BUS_VOLT_TUNE_MAX	500
+static int pd_pm_vbus_tune_step(struct usbpd_pm *pdpm)
+{
+	int target = pdpm->cp.vbat_volt * 2 + BUS_VOLT_INIT_UP;
+	int step = (target - pdpm->cp.vbus_volt) / STEP_MV * STEP_MV;
+
+	if (!step)
+		step = pdpm->cp.vbus_volt < target ? STEP_MV : -STEP_MV;
+	return clamp(step, -BUS_VOLT_TUNE_MAX, BUS_VOLT_TUNE_MAX);
+}
+
 static int usbpd_pm_sm(struct usbpd_pm *pdpm)
 {
 	int ret;
@@ -1459,10 +1477,7 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
 				|| (pdpm->cp.vbus_volt > (pdpm->cp.vbat_volt * 2 + BUS_VOLT_INIT_UP + 100))) {
 			tune_vbus_retry++;
 
-			if (pdpm->cp.vbus_volt < (pdpm->cp.vbat_volt * 2 + BUS_VOLT_INIT_UP - 50))
-				pdpm->request_voltage += STEP_MV;
-			else
-				pdpm->request_voltage -= STEP_MV;
+			pdpm->request_voltage += pd_pm_vbus_tune_step(pdpm);
 
 			ret = adapter_set_cap_bq(pdpm->request_voltage, pdpm->request_current);
 			pr_info("FC2_ENTRY_2: request_voltage:%d, request_current:%d\n",
