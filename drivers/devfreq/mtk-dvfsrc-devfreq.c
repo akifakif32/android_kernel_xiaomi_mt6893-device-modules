@@ -154,7 +154,13 @@ static int dvfsrc_devfreq_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct dvfsrc_devfreq *dvfsrc;
-	const char *gov = DEVFREQ_GOV_USERSPACE;
+	/*
+	 * The device only carries DRAM floor requests (min_freq, PM QoS).
+	 * With userspace the last floor stayed applied after it was dropped:
+	 * devfreq_userspace_func() keeps previous_freq until set_freq is
+	 * written. powersave runs the DRAM at the highest floor requested.
+	 */
+	const char *gov = DEVFREQ_GOV_POWERSAVE;
 	int ret;
 
 	dvfsrc = devm_kzalloc(dev, sizeof(*dvfsrc), GFP_KERNEL);
