@@ -495,7 +495,7 @@ static void spmi_nack_monitor_list_parse(struct platform_device *pdev)
 
 	nack_monitor_list_arr_size = of_property_count_u32_elems(pdev->dev.of_node, "spmi-nack-monitor-list");
 	if (nack_monitor_list_arr_size < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			"Failed to get spmi-nack-monitor-list, ret = %d\n", nack_monitor_list_arr_size);
 		return;
 	}
@@ -575,7 +575,7 @@ static void spmi_rcs_mask_list_parse(struct platform_device *pdev)
 
 	rcs_mask_list_arr_size = of_property_count_u32_elems(pdev->dev.of_node, "rcs-mask-list");
 	if (rcs_mask_list_arr_size < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			"Failed to get rcs-mask-list, ret = %d\n", rcs_mask_list_arr_size);
 		return;
 	}
@@ -2475,46 +2475,51 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 	else
 		spmi_path_cnt++;
 
+	/*
+	 * The second (m2) and P masters are optional and MT6893 has neither:
+	 * devm_ioremap_resource() on each missing region logged "invalid
+	 * resource (null)". Map them only when the DT has them.
+	 */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pmif-m2");
-	arb->pmif_base[spmi_path_cnt] = devm_ioremap_resource(&pdev->dev, res);
+	arb->pmif_base[spmi_path_cnt] = res ? devm_ioremap_resource(&pdev->dev, res) : NULL;
 	if (IS_ERR_OR_NULL(arb->pmif_base[spmi_path_cnt]))
-		dev_notice(&pdev->dev, "[PMIF]:no pmif-m2 found\n");
+		dev_dbg(&pdev->dev, "[PMIF]:no pmif-m2 found\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "spmimst-m2");
-	arb->spmimst_base[spmi_path_cnt] = devm_ioremap_resource(&pdev->dev, res);
+	arb->spmimst_base[spmi_path_cnt] = res ? devm_ioremap_resource(&pdev->dev, res) : NULL;
 	if (IS_ERR_OR_NULL(arb->spmimst_base[spmi_path_cnt]))
-		dev_notice(&pdev->dev, "[PMIF]:no spmimst-m2 found\n");
+		dev_dbg(&pdev->dev, "[PMIF]:no spmimst-m2 found\n");
 	else
 		spmi_path_cnt++;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pmif-p");
-	arb->pmif_base[spmi_path_cnt] = devm_ioremap_resource(&pdev->dev, res);
+	arb->pmif_base[spmi_path_cnt] = res ? devm_ioremap_resource(&pdev->dev, res) : NULL;
 	if (IS_ERR_OR_NULL(arb->pmif_base[spmi_path_cnt]))
-		dev_notice(&pdev->dev, "[PMIF]:no pmif-p found\n");
+		dev_dbg(&pdev->dev, "[PMIF]:no pmif-p found\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "spmimst-p");
-	arb->spmimst_base[spmi_path_cnt] = devm_ioremap_resource(&pdev->dev, res);
+	arb->spmimst_base[spmi_path_cnt] = res ? devm_ioremap_resource(&pdev->dev, res) : NULL;
 	if (IS_ERR_OR_NULL(arb->spmimst_base[spmi_path_cnt]))
-		dev_notice(&pdev->dev, "[PMIF]:no spmimst-p found\n");
+		dev_dbg(&pdev->dev, "[PMIF]:no spmimst-p found\n");
 	else
 		spmi_path_cnt++;
 
 	err = of_property_read_u32_array(pdev->dev.of_node, "hwinf-err-irq-idx",
 		arb->hwintf_err_idx, ARRAY_SIZE(arb->hwintf_err_idx));
 	if (err)
-		dev_info(&pdev->dev, "[PMIF]: No hwinf-err-irq-idx found\n");
+		dev_dbg(&pdev->dev, "[PMIF]: No hwinf-err-irq-idx found\n");
 
 	err = of_property_read_u32_array(pdev->dev.of_node, "swinf-err-irq-idx",
 		arb->swintf_err_idx, ARRAY_SIZE(arb->swintf_err_idx));
 	if (err)
-		dev_info(&pdev->dev, "[PMIF]: No swinf-err-irq-idx found\n");
+		dev_dbg(&pdev->dev, "[PMIF]: No swinf-err-irq-idx found\n");
 
 	err = of_property_read_u32_array(pdev->dev.of_node, "hwinf-err-irq-idx-p",
 		arb->hwintf_err_idx_p, ARRAY_SIZE(arb->hwintf_err_idx_p));
 	if (err) {
 		of_property_read_u32_array(pdev->dev.of_node, "hwinf-err-irq-idx",
 		arb->hwintf_err_idx_p, ARRAY_SIZE(arb->hwintf_err_idx_p));
-		dev_info(&pdev->dev, "[PMIF]: No hwinf-err-irq-idx-p found, copy from m\n");
+		dev_dbg(&pdev->dev, "[PMIF]: No hwinf-err-irq-idx-p found, copy from m\n");
 	}
 
 	err = of_property_read_u32_array(pdev->dev.of_node, "swinf-err-irq-idx-p",
@@ -2522,7 +2527,7 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 	if (err) {
 		of_property_read_u32_array(pdev->dev.of_node, "swinf-err-irq-idx",
 		arb->swintf_err_idx_p, ARRAY_SIZE(arb->swintf_err_idx_p));
-		dev_info(&pdev->dev, "[PMIF]: No swinf-err-irq-idx-p found, copy from m\n");
+		dev_dbg(&pdev->dev, "[PMIF]: No swinf-err-irq-idx-p found, copy from m\n");
 	}
 
 	err = of_property_read_u32_array(pdev->dev.of_node, "hwinf-err-irq-idx-m2",
@@ -2530,7 +2535,7 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 	if (err) {
 		of_property_read_u32_array(pdev->dev.of_node, "swinf-err-irq-idx",
 		arb->hwintf_err_idx_m2, ARRAY_SIZE(arb->hwintf_err_idx_m2));
-		dev_info(&pdev->dev, "[PMIF]: No hwinf-err-irq-idx-m2 found, copy from m\n");
+		dev_dbg(&pdev->dev, "[PMIF]: No hwinf-err-irq-idx-m2 found, copy from m\n");
 	}
 
 	err = of_property_read_u32_array(pdev->dev.of_node, "swinf-err-irq-idx-m2",
@@ -2538,7 +2543,7 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 	if (err) {
 		of_property_read_u32_array(pdev->dev.of_node, "swinf-err-irq-idx",
 		arb->swintf_err_idx_m2, ARRAY_SIZE(arb->swintf_err_idx_m2));
-		dev_info(&pdev->dev, "[PMIF]: No swinf-err-irq-idx-m2 found, copy from m\n");
+		dev_dbg(&pdev->dev, "[PMIF]: No swinf-err-irq-idx-m2 found, copy from m\n");
 	}
 #if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "bugdbg");
@@ -2609,23 +2614,29 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 
 	pmif_irq_register(pdev, arb, arb->irq);
 
-	arb->irq_p = platform_get_irq_byname(pdev, "pmif_p_irq");
+	/*
+	 * The P/M2 masters, RCS and NACK interrupts are optional: MT6893 has a
+	 * single PMIF master and its DT declares only pmif_irq. Asking for them
+	 * as required logged -ENXIO, and registering the events of a missing P
+	 * master logged "request event_N irq fail" for each of them.
+	 */
+	arb->irq_p = platform_get_irq_byname_optional(pdev, "pmif_p_irq");
 	if (arb->irq_p < 0)
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			   "Failed to get pmif_p_irq, ret = %d\n", arb->irq_p);
+	else
+		pmif_irq_register(pdev, arb, arb->irq_p);
 
-	pmif_irq_register(pdev, arb, arb->irq_p);
-
-	arb->irq_m2 = platform_get_irq_byname(pdev, "pmif_m2_irq");
+	arb->irq_m2 = platform_get_irq_byname_optional(pdev, "pmif_m2_irq");
 	if (arb->irq_m2 < 0)
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			   "Failed to get pmif_m2_irq, ret = %d\n", arb->irq_m2);
 	else
 		pmif_irq_register(pdev, arb, arb->irq_m2);
 
-	arb->rcs_irq = platform_get_irq_byname(pdev, "rcs_irq");
+	arb->rcs_irq = platform_get_irq_byname_optional(pdev, "rcs_irq");
 	if (arb->rcs_irq < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			   "Failed to get rcs_irq, ret = %d\n", arb->rcs_irq);
 	} else {
 		err = rcs_irq_register(pdev, arb, arb->rcs_irq);
@@ -2634,9 +2645,9 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 			   "Failed to register rcs_irq, ret = %d\n", arb->rcs_irq);
 	}
 
-	arb->rcs_irq_m2 = platform_get_irq_byname(pdev, "rcs_irq_m2");
+	arb->rcs_irq_m2 = platform_get_irq_byname_optional(pdev, "rcs_irq_m2");
 	if (arb->rcs_irq_m2 < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			   "Failed to get rcs_irq_m2, ret = %d\n", arb->rcs_irq_m2);
 	} else {
 		err = rcs_irq_register(pdev, arb, arb->rcs_irq_m2);
@@ -2645,9 +2656,9 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 			   "Failed to register rcs_irq_m2, ret = %d\n", arb->rcs_irq_m2);
 	}
 
-	arb->rcs_irq_p = platform_get_irq_byname(pdev, "rcs_irq_p");
+	arb->rcs_irq_p = platform_get_irq_byname_optional(pdev, "rcs_irq_p");
 	if (arb->rcs_irq_p < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			   "Failed to get rcs_irq_p, ret = %d\n", arb->rcs_irq_p);
 	} else {
 		err = rcs_irq_register(pdev, arb, arb->rcs_irq_p);
@@ -2656,9 +2667,9 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 			   "Failed to register rcs_irq_p, ret = %d\n", arb->rcs_irq_p);
 	}
 
-	arb->spmi_nack_irq = platform_get_irq_byname(pdev, "spmi_nack_irq");
+	arb->spmi_nack_irq = platform_get_irq_byname_optional(pdev, "spmi_nack_irq");
 	if (arb->spmi_nack_irq < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			"Failed to get spmi_nack_irq, ret = %d\n", arb->spmi_nack_irq);
 	} else {
 		err = spmi_nack_irq_register(pdev, arb, arb->spmi_nack_irq);
@@ -2668,9 +2679,9 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 				 arb->spmi_nack_irq);
 	}
 
-	arb->spmi_p_nack_irq = platform_get_irq_byname(pdev, "spmi_p_nack_irq");
+	arb->spmi_p_nack_irq = platform_get_irq_byname_optional(pdev, "spmi_p_nack_irq");
 	if (arb->spmi_p_nack_irq < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			"Failed to get spmi_p_nack_irq, ret = %d\n", arb->spmi_p_nack_irq);
 	} else {
 		err = spmi_nack_irq_register(pdev, arb, arb->spmi_p_nack_irq);
@@ -2680,9 +2691,9 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 				 arb->spmi_p_nack_irq);
 	}
 
-	arb->spmi_m2_nack_irq = platform_get_irq_byname(pdev, "spmi_m2_nack_irq");
+	arb->spmi_m2_nack_irq = platform_get_irq_byname_optional(pdev, "spmi_m2_nack_irq");
 	if (arb->spmi_m2_nack_irq < 0) {
-		dev_notice(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			"Failed to get spmi_m2_nack_irq, ret = %d\n", arb->spmi_m2_nack_irq);
 	} else {
 		err = spmi_nack_irq_register(pdev, arb, arb->spmi_m2_nack_irq);
