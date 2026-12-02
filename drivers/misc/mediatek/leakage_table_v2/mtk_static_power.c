@@ -607,10 +607,14 @@ efuse_end:
 	mtSpowerInited = 1;
 
 init_end:
-	if (err_flag != 1 && pdev != NULL) {
-		of_platform_device_destroy(&pdev->dev, NULL);
+	/*
+	 * pdev is the eem-fsm (or lkg) device of the DT, borrowed through
+	 * of_find_device_by_node() for its efuse: drop the reference only.
+	 * Destroying it took the device away from the EEM driver, which then
+	 * never probed and read no efuse.
+	 */
+	if (err_flag != 1 && pdev != NULL)
 		put_device(&pdev->dev);
-	}
 
 	return 0;
 }
