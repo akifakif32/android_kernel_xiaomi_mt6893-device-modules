@@ -546,7 +546,8 @@ static void __mt_gpufreq_setup_opp_power_table(int num)
 		__mt_gpufreq_calculate_power(i, g_power_table[i].gpufreq_khz,
 				g_power_table[i].gpufreq_volt, temp);
 
-		GPUFREQ_LOGE("[%d], freq_khz = %u, volt = %u, power = %u\n",
+		/* table dump, not an error (debug like the update path) */
+		GPUFREQ_LOGD("[%d], freq_khz = %u, volt = %u, power = %u\n",
 				i, g_power_table[i].gpufreq_khz,
 				g_power_table[i].gpufreq_volt,
 				g_power_table[i].gpufreq_power);
