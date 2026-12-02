@@ -365,6 +365,8 @@ int mtk_mbox_set_base_reg(struct mtk_mbox_device *mbdev, unsigned int mbox,
 		return MBOX_PARA_ERR;
 
 	minfo = &(mbdev->info_table[mbox]);
+	if (!minfo->init_base_reg)
+		return MBOX_PLT_ERR;
 	writel(addr, minfo->init_base_reg);
 
 
@@ -779,12 +781,20 @@ int mtk_mbox_probe(struct platform_device *pdev, struct mtk_mbox_device *mbdev,
 
 		minfo->slot = (unsigned int)resource_size(res)/MBOX_SLOT_SIZE;
 
+		/*
+		 * The init, send and recv status regions are optional: the SSPM and
+		 * MCUPM nodes of MT6893 have none, and devm_ioremap_resource() on
+		 * each missing one logged "invalid resource (null)", 16 lines a
+		 * boot. Map them only when the DT has them.
+		 */
 		/*init reg*/
 		snprintf(name, sizeof(name), "mbox%d_init", mbox);
 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
-		minfo->init_base_reg = devm_ioremap_resource(dev, res);
-		if (IS_ERR((void const *) minfo->init_base_reg))
-			pr_err("MBOX %d can't find init reg\n", mbox);
+		minfo->init_base_reg = res ? devm_ioremap_resource(dev, res) : NULL;
+		if (IS_ERR_OR_NULL((void const *) minfo->init_base_reg)) {
+			pr_debug("MBOX %d has no init reg\n", mbox);
+			minfo->init_base_reg = NULL;
+		}
 		/*set irq reg*/
 		snprintf(name, sizeof(name), "mbox%d_set", mbox);
 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
@@ -804,17 +814,17 @@ int mtk_mbox_probe(struct platform_device *pdev, struct mtk_mbox_device *mbdev,
 		/*send status reg*/
 		snprintf(name, sizeof(name), "mbox%d_send", mbox);
 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
-		minfo->send_status_reg = devm_ioremap_resource(dev, res);
-		if (IS_ERR((void const *) minfo->send_status_reg)) {
-			pr_notice("MBOX %d can't find send status reg\n", mbox);
+		minfo->send_status_reg = res ? devm_ioremap_resource(dev, res) : NULL;
+		if (IS_ERR_OR_NULL((void const *) minfo->send_status_reg)) {
+			pr_debug("MBOX %d has no send status reg\n", mbox);
 			minfo->send_status_reg = NULL;
 		}
 		/*recv status reg*/
 		snprintf(name, sizeof(name), "mbox%d_recv", mbox);
 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
-		minfo->recv_status_reg = devm_ioremap_resource(dev, res);
-		if (IS_ERR((void const *) minfo->recv_status_reg)) {
-			pr_notice("MBOX %d can't find recv status reg\n", mbox);
+		minfo->recv_status_reg = res ? devm_ioremap_resource(dev, res) : NULL;
+		if (IS_ERR_OR_NULL((void const *) minfo->recv_status_reg)) {
+			pr_debug("MBOX %d has no recv status reg\n", mbox);
 			minfo->recv_status_reg = NULL;
 		}
 
