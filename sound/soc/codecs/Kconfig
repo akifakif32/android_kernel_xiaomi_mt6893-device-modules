@@ -234,6 +234,9 @@ config SND_SOC_HFDA80X
 	  Config of hfda80x. It is a Smart amplifier
 	  It would be set to yes if device with HFDA801/HFDA803 on it.
 
+# Xiaomi agate CS35L41 amplifiers (4.14 Cirrus driver)
+source "$(KCONFIG_EXT_PREFIX)sound/soc/codecs/cs35l41/Kconfig"
+
 # Add for oplus vow monitor
 source "$(KCONFIG_EXT_PREFIX)drivers/soc/oplus/oplus_vow_monitor/Kconfig"
 

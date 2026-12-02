@@ -30,7 +30,9 @@
 
 #include "wm_adsp.h"
 #include "cs35l41.h"
-#include <sound/cs35l41.h>
+/* 4.14 include/sound/cs35l41.h, see cs35l41.c */
+#include "cs35l41_pdata.h"
+#include <mtk-sp-spk-amp.h>
 
 static struct regmap_config cs35l41_regmap_i2c = {
 	.reg_bits = 32,
@@ -47,8 +49,7 @@ static struct regmap_config cs35l41_regmap_i2c = {
 	.cache_type = REGCACHE_RBTREE,
 };
 
-int cs35l41_i2c_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int cs35l41_i2c_probe(struct i2c_client *client)
 {
 	struct cs35l41_private *cs35l41;
 	struct device *dev = &client->dev;
@@ -94,20 +95,53 @@ int cs35l41_i2c_probe(struct i2c_client *client,
 		return ret;
 	}
 
-	return cs35l41_probe(cs35l41, pdata);
+	ret = cs35l41_probe(cs35l41, pdata);
+	if (ret)
+		return ret;
+
+	/*
+	 * 4.14 probed the amplifiers through mtk-sp-spk-amp's "speaker_amp" i2c driver ("cirrus,cs35l41" in its
+	 * match table), which then set the speaker type. The 6.12 speaker_amp driver no longer calls amplifier
+	 * probes: MTK smart PA drivers bind on their own and report the type, which makes the machine driver put
+	 * the DT speaker codecs on I2S3 ("Speaker Codec") and I2S0 ("Speaker Codec Ref").
+	 */
+	mtk_spk_set_type(MTK_SPK_CS_CS35L41);
+
+	return 0;
 }
 
-int cs35l41_i2c_remove(struct i2c_client *client)
+static void cs35l41_i2c_remove(struct i2c_client *client)
 {
 	struct cs35l41_private *cs35l41 = i2c_get_clientdata(client);
 
 	regmap_write(cs35l41->regmap, CS35L41_IRQ1_MASK1, 0xFFFFFFFF);
 	wm_adsp2_remove(&cs35l41->dsp);
 	regulator_bulk_disable(cs35l41->num_supplies, cs35l41->supplies);
-	snd_soc_unregister_codec(cs35l41->dev);
-	return 0;
+	snd_soc_unregister_component(cs35l41->dev);
 }
 
-EXPORT_SYMBOL_GPL(cs35l41_i2c_probe);
-EXPORT_SYMBOL_GPL(cs35l41_i2c_remove);
+static const struct of_device_id cs35l41_of_match[] = {
+	{ .compatible = "cirrus,cs35l41" },
+	{},
+};
+MODULE_DEVICE_TABLE(of, cs35l41_of_match);
+
+static const struct i2c_device_id cs35l41_id_i2c[] = {
+	{ "cs35l41", 0 },
+	{}
+};
+MODULE_DEVICE_TABLE(i2c, cs35l41_id_i2c);
+
+static struct i2c_driver cs35l41_i2c_driver = {
+	.driver = {
+		.name = "cs35l41",
+		.of_match_table = cs35l41_of_match,
+	},
+	.id_table = cs35l41_id_i2c,
+	.probe = cs35l41_i2c_probe,
+	.remove = cs35l41_i2c_remove,
+};
+
+module_i2c_driver(cs35l41_i2c_driver);
+
 MODULE_LICENSE("GPL v2");
