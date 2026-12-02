@@ -3424,13 +3424,24 @@ static int __init eem_init(void)
 	}
 #endif /* CONFIG_PM */
 
+	/*
+	 * The detectors report back from eem_probe() once calibrated. Wait at
+	 * most 5 s each: without a probe (no eem-fsm device, no efuse data)
+	 * this loop never ended and hung module loading, so boot with it.
+	 */
 	for_each_det(det) {
-		if(HAS_FEATURE(det, FEA_MON))
-			while (!det->set_volt_to_upower) {
-				eem_error("(%s) set_volt_to_upower not completed, sleep 100ms"
-				, det->name);
-				msleep(100);
-			}
+		int tries = 50;
+
+		if (!HAS_FEATURE(det, FEA_MON))
+			continue;
+		while (!det->set_volt_to_upower && tries--) {
+			eem_error("(%s) set_volt_to_upower not completed, sleep 100ms"
+			, det->name);
+			msleep(100);
+		}
+		if (!det->set_volt_to_upower)
+			eem_error("(%s) not calibrated, keeping the PV table volts\n",
+				  det->name);
 	}
 
 	upower_update_tables_by_eem();
