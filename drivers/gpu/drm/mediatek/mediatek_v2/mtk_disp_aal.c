@@ -2075,7 +2075,8 @@ static int disp_aal_write_cabc_to_reg(struct mtk_ddp_comp *comp,
 
 	AALFLOW_LOG("\n");
 	if(aal_data->primary_data->aal_fo->mtk_cabc_no_support) {
-		pr_notice("mtk_cabc_no_support is true\n");
+		/* called on every AAL update; the fact does not change */
+		pr_notice_once("mtk_cabc_no_support is true\n");
 		return 0;
 	}
 	if (priv->data->mmsys_id == MMSYS_MT6768 ||
