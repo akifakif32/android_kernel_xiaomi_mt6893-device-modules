@@ -425,7 +425,8 @@ bool cmdq_is_hw_trace_thread(struct mbox_chan *chan)
 {
 	struct cmdq *cmdq = container_of(chan->mbox, typeof(*cmdq), mbox);
 
-	if (chan == cmdq->hw_trace_clt->chan)
+	/* no HW trace client without a second mailbox (see probe) */
+	if (cmdq->hw_trace_clt && chan == cmdq->hw_trace_clt->chan)
 		return true;
 	return false;
 }
@@ -3748,7 +3749,13 @@ static int cmdq_probe(struct platform_device *pdev)
 	cmdq_util_controller->track_ctrl(cmdq, cmdq->base_pa, false, hwid);
 #endif
 	cmdq->prebuilt_clt = cmdq_mbox_create(&pdev->dev, 0);
-	cmdq->hw_trace_clt = cmdq_mbox_create(&pdev->dev, 1);
+	/*
+	 * The HW trace client is the node's second "mboxes" entry. The MT6893
+	 * and MT6885 GCE nodes declare only one, so asking for index 1 failed
+	 * with -ENODEV and a stack dump on every boot.
+	 */
+	if (of_count_phandle_with_args(pdev->dev.of_node, "mboxes", "#mbox-cells") > 1)
+		cmdq->hw_trace_clt = cmdq_mbox_create(&pdev->dev, 1);
 	if (cmdq->prebuilt_clt && cmdq->gce_vm && cmdq->hw_trace_built_in) {
 		struct cmdq_thread *thread = (struct cmdq_thread *)cmdq->prebuilt_clt->chan->con_priv;
 
