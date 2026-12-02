@@ -264,6 +264,7 @@ struct ppm_user_limit {
 	int max_freq_idx;
 	int min_core_num;
 	int max_core_num;
+	int cluster_id;	/* for /proc/ppm/policy/cluster_<n>_{min,max}_freq */
 };
 
 struct ppm_userlimit_data {

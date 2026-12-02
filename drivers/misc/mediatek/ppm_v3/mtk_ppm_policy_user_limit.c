@@ -398,6 +398,157 @@ static int ppm_userlimit_freq_limit_by_others_proc_show(
 	return 0;
 }
 
+/*
+ * Per-cluster /proc/ppm/policy/cluster_<n>_min_freq and _max_freq, as on the
+ * 4.14 kernel of the Xiaomi 11T: its power HAL (powerhint.json) boosts and caps
+ * the CPU through them, one kHz value (or -1) per write. The 4.14 setters only
+ * looked at one cluster (or past the end of the array) when deciding whether
+ * any user limit is active; check them all.
+ */
+static void ppm_userlimit_update_limited(void)
+{
+	bool is_limit = false;
+	int i;
+
+	for_each_ppm_clusters(i) {
+		if (userlimit_data.limit[i].min_freq_idx != -1 ||
+		    userlimit_data.limit[i].max_freq_idx != -1) {
+			is_limit = true;
+			break;
+		}
+	}
+	userlimit_data.is_freq_limited_by_user = is_limit;
+	userlimit_policy.is_activated = ppm_userlimit_is_policy_active();
+}
+
+static int mt_ppm_userlimit_set_min_freq(struct ppm_user_limit *limit,
+	int min_freq)
+{
+	int idx, id = limit->cluster_id;
+
+	ppm_lock(&userlimit_policy.lock);
+	if (!userlimit_policy.is_enabled) {
+		ppm_warn("userlimit policy is not enabled!\n");
+		ppm_unlock(&userlimit_policy.lock);
+		return -EINVAL;
+	}
+
+	idx = (min_freq == -1) ? -1
+		: ppm_main_freq_to_idx(id, min_freq, CPUFREQ_RELATION_L);
+	/* error check, sync to max idx if min freq > max freq */
+	if (limit->max_freq_idx != -1 && idx != -1 && idx < limit->max_freq_idx)
+		idx = limit->max_freq_idx;
+	if (idx != limit->min_freq_idx) {
+		limit->min_freq_idx = idx;
+		ppm_dbg(USER_LIMIT, "%d: userlimit min_freq = %d KHz(idx = %d)\n",
+			id, min_freq, idx);
+	}
+	ppm_userlimit_update_limited();
+
+	ppm_unlock(&userlimit_policy.lock);
+	mt_ppm_main();
+
+	return 0;
+}
+
+static int mt_ppm_userlimit_set_max_freq(struct ppm_user_limit *limit,
+	int max_freq)
+{
+	int idx, id = limit->cluster_id;
+
+	ppm_lock(&userlimit_policy.lock);
+	if (!userlimit_policy.is_enabled) {
+		ppm_warn("userlimit policy is not enabled!\n");
+		ppm_unlock(&userlimit_policy.lock);
+		return -EINVAL;
+	}
+
+	idx = (max_freq == -1) ? -1
+		: ppm_main_freq_to_idx(id, max_freq, CPUFREQ_RELATION_H);
+	/* error check, sync min idx to max idx if max freq < min freq */
+	if (limit->min_freq_idx != -1 && idx != -1 && idx > limit->min_freq_idx)
+		limit->min_freq_idx = idx;
+	if (idx != limit->max_freq_idx) {
+		limit->max_freq_idx = idx;
+		ppm_dbg(USER_LIMIT, "%d: userlimit max_freq = %d KHz(idx = %d)\n",
+			id, max_freq, idx);
+	}
+	ppm_userlimit_update_limited();
+
+	ppm_unlock(&userlimit_policy.lock);
+	mt_ppm_main();
+
+	return 0;
+}
+
+static int ppm_userlimit_data_min_cpu_freq_proc_show(struct seq_file *m,
+	void *v)
+{
+	struct ppm_user_limit *limit = m->private;
+
+	seq_printf(m, "cluster %d min_freq_limit = %d\n",
+		limit->cluster_id, limit->min_freq_idx);
+
+	return 0;
+}
+
+static ssize_t ppm_userlimit_data_min_cpu_freq_proc_write(struct file *file,
+	const char __user *buffer, size_t count, loff_t *pos)
+{
+	struct ppm_user_limit *limit = pde_data(file_inode(file));
+	char *buf = ppm_copy_from_user_for_proc(buffer, count);
+	int ret, min_freq;
+
+	if (!buf)
+		return -EINVAL;
+
+	if (kstrtoint(buf, 10, &min_freq) == 0) {
+		ret = mt_ppm_userlimit_set_min_freq(limit, min_freq);
+		if (ret)
+			count = ret;
+	} else {
+		ppm_err("@%s: Invalid input!\n", __func__);
+	}
+
+	free_page((unsigned long)buf);
+	return count;
+}
+
+static int ppm_userlimit_data_max_cpu_freq_proc_show(struct seq_file *m,
+	void *v)
+{
+	struct ppm_user_limit *limit = m->private;
+
+	seq_printf(m, "cluster %d max_freq_limit = %d\n",
+		limit->cluster_id, limit->max_freq_idx);
+
+	return 0;
+}
+
+static ssize_t ppm_userlimit_data_max_cpu_freq_proc_write(struct file *file,
+	const char __user *buffer, size_t count, loff_t *pos)
+{
+	struct ppm_user_limit *limit = pde_data(file_inode(file));
+	char *buf = ppm_copy_from_user_for_proc(buffer, count);
+	int ret, max_freq;
+
+	if (!buf)
+		return -EINVAL;
+
+	if (kstrtoint(buf, 10, &max_freq) == 0) {
+		ret = mt_ppm_userlimit_set_max_freq(limit, max_freq);
+		if (ret)
+			count = ret;
+	} else {
+		ppm_err("@%s: Invalid input!\n", __func__);
+	}
+
+	free_page((unsigned long)buf);
+	return count;
+}
+
+PROC_FOPS_RW(userlimit_data_min_cpu_freq);
+PROC_FOPS_RW(userlimit_data_max_cpu_freq);
 PROC_FOPS_RW(userlimit_min_cpu_freq);
 PROC_FOPS_RW(userlimit_max_cpu_freq);
 PROC_FOPS_RW(userlimit_cpu_freq);
@@ -406,6 +557,7 @@ PROC_FOPS_RO(userlimit_freq_limit_by_others);
 int ppm_userlimit_policy_init(void)
 {
 	int i, ret = 0;
+	char proc_name[20];
 
 	struct pentry {
 		const char *name;
@@ -445,6 +597,24 @@ int ppm_userlimit_policy_init(void)
 		userlimit_data.limit[i].max_freq_idx = -1;
 		userlimit_data.limit[i].min_core_num = -1;
 		userlimit_data.limit[i].max_core_num = -1;
+		userlimit_data.limit[i].cluster_id = i;
+	}
+
+	/* create procfs for each cluster, see mt_ppm_userlimit_set_min_freq() */
+	for_each_ppm_clusters(i) {
+		snprintf(proc_name, sizeof(proc_name), "cluster_%d_min_freq", i);
+		if (!proc_create_data(proc_name, 0644, policy_dir,
+			&ppm_userlimit_data_min_cpu_freq_proc_fops,
+			&userlimit_data.limit[i]))
+			ppm_err("%s(), create /proc/ppm/policy/%s failed\n",
+				__func__, proc_name);
+
+		snprintf(proc_name, sizeof(proc_name), "cluster_%d_max_freq", i);
+		if (!proc_create_data(proc_name, 0644, policy_dir,
+			&ppm_userlimit_data_max_cpu_freq_proc_fops,
+			&userlimit_data.limit[i]))
+			ppm_err("%s(), create /proc/ppm/policy/%s failed\n",
+				__func__, proc_name);
 	}
 
 	if (ppm_main_register_policy(&userlimit_policy)) {
