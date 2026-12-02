@@ -17,7 +17,8 @@
 
 #define RT_PD_MANAGER_VERSION	"1.0.11"
 
-static bool dbg_log_en = true;
+/* debug log of every TCPC notifier event (not on 4.14); enable with the dbg_log_en parameter */
+static bool dbg_log_en;
 module_param(dbg_log_en, bool, 0644);
 #define mt_dbg(dev, fmt, ...) \
 	do { \
