@@ -198,6 +198,7 @@ struct cp_device {
 
 	int  vout_volt;
 	int  vbat_volt;
+	int  vbat_adc_volt;	/* the pump's own VBAT; vbat_volt turns into the gauge's */
 	//int  bms_vbat_mv;
 	int  vbus_volt;
 	int  ibat_curr;

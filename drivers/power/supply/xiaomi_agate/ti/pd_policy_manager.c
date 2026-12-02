@@ -666,6 +666,7 @@ static void usbpd_pm_update_cp_status(struct usbpd_pm *pdpm)
 
 	charger_dev_get_chg_mode(pdpm->ch3_dev, &pdpm->cp.sc8551_charge_mode);
 	charger_dev_get_vbat(pdpm->ch3_dev, &pdpm->cp.vbat_volt);
+	pdpm->cp.vbat_adc_volt = pdpm->cp.vbat_volt;
 	pr_debug("%s pdpm->cp.vbat_volt is %d.\n", __func__, pdpm->cp.vbat_volt);
 	charger_dev_get_ibat(pdpm->ch3_dev, &pdpm->cp.ibat_curr);
 	charger_dev_get_vbus(pdpm->ch3_dev, &pdpm->cp.vbus_volt);
@@ -1070,6 +1071,8 @@ static void usbpd_update_pps_status(struct usbpd_pm *pdpm)
 	}
 }
 
+#define FC2_NEAR_LMT_STEP_SAMPLES	4
+#define FC2_VBAT_ADC_GUARD_MV		30
 #define TAPER_TIMEOUT	(10000 / PM_WORK_RUN_QUICK_INTERVAL)
 #define IBUS_CHANGE_TIMEOUT  (1000 / PM_WORK_RUN_QUICK_INTERVAL)
 static int usbpd_pm_fc2_charge_algo(struct usbpd_pm *pdpm)
@@ -1090,9 +1093,11 @@ static int usbpd_pm_fc2_charge_algo(struct usbpd_pm *pdpm)
 	int batt_soc = 0;
 	bool is_fastcharge_mode = false;
 	static int ibatt_count;
+	static int near_lmt_samples;
 	static int ibat_now_ma_before;
 	static int curr_fcc_limit, curr_ibus_limit;
 	int taper_hys_mv = 0;
+	int vbat_guard;
 	static int ibus_limit;
 
 	if (!is_psy_voter_available(pdpm))
@@ -1179,6 +1184,19 @@ static int usbpd_pm_fc2_charge_algo(struct usbpd_pm *pdpm)
 	}
 	pr_info("step_ibat:%d, ibatt_count = %d, ibatt_count_index = %d\n",
 			step_ibat, ibatt_count, pdpm->ibatt_count_index);
+
+	/*
+	 * cp.vbat_volt is the gauge voltage too (cp_update_bms_ibat_vbat),
+	 * sampled once a second like the current, and arrives about a second
+	 * late. 4.14 still stepped the voltage loop down on every 100-340 ms
+	 * loop, so one stale reading over the limit lowered VBUS for a second
+	 * after the correction, the next one fell under the window and the x5
+	 * step of the current loop overshot again: 6.0-7.9 A every 6.5 s at
+	 * 70%. Step down only on a fresh sample, as the current loop does. The
+	 * VBAT regulation, alarm and IBUS loops still act on every loop.
+	 */
+	if (step_vbat < 0 && ibatt_count)
+		step_vbat = 0;
 
 	/* bus current loop*/
 	ibus_total = pdpm->cp.ibus_curr;
@@ -1279,7 +1297,17 @@ static int usbpd_pm_fc2_charge_algo(struct usbpd_pm *pdpm)
 
 	steps = min(sw_ctrl_steps, hw_ctrl_steps);
 
-	if ((pdpm->cp.ibat_curr > 0 && ibus_total > 0 && steps > 0) || (effective_fcc_val == 0)) {
+	/*
+	 * The x5 and x2 steps raise VBUS 100 and 40 mV on a gauge voltage that
+	 * is a second late. Within TAPER_VOL_HYS of the limit one such step moves
+	 * VBAT by 20-30 mV, more than the 10 mV voltage window: at 74% the ramp
+	 * went to 4525 mV, 45 mV over the limit, and took 12 s to come back.
+	 * Near the limit raise VBUS one step at a time, as the window allows.
+	 */
+	vbat_guard = max(pdpm->cp.vbat_volt, pdpm->cp.vbat_adc_volt);
+	if ((pdpm->cp.ibat_curr > 0 && ibus_total > 0 && steps > 0
+	     && vbat_guard < pm_config.bat_volt_lp_lmt - TAPER_VOL_HYS)
+	    || (effective_fcc_val == 0)) {
 		fcc_ibatt_diff = (pdpm->cp.ibat_curr > curr_fcc_limit) ? (pdpm->cp.ibat_curr - curr_fcc_limit) : (curr_fcc_limit - pdpm->cp.ibat_curr);
 		icl_ibus_diff = (ibus_total > curr_ibus_limit) ? (ibus_total - curr_ibus_limit) : (curr_ibus_limit - ibus_total);
 		if (fcc_ibatt_diff > 1000 && icl_ibus_diff > 500)
@@ -1287,6 +1315,37 @@ static int usbpd_pm_fc2_charge_algo(struct usbpd_pm *pdpm)
 		else if (fcc_ibatt_diff > 500 && fcc_ibatt_diff <= 1000 && icl_ibus_diff <= 500 && icl_ibus_diff > 250)
 			steps = steps * 2;
 	}
+
+	/*
+	 * For its first 15-20 s at a new current the battery takes more than it
+	 * can hold: its voltage keeps rising as it settles. Ramped up one step
+	 * a second, the current reached the limit before that and had to come
+	 * back down on the settled voltage, 25.6 W to 21.3 W in 20 s at 77%.
+	 * Near the limit raise VBUS one step per FC2_NEAR_LMT_STEP_SAMPLES gauge
+	 * samples, so the battery settles during the ramp and the current stops
+	 * where it can stay. Steps down are not delayed.
+	 */
+	if (vbat_guard >= pm_config.bat_volt_lp_lmt - TAPER_VOL_HYS) {
+		if (steps > 0) {
+			if (++near_lmt_samples < FC2_NEAR_LMT_STEP_SAMPLES)
+				steps = 0;
+			else
+				near_lmt_samples = 0;
+		}
+	} else {
+		near_lmt_samples = 0;
+	}
+
+	/*
+	 * The gauge voltage above is up to two seconds old; the pump measures
+	 * VBAT on every loop. Near the limit decide on the higher of the two
+	 * (above), and once the pump's own reading is FC2_VBAT_ADC_GUARD_MV over
+	 * the limit step down at once, whatever the gauge says. A start 600 mV
+	 * high, with the gauge still at 4233 mV, took the pump's VBAT to 4535 mV
+	 * and its VBAT_OV protection cut 3.5 A off under load.
+	 */
+	if (pdpm->cp.vbat_adc_volt > pm_config.bat_volt_lp_lmt + FC2_VBAT_ADC_GUARD_MV)
+		steps = min(steps, -pm_config.fc2_steps);
 
 	pr_info("steps: %d, sw_ctrl_steps:%d, hw_ctrl_steps:%d\n", steps, sw_ctrl_steps, hw_ctrl_steps);
 
