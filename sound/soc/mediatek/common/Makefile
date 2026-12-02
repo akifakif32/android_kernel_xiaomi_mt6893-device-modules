@@ -22,6 +22,10 @@ endif
 snd-soc-mtk-common-$(CONFIG_SND_SOC_MTK_SRAM) += mtk-sram-manager.o
 snd-soc-mtk-common-$(CONFIG_SND_SOC_MTK_SMART_PHONE) += mtk-sp-pcm-ops.o mtk-afe-debug.o
 
+# BT SCO (CVSD/mSBC) path, as BUILD.bazel "mtk-btcvsd" (4.14 agate: SND_SOC_MTK_BTCVSD=y). The machine
+# driver has a BTCVSD link whose platform is this driver, so the sound card waits for it.
+obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MTK_BTCVSD) += mtk-btcvsd.o
+
 # functions for external modules
 obj-$(CONFIG_SND_SOC_MTK_SMART_PHONE) += mtk-afe-external.o
 
