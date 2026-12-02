@@ -25,6 +25,8 @@ struct mtk_spk_i2c_ctrl {
 #define MTK_SPK_GOODIX_TFA98XX_STR "MTK_SPK_GOODIX_TFAXXXX"
 #define MTK_SPK_AKM_AK7709_STR "MTK_SPK_AKM_AK7709"
 #define MTK_SPK_FOURSEMI_FS16XX_STR "MTK_SPK_FOURSEMI_FS16XX"
+/* Xiaomi agate: two Cirrus CS35L41 (4.14 Xiaomi tree used the same text) */
+#define MTK_SPK_CS_CS35L41_STR "MTK_SPK_CS_CS35L41"
 
 #define MTK_SPK_I2S_0_STR "MTK_SPK_I2S_0"
 #define MTK_SPK_I2S_1_STR "MTK_SPK_I2S_1"
@@ -66,6 +68,11 @@ enum mtk_spk_type {
 	MTK_SPK_AWINIC_AW883XX,
 	MTK_SPK_AKM_AK7709,
 	MTK_SPK_FOURSEMI_FS16XX,
+	/*
+	 * Appended so the MTK numbers stay as they are. 4.14 had it at 5 (after RT5512), but the vendor audio HAL
+	 * only compares the type with RT5509 (factory calibration), so the value itself does not matter.
+	 */
+	MTK_SPK_CS_CS35L41,
 	MTK_SPK_TYPE_NUM
 };
 
