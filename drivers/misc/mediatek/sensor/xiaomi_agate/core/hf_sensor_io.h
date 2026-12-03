@@ -15,6 +15,14 @@
 #define _HF_SENSOR_IO_H_
 
 #include <linux/ioctl.h>
+#include <linux/stddef.h>
+
+/*
+ * GKI builds with -fstrict-flex-arrays=3 and UBSAN array bounds (trap): a 4.14
+ * GNU zero-length array [0] has bound 0 there and any index traps. They are
+ * flexible arrays: [] at the end of a struct, DECLARE_FLEX_ARRAY in a union
+ * (same layout).
+ */
 #include <linux/types.h>
 
 enum {
@@ -67,7 +75,7 @@ struct hf_manager_event {
 	uint8_t padding[1];
 	union {
 		int32_t word[16];
-		int8_t byte[0];
+		DECLARE_FLEX_ARRAY(int8_t, byte);
 	};
 } __packed __aligned(4);
 
@@ -92,7 +100,7 @@ struct custom_cmd {
 	union {
 		int32_t data[15];
 		int32_t word[15];
-		int8_t byte[0];
+		DECLARE_FLEX_ARRAY(int8_t, byte);
 	};
 } __packed __aligned(4);
 

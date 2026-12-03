@@ -15,6 +15,14 @@
 #define SCP_SENSOR_HUB_H
 
 #include <linux/ioctl.h>
+#include <linux/stddef.h>
+
+/*
+ * GKI builds with -fstrict-flex-arrays=3 and UBSAN array bounds (trap): a 4.14
+ * GNU zero-length array [0] has bound 0 there and any index traps. They are
+ * flexible arrays: [] at the end of a struct, DECLARE_FLEX_ARRAY in a union
+ * (same layout).
+ */
 
 #define EVT_NO_SENSOR_CONFIG_EVENT 0x00000300
 #define SENSOR_RATE_ONCHANGE       0xFFFFFF01UL
@@ -270,7 +278,7 @@ struct sensor_fifo {
 	uint32_t wp;
 	uint32_t fifo_size;
 	uint32_t reserve;
-	struct data_unit_t data[0];
+	struct data_unit_t data[];
 };
 
 struct als_cali_fifo {
@@ -329,9 +337,9 @@ struct SCP_SENSOR_HUB_GET_DATA_RSP {
 	uint8_t reserve[1];
 	/* struct data_unit_t data_t; */
 	union {
-		int8_t int8_Data[0];
-		int16_t int16_Data[0];
-		int32_t int32_Data[0];
+		DECLARE_FLEX_ARRAY(int8_t, int8_Data);
+		DECLARE_FLEX_ARRAY(int16_t, int16_Data);
+		DECLARE_FLEX_ARRAY(int32_t, int32_Data);
 	} data;
 };
 
@@ -384,7 +392,7 @@ struct SCP_SENSOR_HUB_CUST {
 
 struct SCP_SENSOR_HUB_SET_CUST {
 	enum CUST_ACTION action;
-	int32_t data[0];
+	int32_t data[];
 };
 
 struct SCP_SENSOR_HUB_SET_TRACE {
@@ -405,11 +413,11 @@ struct SCP_SENSOR_HUB_SET_FACTORY {
 struct SCP_SENSOR_HUB_SET_CALI {
 	enum CUST_ACTION action;
 	union {
-		int8_t int8_data[0];
-		uint8_t uint8_data[0];
-		int16_t int16_data[0];
-		uint16_t uint16_data[0];
-		int32_t int32_data[0];
+		DECLARE_FLEX_ARRAY(int8_t, int8_data);
+		DECLARE_FLEX_ARRAY(uint8_t, uint8_data);
+		DECLARE_FLEX_ARRAY(int16_t, int16_data);
+		DECLARE_FLEX_ARRAY(uint16_t, uint16_data);
+		DECLARE_FLEX_ARRAY(int32_t, int32_data);
 		uint32_t uint32_data[SCP_SENSOR_HUB_AXES_NUM];
 	};
 };
@@ -434,11 +442,11 @@ struct SCP_SENSOR_HUB_SETPS_THRESHOLD {
 struct SCP_SENSOR_HUB_GET_RAW_DATA {
 	enum CUST_ACTION action;
 	union {
-		int8_t int8_data[0];
-		uint8_t uint8_data[0];
-		int16_t int16_data[0];
-		uint16_t uint16_data[0];
-		int32_t int32_data[0];
+		DECLARE_FLEX_ARRAY(int8_t, int8_data);
+		DECLARE_FLEX_ARRAY(uint8_t, uint8_data);
+		DECLARE_FLEX_ARRAY(int16_t, int16_data);
+		DECLARE_FLEX_ARRAY(uint16_t, uint16_data);
+		DECLARE_FLEX_ARRAY(int32_t, int32_data);
 		uint32_t uint32_data[SCP_SENSOR_HUB_AXES_NUM];
 	};
 };
@@ -457,7 +465,7 @@ struct sensorInfo_t {
 struct scp_sensor_hub_get_sensor_info {
 	enum CUST_ACTION action;
 	union {
-		int32_t int32_data[0];
+		DECLARE_FLEX_ARRAY(int32_t, int32_data);
 		struct sensorInfo_t sensorInfo;
 	};
 };
@@ -507,9 +515,9 @@ struct SCP_SENSOR_HUB_NOTIFY_RSP {
 	uint8_t event;
 	uint8_t reserve[1];
 	union {
-		int8_t		int8_Data[0];
-		int16_t		int16_Data[0];
-		int32_t		int32_Data[0];
+		DECLARE_FLEX_ARRAY(int8_t, int8_Data);
+		DECLARE_FLEX_ARRAY(int16_t, int16_Data);
+		DECLARE_FLEX_ARRAY(int32_t, int32_Data);
 		struct {
 			uint32_t	currWp;
 			uint64_t	scp_timestamp;
