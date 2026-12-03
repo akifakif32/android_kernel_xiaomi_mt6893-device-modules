@@ -13,5 +13,6 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mcupm/include
 
 obj-$(CONFIG_MTK_LPM_LEGACY) += mtk-lpm-plat-v1-legacy.o
 mtk-lpm-plat-v1-legacy-y += lpm_plat_apmcu.o
+mtk-lpm-plat-v1-legacy-y += lpm_plat_apmcu_mbox.o
 mtk-lpm-plat-v1-legacy-y += lpm_plat.o
 mtk-lpm-plat-v1-legacy-y += suspend_v1/lpm_plat_suspend.o

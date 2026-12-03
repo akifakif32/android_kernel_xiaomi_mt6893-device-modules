@@ -17,12 +17,15 @@
 
 #include <lpm_plat_apmcu.h>
 #include <lpm_module.h>
+#include <k6893/mtk_lp_plat_apmcu_mbox.h>
 
 
 void __iomem *cpu_pm_mcusys_base;
 void __iomem *cpu_pm_syssram_base;
 
 #define plat_node_ready()       (cpu_pm_mcusys_base && cpu_pm_syssram_base)
+
+#define BOOT_TIME_LIMIT         60
 
 /* qos */
 static struct pm_qos_request lpm_plat_qos_req;
@@ -240,6 +243,61 @@ static inline void get_monotonic_boottime(struct timespec64 *ts)
 	*ts = ktime_to_timespec64(ktime_get_boottime());
 }
 
+/*
+ * 6.12 adaptation: port of 4.14 mtk_lp_plat_wait_depd_condition().
+ * The 4.14 kernel (same MCUPM firmware) hands the power-control settings to
+ * MCUPM through mailbox 3 and tells it AP is ready, and only then allows CPU
+ * off (cpu_latency_qos 2 -> default) and hooks CPU hotplug. 6.12 did none of
+ * the mailbox part and allowed cpu-off immediately; the QoS block/allow
+ * logic itself (lpm_cpu_off_block/allow) is the same as in 4.14.
+ */
+static int lpm_plat_wait_depd_condition(void *arg)
+{
+	struct timespec64 uptime;
+	bool mcupm_rdy = false;
+	bool boot_time_pass = false;
+
+	pr_info("[agate-lpm] wait thread start, TASK_STA=%d\n",
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_TASK_STA));
+
+	mtk_wait_mbox_init_done();
+	pr_info("[agate-lpm] after init_done: PWR_CTRL_EN(4)=0x%x BUCK_MODE(6)=%d ARMPLL_MODE(7)=%d TASK_STA(8)=%d\n",
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_PWR_CTRL_EN),
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_BUCK_MODE),
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_ARMPLL_MODE),
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_TASK_STA));
+
+	mtk_notify_subsys_ap_ready();
+	pr_info("[agate-lpm] AP_READY(0)=%d\n",
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_AP_READY));
+
+	do {
+		msleep(1000);
+
+		if (!mcupm_rdy && mtk_mcupm_is_ready())
+			mcupm_rdy = true;
+
+		if (!boot_time_pass) {
+			get_monotonic_boottime(&uptime);
+
+			if ((unsigned int)uptime.tv_sec > BOOT_TIME_LIMIT)
+				boot_time_pass = true;
+		}
+
+	} while (!(mcupm_rdy && boot_time_pass));
+
+	get_monotonic_boottime(&uptime);
+	pr_info("[agate-lpm] MCUPM ready: TASK_STA=%d uptime=%llds\n",
+		mtk_mcupm_mbox_peek(APMCU_MCUPM_MBOX_TASK_STA),
+		(long long)uptime.tv_sec);
+
+	lpm_cpu_off_allow();
+	lpm_plat_cpuhp_init();
+	pr_info("[agate-lpm] cpu off allowed\n");
+
+	return 0;
+}
+
 static void __init lpm_plat_pwr_dev_init(void)
 {
 	struct lpm_device *dev;
@@ -326,6 +384,8 @@ static int __init lpm_plat_mcusys_ctrl_init(void)
 
 int __init lpm_plat_apmcu_init(void)
 {
+	struct task_struct *task;
+
 	if (!plat_node_ready()) {
 		lpm_plat_qos_uninit();
 		return 0;
@@ -334,8 +394,12 @@ int __init lpm_plat_apmcu_init(void)
 	lpm_plat_bootmode_check_init();
 	lpm_plat_pwr_dev_init();
 
-	lpm_cpu_off_allow();
-	lpm_plat_cpuhp_init();
+	/* cpu-off stays blocked until the wait thread has finished the handshake */
+	task = kthread_run(lpm_plat_wait_depd_condition, NULL,
+			   "lpm_plat_wait_rdy");
+	if (IS_ERR(task))
+		pr_notice("Create thread fail @ %s()\n", __func__);
+
 	return 0;
 }
 

@@ -7,6 +7,8 @@
 #ifndef __MTK_LP_PLAT_APMCU_MBOX_H__
 #define __MTK_LP_PLAT_APMCU_MBOX_H__
 
+#include <linux/types.h>
+
 enum {
 	MBOX_SSPM,
 	MBOX_MCUPM,
@@ -100,6 +102,9 @@ void mtk_set_preferred_cpu_wakeup(int cpu);
 int mtk_get_preferred_cpu_wakeup(void);
 
 bool mtk_mcupm_is_ready(void);
+
+/* 6.12 addition (not in 4.14): raw MCUPM mbox 3 slot read for the agate debug prints */
+int mtk_mcupm_mbox_peek(int slot);
 
 void mtk_wait_mbox_init_done(void);
 void mtk_notify_subsys_ap_ready(void);

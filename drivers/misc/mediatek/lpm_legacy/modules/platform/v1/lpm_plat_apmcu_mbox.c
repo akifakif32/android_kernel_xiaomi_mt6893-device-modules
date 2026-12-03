@@ -5,15 +5,19 @@
 
 #include <linux/workqueue.h>
 #include <linux/delay.h>
+#include <linux/cpumask.h>
+#include <linux/module.h>
 
-#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
-#include <sspm_helper.h>
-#include <sspm_mbox.h>
-#endif
-
-#include <mtk_lp_plat_apmcu_mbox.h>
-#ifdef CONFIG_MTK_TINYSYS_MCUPM_SUPPORT
-#include "mcupm_driver.h"
+/*
+ * 6.12 adaptation: the 4.14 SSPM mailbox write is commented out even in 4.14
+ * (see apmcu_sspm_mailbox_write), so no SSPM header is included here.
+ * CONFIG_MTK_TINYSYS_MCUPM_SUPPORT is =m in this tree, hence IS_ENABLED().
+ * mcupm/include/mcupm_driver.h would shadow the name, so use the v1/ one that
+ * declares mcupm_mbox_read/write.
+ */
+#include <k6893/mtk_lp_plat_apmcu_mbox.h>
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_MCUPM_SUPPORT)
+#include <v1/mcupm_driver.h>
 #endif
 
 struct mbox_ops {
@@ -23,31 +27,34 @@ struct mbox_ops {
 
 static void apmcu_sspm_mailbox_write(int id, int *buf, unsigned int len)
 {
-#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
-//	if (is_sspm_ready())
-//		sspm_mbox_write(APMCU_SSPM_MBOX_ID, id, (void *)buf, len);
-#endif
+	/* no-op, as in 4.14 (the sspm_mbox_write call is commented out there) */
 }
 
 static void apmcu_sspm_mailbox_read(int id, int *buf, unsigned int len)
 {
-#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
-//	if (is_sspm_ready())
-//		sspm_mbox_read(APMCU_SSPM_MBOX_ID, id, (void *)&buf, len);
-#endif
+	/* no-op, as in 4.14 */
 }
 
 static void apmcu_mcupm_mailbox_write(int id, int *buf, unsigned int len)
 {
-#ifdef CONFIG_MTK_TINYSYS_MCUPM_SUPPORT
-	mcupm_mbox_write(APMCU_MCUPM_MBOX_ID, id, (void *)buf, len);
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_MCUPM_SUPPORT)
+	int ret = mcupm_mbox_write(APMCU_MCUPM_MBOX_ID, id, (void *)buf, len);
+
+	/* 6.12 debug: 4.14 ignored the return value, so a busy pin was silent */
+	if (ret)
+		pr_info("[agate-lpm] mcupm_mbox_write slot %d failed: %d\n",
+			id, ret);
 #endif
 }
 
 static void apmcu_mcupm_mailbox_read(int id, int *buf, unsigned int len)
 {
-#ifdef CONFIG_MTK_TINYSYS_MCUPM_SUPPORT
-	mcupm_mbox_read(APMCU_MCUPM_MBOX_ID, id, (void *)buf, len);
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_MCUPM_SUPPORT)
+	int ret = mcupm_mbox_read(APMCU_MCUPM_MBOX_ID, id, (void *)buf, len);
+
+	if (ret)
+		pr_info("[agate-lpm] mcupm_mbox_read slot %d failed: %d\n",
+			id, ret);
 #endif
 }
 
@@ -144,6 +151,15 @@ int mtk_get_preferred_cpu_wakeup(void)
 	return cpu;
 }
 
+int mtk_mcupm_mbox_peek(int slot)
+{
+	int val = -1;
+
+	mbox[MBOX_MCUPM].read(slot, &val, 1);
+
+	return val;
+}
+
 bool mtk_mcupm_is_ready(void)
 {
 	int sta = MCUPM_TASK_INIT_FINISH;
@@ -153,15 +169,34 @@ bool mtk_mcupm_is_ready(void)
 	return sta == MCUPM_TASK_WAIT || sta == MCUPM_TASK_INIT_FINISH;
 }
 
+#define MCUPM_INIT_WAIT_SEC	60
+
 void mtk_wait_mbox_init_done(void)
 {
 	int sta = MCUPM_TASK_INIT;
+	int waited;
 
-	while (1) {
+	/*
+	 * 6.12 adaptation: 4.14 polled forever; here the wait is bounded and
+	 * TASK_STA is printed every second, because this code may run from a
+	 * module that is loaded by hand long after boot (MCUPM then never
+	 * shows INIT again). On timeout the slot setup below is skipped
+	 * since the firmware never signalled INIT.
+	 */
+	for (waited = 0; ; waited++) {
 		mbox[MBOX_MCUPM].read(APMCU_MCUPM_MBOX_TASK_STA, &sta, 1);
 
 		if (sta == MCUPM_TASK_INIT)
 			break;
+
+		pr_info("[agate-lpm] waiting MCUPM INIT: TASK_STA=%d (%d s)\n",
+			sta, waited);
+
+		if (waited >= MCUPM_INIT_WAIT_SEC) {
+			pr_err("[agate-lpm] MCUPM TASK_STA never reached INIT (last=%d), giving up\n",
+			       sta);
+			return;
+		}
 
 		msleep(1000);
 	}
@@ -171,7 +206,7 @@ void mtk_wait_mbox_init_done(void)
 
 	mtk_mcupm_pwr_ctrl_setting(
 			 MCUPM_MCUSYS_CTRL |
-#ifdef CONFIG_MTK_CM_MGR
+#if IS_ENABLED(CONFIG_MTK_CM_MGR)
 			 MCUPM_CM_CTRL |
 #endif
 			 MCUPM_BUCK_CTRL |
