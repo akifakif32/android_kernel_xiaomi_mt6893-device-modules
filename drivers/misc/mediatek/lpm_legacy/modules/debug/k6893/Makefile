@@ -10,10 +10,18 @@ ccflags-y += -I$(LPM_MODULES_FOLDER)/debug/$(MTK_LPM_CPC_VERSION)/
 ccflags-y += -I$(LPM_MODULES_FOLDER)/debug/k6893/
 ccflags-y += -I$(LPM_MODULES_FOLDER)/include/k6893/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/lpm_legacy/modules/include/mt6983/
+# The Bazel build gets these from the lpm_legacy and debug ddk_public_headers, the
+# MTK_LPM_MODE_MODULE local_define and the copts of the other mtk-lpm-dbg-*-legacy modules.
+ccflags-y += -DMTK_LPM_MODE_MODULE
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/lpm_legacy/inc
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/lpm_legacy/inc/lpm_trace_event
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/lpm_legacy/mtk_lpm_fs
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/lpm_legacy/modules/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include
 
 BUILD_LPM_DBG_MODUDLE_NAME=mtk-lpm-dbg-mt6893-legacy
 
-obj-$(CONFIG_MTK_LPM_LEGACY) += ${BUILD_LPM_DBG_MODUDLE_NAME}.o
+obj-$(CONFIG_MTK_LPM_MT6893) += ${BUILD_LPM_DBG_MODUDLE_NAME}.o
 
 #${BUILD_LPM_DBG_MODUDLE_NAME}-objs += mt6893_dbg_init_test.o
 ${BUILD_LPM_DBG_MODUDLE_NAME}-objs += mt6893_dbg_init.o
