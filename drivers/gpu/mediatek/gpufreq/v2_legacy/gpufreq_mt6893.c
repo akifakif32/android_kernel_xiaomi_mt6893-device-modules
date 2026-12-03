@@ -180,6 +180,8 @@ static struct gpufreq_platform_fp platform_fp = {
 	.get_debug_opp_info_gpu = __gpufreq_get_debug_opp_info_gpu,
 	.get_fgpu_by_idx = __gpufreq_get_fgpu_by_idx,
 	.get_pgpu_by_idx = __gpufreq_get_pgpu_by_idx,
+	/* as on the other v2_legacy platforms; gpufreq_set_limit_by_power() needs it */
+	.get_idx_by_pgpu = __gpufreq_get_idx_by_pgpu,
 	.get_idx_by_fgpu = __gpufreq_get_idx_by_fgpu,
 	.get_lkg_pgpu = __gpufreq_get_lkg_pgpu,
 	.get_dyn_pgpu = __gpufreq_get_dyn_pgpu,
