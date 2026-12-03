@@ -829,7 +829,6 @@ int elliptic_system_configuration_param_put(
 	struct soc_mixer_control *mc =
 		(struct soc_mixer_control *)kcontrol->private_value;
 	struct elliptic_system_configuration_parameter param;
-	struct timeval tv;
 
 	if (mc->reg != ELLIPTIC_SYSTEM_CONFIGURATION)
 		return -EINVAL;
@@ -952,8 +951,7 @@ int elliptic_system_configuration_param_put(
 		param.type = ESCPT_CALIBRATION_METHOD;
 		param.calibration_method =
 		elliptic_system_configuration_cache.calibration_method;
-		do_gettimeofday(&tv);
-		param.calibration_timestamp = (int32_t)tv.tv_sec;
+		param.calibration_timestamp = (int32_t)ktime_get_real_seconds();
 		break;
 	case ELLIPTIC_SYSTEM_CONFIGURATION_DEBUG_MODE:
 		elliptic_system_configuration_cache.debug_mode =
@@ -1325,14 +1323,17 @@ static const struct snd_kcontrol_new ultrasound_filter_mixer_controls[] = {
 
 
 
-unsigned int elliptic_add_platform_controls(void *platform)
+/*
+ * 4.14 added these to the AFE platform (mt6885_add_misc_control); 6.12 has
+ * no snd_soc_platform, the AFE is a component.
+ */
+unsigned int elliptic_add_component_controls(struct snd_soc_component *component)
 {
 	const unsigned int num_controls =
 		ARRAY_SIZE(ultrasound_filter_mixer_controls);
 
-	if (platform != NULL) {
-		snd_soc_add_platform_controls(
-			(struct snd_soc_platform *)platform,
+	if (component != NULL) {
+		snd_soc_add_component_controls(component,
 			ultrasound_filter_mixer_controls,
 			num_controls);
 	} else {
@@ -1341,6 +1342,7 @@ unsigned int elliptic_add_platform_controls(void *platform)
 
 	return num_controls;
 }
+EXPORT_SYMBOL_GPL(elliptic_add_component_controls);
 
 
 int elliptic_trigger_version_msg(void)

@@ -486,10 +486,10 @@ static long device_ioctl(struct file *fp, unsigned int number,
 }
 
 
-static unsigned int device_poll(struct file *file,
+static __poll_t device_poll(struct file *file,
 	struct poll_table_struct *poll_table)
 {
-	unsigned int mask;
+	__poll_t mask;
 
 	struct elliptic_device *device;
 	struct elliptic_data *elliptic_data;
@@ -501,7 +501,7 @@ static unsigned int device_poll(struct file *file,
 	poll_wait(file, &elliptic_data->fifo_isr_not_empty, poll_table);
 
 	if (!kfifo_is_empty(&elliptic_data->fifo_isr))
-		mask = POLLIN | POLLRDNORM;
+		mask = EPOLLIN | EPOLLRDNORM;
 
 	return mask;
 }
@@ -686,10 +686,13 @@ static int __init elliptic_driver_init(void)
 	}
 
 	elliptic_major = MAJOR(device_number);
-	elliptic_class = class_create(THIS_MODULE, "chardev");
+	elliptic_class = class_create("chardev");
 
-	if (elliptic_class == NULL) {
+	/* 6.12 returns an error pointer, not NULL */
+	if (IS_ERR(elliptic_class)) {
 		pr_err("[ELUS] Class creation failed");
+		err = PTR_ERR(elliptic_class);
+		elliptic_class = NULL;
 		goto fail;
 	}
 
@@ -725,12 +728,16 @@ static int __init elliptic_driver_init(void)
 	if (elliptic_data_io_initialize())
 		goto fail;
 
-	wake_source = kmalloc(sizeof(struct wakeup_source), GFP_KERNEL);
+	/*
+	 * 6.12 allocates the wakeup source itself. Failing here also undoes
+	 * the IPI handler: a module that fails init is unloaded.
+	 */
+	wake_source = wakeup_source_register(NULL, "elliptic_wake_source");
 
-	if (!wake_source)
-		return -ENOMEM;
-
-	wakeup_source_init(wake_source, "elliptic_wake_source");
+	if (!wake_source) {
+		err = -ENOMEM;
+		goto fail;
+	}
 
 #ifdef ELLIPTIC_LOAD_CALIBRATION_DATA_FROM_FILESYSTEM
 	/* Code to send calibration to engine */
@@ -750,10 +757,7 @@ fail:
 
 static void elliptic_driver_exit(void)
 {
-	if (wake_source) {
-		wakeup_source_trash(wake_source);
-		kfree(wake_source);
-	}
+	wakeup_source_unregister(wake_source);
 
 	elliptic_cleanup_sysfs();
 	elliptic_driver_cleanup(ELLIPTIC_NUM_DEVICES);

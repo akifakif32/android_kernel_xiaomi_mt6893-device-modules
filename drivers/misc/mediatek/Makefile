@@ -88,6 +88,8 @@ obj-$(CONFIG_MTK_SDA) += sda/
 #obj-$(CONFIG_MTK_MDDP_SUPPORT) += mddp/
 obj-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp/
 obj-$(CONFIG_MTK_SENSOR_SUPPORT) += sensor/
+# The Elliptic ultrasound proximity of the Xiaomi 11T (agate), as on 4.14
+obj-$(CONFIG_MTK_ULTRASND_PROXIMITY) += elliptic/
 obj-$(CONFIG_MTK_DRAM_LOG_STORE) += log_store/
 obj-$(CONFIG_MTK_PRINTK) += mtprintk/
 # obj-$(CONFIG_MTK_TASK_TURBO) += task_turbo/

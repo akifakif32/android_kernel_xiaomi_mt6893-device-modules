@@ -20,8 +20,6 @@
 //#include <string.h>
 
 #include "scp_ipi_pin.h"
-#include <audio_task_manager.h>
-#include <audio_ipi_queue.h>
 
 #include "elliptic_data_io.h"
 #include "elliptic_device.h"
@@ -45,6 +43,14 @@
 #define ELLIPTIC_SHARED_MEMORY_MSG_ID 0xFACE0000
 #define ELLIPTIC_DRAM_PAYLOAD_MAX_OFFSET ((uint16_t) 8)
 #define ELLIPTIC_SCP_IPI_RETRY_TIMES 1000
+
+/*
+ * The legacy IPI id of the Elliptic engine in the stock SCP firmware: 4,
+ * IPI_ELLIPTIC after IPI_SENSOR in the 4.14 enum ipi_id. The 6.12 enum
+ * names that slot IPI_SENSOR_INIT_START, which the 4.14 sensor hub stack
+ * of agate does not use.
+ */
+#define IPI_ELLIPTIC IPI_SENSOR_INIT_START
 
 //static elliptic_ipi_scp_to_host_message_t usnd_ipi_receive;
 static struct scp_elliptic_reserved_mem_t debug_segment;
