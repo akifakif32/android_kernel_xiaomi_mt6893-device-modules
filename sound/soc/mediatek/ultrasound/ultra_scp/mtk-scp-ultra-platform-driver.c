@@ -181,14 +181,10 @@ static int ultra_stop_memif_and_irq(struct mtk_base_scp_ultra *scp_ultra)
 		return 0;
 	}
 
-	// clear invalid irq
-	if (scp_ultra->usnd_state == SCP_ULTRA_STATE_START) {
-		ultra_ipi_send(AUDIO_TASK_USND_MSG_ID_CLR_IRQ,
-			       true,
-			       0,
-			       NULL,
-			       ULTRA_IPI_BYPASS_ACK);
-	}
+	/*
+	 * No AUDIO_TASK_USND_MSG_ID_CLR_IRQ: the stock SCP firmware of agate
+	 * (4.14) does not have it; the pending irqs are cleared below.
+	 */
 
 	// stop dl memif
 	ultra_memif_set_disable_hw_sema(afe, ultra_mem->ultra_dl_memif_id);
@@ -450,12 +446,7 @@ static int mtk_scp_ultra_clr_irq(struct mtk_base_scp_ultra *scp_ultra,
 	struct mtk_base_afe_irq *irqs_ul = &afe->irqs[irq_id_ul];
 	const struct mtk_base_irq_data *irq_data_ul = irqs_ul->irq_data;
 
-	pr_info("send USND_MSG_ID_CLR_IRQ.\n");
-	ultra_ipi_send(AUDIO_TASK_USND_MSG_ID_CLR_IRQ,
-			true,
-			0,
-			NULL,
-			ULTRA_IPI_BYPASS_ACK);
+	/* No CLR_IRQ message for the 4.14 firmware, see ultra_stop_memif_and_irq() */
 	// stop dl irq
 	ultra_irq_set_disable_hw_sema(afe,
 				irq_data_dl,
@@ -576,12 +567,13 @@ static int mtk_scp_ultra_engine_state_set(struct snd_kcontrol *kcontrol,
 	case SCP_ULTRA_STATE_START:
 		aud_wake_lock(ultra_suspend_lock);
 		pm_runtime_get_sync(afe->dev);
+		/*
+		 * 4.14 sent START whatever the DL memif state; the stock audio
+		 * HAL was written against that, so only log it here.
+		 */
 		regmap_read(afe->regmap, memif_data->enable_reg, &value);
-		if (!(value & (1 << memif_data->enable_shift))) {
-			pm_runtime_put(afe->dev);
-			aud_wake_unlock(ultra_suspend_lock);
-			return -1;
-		}
+		if (!(value & (1 << memif_data->enable_shift)))
+			pr_info("%s() START with the DL memif off\n", __func__);
 		ultra_ipi_send(AUDIO_TASK_USND_MSG_ID_START,
 			       true,
 			       0,
