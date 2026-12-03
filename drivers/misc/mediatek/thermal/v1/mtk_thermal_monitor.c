@@ -2092,7 +2092,7 @@ static int __init thermal_monitor_init(void)
 		mt6359vgpu_init();
 		mt6359tsx_init();
 		mt6359dcxo_init();
-//mtkts_btsnrpa_init();
+		mtkts_btsnrpa_init();
 		mtktsbattery_init();
 		mtkts_bts_init();
 		mtkts_btsmdpa_init();
@@ -2135,7 +2135,7 @@ static void __exit thermal_monitor_exit(void)
 	mt6359vgpu_exit();
 	mt6359tsx_exit();
 	mt6359dcxo_exit();
-//mtkts_btsnrpa_exit();
+	mtkts_btsnrpa_exit();
 	mtktsbattery_exit();
 	mtkts_bts_exit();
 	mtkts_btsmdpa_exit();

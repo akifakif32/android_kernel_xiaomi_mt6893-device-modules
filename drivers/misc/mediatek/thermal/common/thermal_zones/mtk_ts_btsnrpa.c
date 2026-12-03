@@ -24,6 +24,7 @@
 #include <linux/uidgid.h>
 #include <tmp_bts.h>
 #include <linux/slab.h>
+#include "thermal_core.h"
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 #include <linux/of.h>
 #include <linux/iio/consumer.h>
@@ -97,8 +98,12 @@ do {                                    \
 	}                                   \
 } while (0)
 
+/*
+ * pr_debug as mtkts_bts_printk: "T_btsnrpa=" at every poll over 40 C, normal
+ * while charging, came every 5 s.
+ */
 #define mtkts_btsnrpa_printk(fmt, args...) \
-pr_notice("[Thermal/TZ/BTSNRPA]" fmt, ##args)
+pr_debug("[Thermal/TZ/BTSNRPA]" fmt, ##args)
 
 
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
@@ -882,7 +887,11 @@ static bool mtk_thermal_should_bind(struct thermal_zone_device *tz,
 				   struct thermal_cooling_device *cdev,
 				   struct cooling_spec *c)
 {
-	return true;
+	/* the 4.14 .bind(): the first trip whose g_bindN names the cooler */
+	char *binds[] = { g_bind0, g_bind1, g_bind2, g_bind3, g_bind4,
+			  g_bind5, g_bind6, g_bind7, g_bind8, g_bind9 };
+
+	return mtk_thermal_zone_should_bind(tz, trip, cdev, binds, ARRAY_SIZE(binds));
 }
 
 /* bind callback functions to thermalzone */

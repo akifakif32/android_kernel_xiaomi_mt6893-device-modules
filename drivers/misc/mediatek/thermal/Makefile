@@ -211,7 +211,9 @@ thermal_monitor-y += v1/src/mtk_ts_6359tsx.o
 thermal_monitor-y += v1/src/mtk_ts_6359dcxo.o
 thermal_monitor-y += v1/mtk_thermal_monitor.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_imgsensor.o
-#thermal_monitor-y += common/thermal_zones/mtk_ts_btsnrpa.o
+# mtktsbtsnrpa on board thermistor 3 (auxadc 2), built for mt6885/mt6893 on
+# 4.14 and listed as a power amplifier sensor by the vendor thermal HAL.
+thermal_monitor-y += common/thermal_zones/mtk_ts_btsnrpa.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_dctm.o
 thermal_monitor-y += common/coolers/mtk_cooler_bcct_v1.o
 ifeq ($(CONFIG_MTK_THERMAL_PA_VIA_ATCMD),y)
