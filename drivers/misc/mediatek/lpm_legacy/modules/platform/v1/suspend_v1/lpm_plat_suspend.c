@@ -423,7 +423,8 @@ static int lpm_init_spm_irq(void)
 
 	/* tell ATF spm driver that spm irq pending number */
 	spm_irq_number = virq_to_hwirq(irq);
-	ret = lpm_smc_spm(MT_SPM_SMC_UID_SET_PENDING_IRQ_INIT,
+	/* legacy_atf (lpm_plat.c): the 4.14-era ATF has no such SPM uid, 4.14 never sent it */
+	ret = legacy_atf ? 0 : lpm_smc_spm(MT_SPM_SMC_UID_SET_PENDING_IRQ_INIT,
 		 MT_LPM_SMC_ACT_SET, spm_irq_number, 0);
 	if (ret) {
 		pr_info("[name:spm&][SPM] failed to nofity ATF spm irq, ret = %d\n", ret);

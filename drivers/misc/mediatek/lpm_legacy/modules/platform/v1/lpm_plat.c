@@ -16,6 +16,16 @@
 static unsigned int lpm_pwr_state;
 
 /*
+ * 4.14-era ATF on agate (the firmware on the phone): CPU_PM uid 5 is
+ * MBOX_INFO there, so the VALIDATE_PWR_STATE_CTRL SMC would hit the wrong
+ * handler, and the SPM uid SET_PENDING_IRQ_INIT does not exist at all.
+ * 4.14 never made either call, so skip both unless legacy_atf=0.
+ */
+bool legacy_atf = true;
+module_param(legacy_atf, bool, 0644);
+MODULE_PARM_DESC(legacy_atf, "Skip the SMCs the 4.14-era ATF does not know (default: true)");
+
+/*
  * Please make sure the race condition protection upfront
  * when calling mtk_lp_plat_do_mcusys_prepare_pdn()
  */
@@ -66,10 +76,12 @@ static int __init lpm_late_initcall(void)
 	lpm_plat_apmcu_init();
 	lpm_model_suspend_init();
 
-	cpuidle_pause_and_lock();
-	lpm_smc_cpu_pm(VALIDATE_PWR_STATE_CTRL, MT_LPM_SMC_ACT_SET,
-				PSCI_E_SUCCESS, 0);
-	cpuidle_resume_and_unlock();
+	if (!legacy_atf) {
+		cpuidle_pause_and_lock();
+		lpm_smc_cpu_pm(VALIDATE_PWR_STATE_CTRL, MT_LPM_SMC_ACT_SET,
+					PSCI_E_SUCCESS, 0);
+		cpuidle_resume_and_unlock();
+	}
 
 	return 0;
 }

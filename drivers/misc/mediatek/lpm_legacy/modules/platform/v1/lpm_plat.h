@@ -10,6 +10,8 @@
 #include <lpm_type.h>
 #include "lpm_plat_comm.h"
 
+extern bool legacy_atf;
+
 int lpm_do_mcusys_prepare_pdn(unsigned int status,
 					   unsigned int *resource_req);
 int lpm_do_mcusys_prepare_on(void);
