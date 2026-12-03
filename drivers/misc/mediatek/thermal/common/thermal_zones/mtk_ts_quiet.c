@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -32,18 +24,19 @@
 #include <linux/uidgid.h>
 #include <tmp_bts.h>
 #include <linux/slab.h>
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#include <linux/of_fdt.h>   /*of_dt API*/
+#include <linux/of_platform.h>  /*of_find_node_by_name*/
+#include "thermal_core.h"
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 #include <linux/of.h>
 #include <linux/iio/consumer.h>
 #include <linux/iio/iio.h>
 #endif
-#include <linux/of_fdt.h>   /*of_dt API*/
-#include <linux/of_platform.h>  /*of_find_node_by_name*/
 /*=============================================================
  *Weak functions
  *=============================================================
  */
-#if !defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if !IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 int __attribute__ ((weak))
 IMM_IsAdcInitReady(void)
 {
@@ -62,7 +55,7 @@ IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata)
  */
 static kuid_t uid = KUIDT_INIT(0);
 static kgid_t gid = KGIDT_INIT(1000);
-static DEFINE_SEMAPHORE(sem_mutex);
+static DEFINE_SEMAPHORE(sem_mutex, 1);
 
 static unsigned int interval = 1;	/* seconds, 0 : no auto polling */
 static int trip_temp[10] = { 120000, 110000, 100000, 90000, 80000,
@@ -72,6 +65,7 @@ static struct thermal_zone_device *thz_dev;
 static int mtkts_btsquiet_debug_log;
 static int kernelmode;
 static int g_THERMAL_TRIP[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static struct thermal_trip trips[10];
 
 static int num_trip;
 static char g_bind0[20] = {"mtk-cl-shutdown03"};
@@ -106,12 +100,16 @@ do {                                    \
 	}                                   \
 } while (0)
 
+/*
+ * pr_debug as mtkts_bts_printk: "T_btsquiet=" at every poll over 40 C, normal
+ * while charging, came every 5 s.
+ */
 #define mtkts_btsquiet_printk(fmt, args...) \
-pr_notice("[Thermal/TZ/BTSQUIET]" fmt, ##args)
+pr_debug("[Thermal/TZ/BTSQUIET]" fmt, ##args)
 
 
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
-struct iio_channel *thermistor_ch4;
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
+static struct iio_channel *thermistor_ch4;
 static int g_ADC_channel;
 #endif
 
@@ -267,28 +265,6 @@ static struct BTSQUIET_TEMPERATURE BTSQUIET_Temperature_Table3[] = {
 	{60, 2970}		/* FIX_ME */
 };
 
-#if 0
-/* AP_NTC_10 */
-static struct BTSQUIET_TEMPERATURE BTSQUIET_Temperature_Table4[] = {
-	{-20, 68237},
-	{-15, 53650},
-	{-10, 42506},
-	{-5, 33892},
-	{0, 27219},
-	{5, 22021},
-	{10, 17926},
-	{15, 14674},
-	{20, 12081},
-	{25, 10000},
-	{30, 8315},
-	{35, 6948},
-	{40, 5834},
-	{45, 4917},
-	{50, 4161},
-	{55, 3535},
-	{60, 3014}
-};
-#else
 /* AP_NTC_10(TSM0A103F34D1RZ) */
 static struct BTSQUIET_TEMPERATURE BTSQUIET_Temperature_Table4[] = {
 	{-40, 188500},
@@ -326,7 +302,6 @@ static struct BTSQUIET_TEMPERATURE BTSQUIET_Temperature_Table4[] = {
 	{120, 599},
 	{125, 534}
 };
-#endif
 
 /* AP_NTC_47 */
 static struct BTSQUIET_TEMPERATURE BTSQUIET_Temperature_Table5[] = {
@@ -557,27 +532,6 @@ static __s32 mtkts_btsquiet_thermistor_conver_temp(__s32 Res)
 #endif
 	}
 
-#if 0
-	mtkts_btsquiet_dprintk(
-			"%s() : TAP_Value = %d\n", __func__,
-			TAP_Value);
-	mtkts_btsquiet_dprintk(
-			"%s() : Res = %d\n", __func__,
-			Res);
-	mtkts_btsquiet_dprintk(
-			"%s() : RES1 = %d\n", __func__,
-			RES1);
-	mtkts_btsquiet_dprintk(
-			"%s() : RES2 = %d\n", __func__,
-			RES2);
-	mtkts_btsquiet_dprintk(
-			"%s() : TMP1 = %d\n", __func__,
-			TMP1);
-	mtkts_btsquiet_dprintk(
-			"%s() : TMP2 = %d\n", __func__,
-			TMP2);
-#endif
-
 	return TAP_Value;
 }
 
@@ -624,7 +578,7 @@ static __s32 mtk_ts_btsquiet_volt_to_temp(__u32 dwVolt)
 
 static int get_hw_btsquiet_temp(void)
 {
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 	int val = 0;
 	int ret = 0, output;
 #else
@@ -633,7 +587,11 @@ static int get_hw_btsquiet_temp(void)
 	static int valid_temp;
 #endif
 
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
+	if (IS_ERR_OR_NULL(thermistor_ch4)) {
+		mtkts_btsquiet_printk("invalid thermistor_ch4:0x%p\n", thermistor_ch4);
+		return ret;
+	}
 	ret = iio_read_channel_processed(thermistor_ch4, &val);
 	mtkts_btsquiet_dprintk("%s val=%d\n", __func__, val);
 
@@ -642,8 +600,7 @@ static int get_hw_btsquiet_temp(void)
 		return ret;
 	}
 
-	/*val * 1500 / 4096*/
-	ret = (val * 1500) >> 12;
+	ret = val;
 #else
 
 #if defined(APPLY_AUXADC_CALI_DATA)
@@ -709,7 +666,7 @@ static int get_hw_btsquiet_temp(void)
 #else
 	ret = ret * 1500 / 4096;
 #endif
-#endif /*CONFIG_MEDIATEK_MT6577_AUXADC*/
+#endif /*CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC*/
 
 	/* ret = ret*1800/4096;//82's ADC power */
 	mtkts_btsquiet_dprintk("APtery output mV = %d\n", ret);
@@ -775,148 +732,129 @@ static int mtkts_btsquiet_get_temp(struct thermal_zone_device *thermal, int *t)
 		mtkts_btsquiet_dprintk("T=%d\n", (int)*t);
 
 	if ((int)*t >= polling_trip_temp1)
-		thermal->polling_delay = interval * 1000;
+		thermal->polling_delay_jiffies = interval * 1000;
 	else if ((int)*t < polling_trip_temp2)
-		thermal->polling_delay = interval * polling_factor2;
+		thermal->polling_delay_jiffies = interval * polling_factor2;
 	else
-		thermal->polling_delay = interval * polling_factor1;
+		thermal->polling_delay_jiffies = interval * polling_factor1;
 
 	return 0;
 }
 
-static int mtkts_btsquiet_bind(struct thermal_zone_device *thermal,
-			      struct thermal_cooling_device *cdev)
-{
-	int table_val = 0;
+// static int mtkts_btsquiet_bind(struct thermal_zone_device *thermal,
+// 			      struct thermal_cooling_device *cdev)
+// {
+// 	int table_val = 0;
 
-	if (!strcmp(cdev->type, g_bind0)) {
-		table_val = 0;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind1)) {
-		table_val = 1;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind2)) {
-		table_val = 2;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind3)) {
-		table_val = 3;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind4)) {
-		table_val = 4;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind5)) {
-		table_val = 5;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind6)) {
-		table_val = 6;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind7)) {
-		table_val = 7;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind8)) {
-		table_val = 8;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else if (!strcmp(cdev->type, g_bind9)) {
-		table_val = 9;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
-	} else {
-		return 0;
-	}
+// 	if (!strcmp(cdev->type, g_bind0)) {
+// 		table_val = 0;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind1)) {
+// 		table_val = 1;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind2)) {
+// 		table_val = 2;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind3)) {
+// 		table_val = 3;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind4)) {
+// 		table_val = 4;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind5)) {
+// 		table_val = 5;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind6)) {
+// 		table_val = 6;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind7)) {
+// 		table_val = 7;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind8)) {
+// 		table_val = 8;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind9)) {
+// 		table_val = 9;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__, cdev->type);
+// 	} else {
+// 		return 0;
+// 	}
 
-	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
-		mtkts_btsquiet_dprintk(
-			"[%s] error binding cooling dev\n", __func__);
-		return -EINVAL;
-	}
+// 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
+// 		mtkts_btsquiet_dprintk(
+// 			"[%s] error binding cooling dev\n", __func__);
+// 		return -EINVAL;
+// 	}
 
-	mtkts_btsquiet_dprintk("[%s] binding OK, %d\n", __func__,
-								table_val);
-	return 0;
-}
+// 	mtkts_btsquiet_dprintk("[%s] binding OK, %d\n", __func__,
+// 								table_val);
+// 	return 0;
+// }
 
-static int mtkts_btsquiet_unbind(struct thermal_zone_device *thermal,
-				struct thermal_cooling_device *cdev)
-{
-	int table_val = 0;
+// static int mtkts_btsquiet_unbind(struct thermal_zone_device *thermal,
+// 				struct thermal_cooling_device *cdev)
+// {
+// 	int table_val = 0;
 
-	if (!strcmp(cdev->type, g_bind0)) {
-		table_val = 0;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind1)) {
-		table_val = 1;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind2)) {
-		table_val = 2;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind3)) {
-		table_val = 3;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind4)) {
-		table_val = 4;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind5)) {
-		table_val = 5;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind6)) {
-		table_val = 6;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind7)) {
-		table_val = 7;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind8)) {
-		table_val = 8;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else if (!strcmp(cdev->type, g_bind9)) {
-		table_val = 9;
-		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
-								cdev->type);
-	} else
-		return 0;
+// 	if (!strcmp(cdev->type, g_bind0)) {
+// 		table_val = 0;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind1)) {
+// 		table_val = 1;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind2)) {
+// 		table_val = 2;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind3)) {
+// 		table_val = 3;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind4)) {
+// 		table_val = 4;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind5)) {
+// 		table_val = 5;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind6)) {
+// 		table_val = 6;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind7)) {
+// 		table_val = 7;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind8)) {
+// 		table_val = 8;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else if (!strcmp(cdev->type, g_bind9)) {
+// 		table_val = 9;
+// 		mtkts_btsquiet_dprintk("[%s] %s\n", __func__,
+// 								cdev->type);
+// 	} else
+// 		return 0;
 
-	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
-		mtkts_btsquiet_dprintk(
-			"[%s] error unbinding cooling dev\n", __func__);
-		return -EINVAL;
-	}
+// 	// if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
+// 	// 	mtkts_btsquiet_dprintk(
+// 	// 		"[%s] error unbinding cooling dev\n", __func__);
+// 	// 	return -EINVAL;
+// 	// }
 
-	mtkts_btsquiet_dprintk("[%s] unbinding OK\n", __func__);
-	return 0;
-}
+// 	mtkts_btsquiet_dprintk("[%s] unbinding OK\n", __func__);
+// 	return 0;
+// }
 
-static int mtkts_btsquiet_get_mode(struct thermal_zone_device *thermal,
-				  enum thermal_device_mode *mode)
-{
-	*mode = (kernelmode) ? THERMAL_DEVICE_ENABLED : THERMAL_DEVICE_DISABLED;
-	return 0;
-}
 
-static int mtkts_btsquiet_set_mode(struct thermal_zone_device *thermal,
+
+static int mtkts_btsquiet_change_mode(struct thermal_zone_device *thermal,
 				  enum thermal_device_mode mode)
 {
 	kernelmode = mode;
-	return 0;
-}
-
-static int mtkts_btsquiet_get_trip_type(
-struct thermal_zone_device *thermal, int trip, enum thermal_trip_type *type)
-{
-	*type = g_THERMAL_TRIP[trip];
-	return 0;
-}
-
-static int mtkts_btsquiet_get_trip_temp(
-struct thermal_zone_device *thermal, int trip, int *temp)
-{
-	*temp = trip_temp[trip];
 	return 0;
 }
 
@@ -927,15 +865,23 @@ struct thermal_zone_device *thermal, int *temperature)
 	return 0;
 }
 
+static bool mtk_thermal_should_bind(struct thermal_zone_device *tz,
+				   const struct thermal_trip *trip,
+				   struct thermal_cooling_device *cdev,
+				   struct cooling_spec *c)
+{
+	/* the 4.14 .bind(): the first trip whose g_bindN names the cooler */
+	char *binds[] = { g_bind0, g_bind1, g_bind2, g_bind3, g_bind4,
+			  g_bind5, g_bind6, g_bind7, g_bind8, g_bind9 };
+
+	return mtk_thermal_zone_should_bind(tz, trip, cdev, binds, ARRAY_SIZE(binds));
+}
+
 /* bind callback functions to thermalzone */
 static struct thermal_zone_device_ops mtkts_btsquiet_dev_ops = {
-	.bind = mtkts_btsquiet_bind,
-	.unbind = mtkts_btsquiet_unbind,
+	.should_bind = mtk_thermal_should_bind,
 	.get_temp = mtkts_btsquiet_get_temp,
-	.get_mode = mtkts_btsquiet_get_mode,
-	.set_mode = mtkts_btsquiet_set_mode,
-	.get_trip_type = mtkts_btsquiet_get_trip_type,
-	.get_trip_temp = mtkts_btsquiet_get_trip_temp,
+	.change_mode = mtkts_btsquiet_change_mode,
 	.get_crit_temp = mtkts_btsquiet_get_crit_temp,
 };
 
@@ -979,7 +925,7 @@ static int mtkts_btsquiet_read(struct seq_file *m, void *v)
 }
 
 static int mtkts_btsquiet_register_thermal(void);
-static void mtkts_btsquiet_uquietegister_thermal(void);
+static void mtkts_btsquiet_unregister_thermal(void);
 
 static ssize_t mtkts_btsquiet_write(
 struct file *file, const char __user *buffer, size_t count, loff_t *data)
@@ -1039,12 +985,12 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 
 		down(&sem_mutex);
 		mtkts_btsquiet_dprintk(
-			"[%s] mtkts_btsquiet_uquietegister_thermal\n", __func__);
+			"[%s] mtkts_btsquiet_unregister_thermal\n", __func__);
 
-		mtkts_btsquiet_uquietegister_thermal();
+		mtkts_btsquiet_unregister_thermal();
 
 		if (num_trip < 0 || num_trip > 10) {
-			#ifdef CONFIG_MTK_AEE_FEATURE
+			#if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 			aee_kernel_warning_api(__FILE__, __LINE__,
 					DB_OPT_DEFAULT, "mtkts_btsquiet_write",
 					"Bad argument");
@@ -1126,6 +1072,12 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 
 		mtkts_btsquiet_dprintk(
 			"[%s] mtkts_btsquiet_register_thermal\n", __func__);
+
+		for (i = 0; i < num_trip; i++) {
+			trips[i].temperature = trip_temp[i];
+			trips[i].type = g_THERMAL_TRIP[i];
+		}
+
 		mtkts_btsquiet_register_thermal();
 		up(&sem_mutex);
 
@@ -1136,7 +1088,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 	}
 
 	mtkts_btsquiet_dprintk("[%s] bad argument\n", __func__);
-	#ifdef CONFIG_MTK_AEE_FEATURE
+	#if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 	aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
 					"mtkts_btsquiet_write", "Bad argument");
 	#endif
@@ -1185,22 +1137,6 @@ void mtkts_btsquiet_prepare_table(int table_num)
 	pr_notice("[Thermal/TZ/BTSQUIET] %s table_num=%d\n",
 						__func__, table_num);
 
-#if 0
-	{
-		int i = 0;
-
-		for (i = 0; i < (ntc_tbl_size
-					/ sizeof(struct BTSQUIET_TEMPERATURE));
-		     i++) {
-			pr_notice(
-				"BTSQUIET_Temperature_Table[%d].APteryTemp =%d\n",
-				i, BTSQUIET_Temperature_Table[i].BTSQUIET_Temp);
-			pr_notice(
-				"BTSQUIET_Temperature_Table[%d].TemperatureR=%d\n",
-				i, BTSQUIET_Temperature_Table[i].TemperatureR);
-		}
-	}
-#endif
 }
 
 static int mtkts_btsquiet_param_read(struct seq_file *m, void *v)
@@ -1209,7 +1145,7 @@ static int mtkts_btsquiet_param_read(struct seq_file *m, void *v)
 	seq_printf(m, "%d\n", g_RAP_pull_up_voltage);
 	seq_printf(m, "%d\n", g_TAP_over_critical_low);
 	seq_printf(m, "%d\n", g_RAP_ntc_table);
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 	seq_printf(m, "%d\n", g_ADC_channel);
 #else
 	seq_printf(m, "%d\n", g_RAP_ADC_channel);
@@ -1344,69 +1280,40 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
  * }
  */
 
-#if 0
-static void mtkts_btsquiet_cancel_thermal_timer(void)
-{
-	/* cancel timer
-	 * mtkts_btsquiet_printk("mtkts_btsquiet_cancel_thermal_timer\n");
-	 *
-	 * stop thermal framework polling when entering deep idle
-	 * if (thz_dev)
-	 *	cancel_delayed_work(&(thz_dev->poll_queue));
-	 */
-}
-
-
-static void mtkts_btsquiet_start_thermal_timer(void)
-{
-	/* mtkts_btsquiet_printk("mtkts_btsquiet_start_thermal_timer\n");
-	 * resume thermal framework polling when leaving deep idle
-	 * if (thz_dev != NULL && interval != 0)
-	 *	mod_delayed_work(system_freezable_power_efficient_wq,
-	 *			&(thz_dev->poll_queue), round_jiffies(
-	 *			msecs_to_jiffies(3000)));
-	 */
-}
-#endif
-
-const char *thermistor_name;
+static const char *thermistor_name;
 static char thermal_zone_name[20];
-static char *p_thermal_zone_name=NULL;
+static char *p_thermal_zone_name;
 static int of_parse_thermistor(struct platform_device *pdev)
 {
 	if (of_property_read_string(pdev->dev.of_node, "thermal_rename", &thermistor_name))
 		return -EINVAL;
-	strcpy(thermal_zone_name,thermistor_name);
+	strscpy(thermal_zone_name, thermistor_name, sizeof(thermal_zone_name));
 	p_thermal_zone_name = thermal_zone_name;
-	printk("%s thermal zone rename : %s\n", __func__, thermal_zone_name);
+	pr_info("%s thermal zone rename : %s\n", __func__, thermal_zone_name);
 	return 0;
 }
+
 static int mtkts_btsquiet_register_thermal(void)
 {
 	mtkts_btsquiet_dprintk("[%s]\n", __func__);
 
-	if(p_thermal_zone_name){
 	/* trips : trip 0~1 */
-	thz_dev = mtk_thermal_zone_device_register(p_thermal_zone_name, num_trip,
-					NULL, &mtkts_btsquiet_dev_ops, 0, 0, 0,
-					interval * 1000);
-	}else {
-		/* trips : trip 0~1 */
-		thz_dev = mtk_thermal_zone_device_register("quiet_therm", num_trip,
-					NULL, &mtkts_btsquiet_dev_ops, 0, 0, 0,
-					interval * 1000);
-	}
+	thz_dev = mtk_thermal_zone_device_register(
+			p_thermal_zone_name ? p_thermal_zone_name : "quiet_therm",
+			trips, num_trip, NULL, &mtkts_btsquiet_dev_ops, 0, 0, 0,
+			interval * 1000);
+
 	return 0;
 }
 
-/* void mtkts_btsquiet_uquietegister_cooler(void) */
+/* void mtkts_btsquiet_unregister_cooler(void) */
 /* { */
 	/* if (cl_dev_sysrst) { */
-	/* mtk_thermal_cooling_device_uquietegister(cl_dev_sysrst); */
+	/* mtk_thermal_cooling_device_unregister(cl_dev_sysrst); */
 	/* cl_dev_sysrst = NULL; */
 	/* } */
 /* } */
-static void mtkts_btsquiet_uquietegister_thermal(void)
+static void mtkts_btsquiet_unregister_thermal(void)
 {
 	mtkts_btsquiet_dprintk("[%s]\n", __func__);
 
@@ -1421,13 +1328,12 @@ static int mtkts_btsquiet_open(struct inode *inode, struct file *file)
 	return single_open(file, mtkts_btsquiet_read, NULL);
 }
 
-static const struct file_operations mtkts_btsquiet_fops = {
-	.owner = THIS_MODULE,
-	.open = mtkts_btsquiet_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = mtkts_btsquiet_write,
-	.release = single_release,
+static const struct proc_ops mtkts_btsquiet_fops = {
+	.proc_open = mtkts_btsquiet_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_write = mtkts_btsquiet_write,
+	.proc_release = single_release,
 };
 
 
@@ -1436,17 +1342,16 @@ static int mtkts_btsquiet_param_open(struct inode *inode, struct file *file)
 	return single_open(file, mtkts_btsquiet_param_read, NULL);
 }
 
-static const struct file_operations mtkts_btsquiet_param_fops = {
-	.owner = THIS_MODULE,
-	.open = mtkts_btsquiet_param_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = mtkts_btsquiet_param_write,
-	.release = single_release,
+static const struct proc_ops mtkts_btsquiet_param_fops = {
+	.proc_open = mtkts_btsquiet_param_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_write = mtkts_btsquiet_param_write,
+	.proc_release = single_release,
 };
 
 
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 static int mtkts_btsquiet_probe(struct platform_device *pdev)
 {
 	int err = 0;
@@ -1459,6 +1364,7 @@ static int mtkts_btsquiet_probe(struct platform_device *pdev)
 		__func__);
 		return -ENODEV;
 	}
+
 	of_parse_thermistor(pdev);
 	thermistor_ch4 = devm_kzalloc(&pdev->dev, sizeof(*thermistor_ch4),
 		GFP_KERNEL);
@@ -1477,11 +1383,12 @@ static int mtkts_btsquiet_probe(struct platform_device *pdev)
 	mtkts_btsquiet_printk("[%s]get auxadc iio ch: %d\n", __func__,
 		thermistor_ch4->channel->channel);
 
+
 	return err;
 }
 
-#ifdef CONFIG_OF
-const struct of_device_id mt_thermistor_of_match4[2] = {
+#if IS_ENABLED(CONFIG_OF)
+static const struct of_device_id mt_thermistor_of_match4[2] = {
 	{.compatible = "mediatek,mtboard-thermistor4",},
 	{},
 };
@@ -1496,24 +1403,25 @@ static struct platform_driver mtk_thermal_btsquiet_driver = {
 	.resume = NULL,
 	.driver = {
 		.name = THERMAL_THERMISTOR_NAME,
-#ifdef CONFIG_OF
+#if IS_ENABLED(CONFIG_OF)
 		.of_match_table = mt_thermistor_of_match4,
 #endif
 	},
 };
-#endif /*CONFIG_MEDIATEK_MT6577_AUXADC*/
+#endif /*CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC*/
 
-static int __init mtkts_btsquiet_init(void)
+int  mtkts_btsquiet_init(void)
 {
+	int i = 0;
 	struct proc_dir_entry *entry = NULL;
 	struct proc_dir_entry *mtkts_btsquiet_dir = NULL;
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 	int err = 0;
 #endif
 
 	mtkts_btsquiet_dprintk("[%s]\n", __func__);
 
-#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC)
 	err = platform_driver_register(&mtk_thermal_btsquiet_driver);
 	if (err) {
 		mtkts_btsquiet_printk("thermal driver callback register failed.\n");
@@ -1538,23 +1446,27 @@ static int __init mtkts_btsquiet_init(void)
 		if (entry)
 			proc_set_user(entry, uid, gid);
 	}
+
+
+	for (i = 0; i < num_trip; i++) {
+		trips[i].temperature = trip_temp[i];
+		trips[i].type = g_THERMAL_TRIP[i];
+	}
+
 	mtkts_btsquiet_register_thermal();
-#if 0
-	mtkTTimer_register("mtktsbtsquiet", mtkts_btsquiet_start_thermal_timer,
-					mtkts_btsquiet_cancel_thermal_timer);
-#endif
+
 	return 0;
 }
 
-static void __exit mtkts_btsquiet_exit(void)
+void  mtkts_btsquiet_exit(void)
 {
 	mtkts_btsquiet_dprintk("[%s]\n", __func__);
-	mtkts_btsquiet_uquietegister_thermal();
-#if 0
-	mtkTTimer_uquietegister("mtktsbtsquiet");
-#endif
-	/* mtkts_btsquiet_uquietegister_cooler(); */
+	mtkts_btsquiet_unregister_thermal();
+	platform_driver_unregister(&mtk_thermal_btsquiet_driver);
+	/* mtkts_btsquiet_unregister_cooler(); */
 }
 
-module_init(mtkts_btsquiet_init);
-module_exit(mtkts_btsquiet_exit);
+//module_init(mtkts_btsquiet_init);
+//module_exit(mtkts_btsquiet_exit);
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("MediaTek Inc.");

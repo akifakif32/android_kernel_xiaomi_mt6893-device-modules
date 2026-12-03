@@ -58,12 +58,14 @@ extern int mt6359vgpu_init(void);
 extern int mt6359tsx_init(void);
 extern int mt6359dcxo_init(void);
 extern int mtkts_btsnrpa_init(void);
+extern int mtkts_btsquiet_init(void);
 extern void mt6359vcore_exit(void);
 extern void mt6359vproc_exit(void);
 extern void mt6359vgpu_exit(void);
 extern void mt6359tsx_exit(void);
 extern void mt6359dcxo_exit(void);
 extern void  mtkts_btsnrpa_exit(void);
+extern void  mtkts_btsquiet_exit(void);
 //for thermal cooler
 extern int ta_init(void);
 extern void mtk_cooler_mutt_exit(void);

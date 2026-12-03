@@ -214,6 +214,9 @@ thermal_monitor-y += common/thermal_zones/mtk_ts_imgsensor.o
 # mtktsbtsnrpa on board thermistor 3 (auxadc 2), built for mt6885/mt6893 on
 # 4.14 and listed as a power amplifier sensor by the vendor thermal HAL.
 thermal_monitor-y += common/thermal_zones/mtk_ts_btsnrpa.o
+# quiet_therm on board thermistor 4 (auxadc 4), Xiaomi's zone of the 4.14
+# kernel; mi_thermald weighs it into the sensor its limits follow.
+thermal_monitor-y += common/thermal_zones/mtk_ts_quiet.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_dctm.o
 thermal_monitor-y += common/coolers/mtk_cooler_bcct_v1.o
 ifeq ($(CONFIG_MTK_THERMAL_PA_VIA_ATCMD),y)
