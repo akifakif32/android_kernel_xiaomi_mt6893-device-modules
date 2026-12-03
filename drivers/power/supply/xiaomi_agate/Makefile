@@ -33,7 +33,11 @@ agate_charger-y := agate_charger_init.o \
 	charger/mtk_pe40.o charger/mtk_pdc.o charger/xmusb350.o \
 	misc/mtk_gauge_time_service.o \
 	ti/bq25980_charger.o ti/bq2597x_charger.o ti/bq25790_charger.o ti/max77932.o \
-	ti/pd_policy_manager.o ti/cp_qc30.o ti/ln8000_charger.o
+	ti/pd_policy_manager.o ti/cp_qc30.o ti/ln8000_charger.o \
+	mi_thermal_interface.o
+
+# mi_thermal_interface takes the screen state from the MTK disp notifier.
+CFLAGS_mi_thermal_interface.o += -I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2
 
 # The SC8551 ADC of bq2597x_charger scales by float LSBs, between
 # kernel_neon_begin() and kernel_neon_end(); 4.14 built it with clang and

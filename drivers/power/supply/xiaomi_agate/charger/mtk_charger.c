@@ -76,6 +76,7 @@
 #include "agate_charger_init.h"
 #include "mtk_charger_intf.h"
 #include "mtk_charger_init.h"
+#include "mi_thermal_interface.h"
 
 #include <linux/power/mtk_charger_intf_mi.h>
 
@@ -6328,6 +6329,8 @@ static int mtk_charger_probe(struct platform_device *pdev)
 				mtk_charger_type_recheck_work);
 	INIT_DELAYED_WORK(&info->dcp_confirm_work,
 				mtk_charger_dcp_confirm_work);
+	/* needs the thermal mitigation tables, read above */
+	mi_thermal_interface_init();
 	info->init_done = true;
 	_wake_up_charger(info);
 
@@ -6338,6 +6341,7 @@ static void mtk_charger_remove(struct platform_device *dev)
 {
 	struct charger_manager *info = platform_get_drvdata(dev);
 
+	mi_thermal_interface_exit();
 	mtk_pe50_deinit(info);
 }
 
