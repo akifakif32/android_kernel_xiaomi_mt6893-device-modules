@@ -16,30 +16,36 @@
 #endif
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
-
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/printk.h>
 #include <linux/types.h>
 #include <linux/kobject.h>
-
+#include <linux/workqueue.h>
 #include "mt-plat/mtk_thermal_monitor.h"
-#include <tscpu_settings.h>
-#include "mtk_gpufreq.h"
-
+#include "gpufreq_v2_legacy.h"
 
 #define mtk_cooler_gpu_dprintk(fmt, args...)	\
 	pr_notice("thermal/cooler/gpu " fmt, ##args)
 
+/*
+ * 4.14 limited the GPU with mt_gpufreq_thermal_protect(power) of the v1
+ * gpufreq, by the power of OPP (state + gpu_max_opp) of the table the
+ * gpufreq handed to the CPU zone (mtk_gpufreq_register). MT6893 on 6.12
+ * runs the v2_legacy gpufreq, whose counterpart is
+ * gpufreq_set_limit_by_power() with the thermal AP limiter; its working
+ * table already starts at the top OPP of the segment.
+ */
 static struct thermal_cooling_device
 *cl_gpu_dev = { 0 };
 static unsigned int g_cl_id;
 static unsigned int g_gpu_level;
+static int g_gpu_opp_num;
 
 static int mtk_cl_gpu_get_max_state
 (struct thermal_cooling_device *cdev, unsigned long *state)
 {
-	*state = Num_of_GPU_OPP - gpu_max_opp - 1;
+	*state = g_gpu_opp_num - 1;
 	return 0;
 }
 
@@ -53,81 +59,96 @@ static int mtk_cl_gpu_get_max_state
 static int mtk_cl_gpu_set_cur_state
 (struct thermal_cooling_device *cdev, unsigned long state)
 {
-	if (mtk_gpu_power != NULL && state >= 0 &&
-		state < Num_of_GPU_OPP - gpu_max_opp) {
-		g_gpu_level = state;
-		if (g_gpu_level == 0)
-			mtk_cooler_gpu_dprintk("%d\n", g_gpu_level);
-		else {
-			mtk_cooler_gpu_dprintk("%d %d %d\n", g_gpu_level,
-				mtk_gpu_power[g_gpu_level +
-					gpu_max_opp].gpufreq_khz,
-				mtk_gpu_power[g_gpu_level +
-					gpu_max_opp].gpufreq_power);
-		}
+	unsigned int power;
 
-		mt_gpufreq_thermal_protect( (g_gpu_level == 0) ? 0 :
-			mtk_gpu_power[g_gpu_level +
-				gpu_max_opp].gpufreq_power);
+	if (state < g_gpu_opp_num) {
+		g_gpu_level = state;
+		if (g_gpu_level == 0) {
+			mtk_cooler_gpu_dprintk("%d\n", g_gpu_level);
+			/* 4.14: mt_gpufreq_thermal_protect(0), no limit */
+			gpufreq_set_limit_by_power(TARGET_DEFAULT,
+				LIMIT_THERMAL_AP, GPUPPM_RESET_IDX,
+				GPUPPM_KEEP_IDX);
+		} else {
+			power = gpufreq_get_power_by_idx(TARGET_DEFAULT,
+				g_gpu_level);
+			mtk_cooler_gpu_dprintk("%d %u %u\n", g_gpu_level,
+				gpufreq_get_freq_by_idx(TARGET_DEFAULT,
+					g_gpu_level), power);
+			gpufreq_set_limit_by_power(TARGET_DEFAULT,
+				LIMIT_THERMAL_AP, power, GPUPPM_KEEP_IDX);
+		}
 	} else {
 		mtk_cooler_gpu_dprintk(
-			"%s: mtk_gpu_power_table=%p, state=%ld, GPU_OPP=%d\n",
-			__func__, mtk_gpu_power, state,
-			Num_of_GPU_OPP - gpu_max_opp);
+			"%s: state=%ld, GPU_OPP=%d\n",
+			__func__, state, g_gpu_opp_num);
 	}
 
 	return 0;
 }
 
-static int mtk_cl_gpu_get_available
-(struct thermal_cooling_device *cdev, char *available)
-{
-	int i  = 0, len = 0;
-
-	if (mtk_gpu_power != NULL) {
-		for (i = 0; i < Num_of_GPU_OPP - gpu_max_opp; i++){
-			len += snprintf(available+len, 256, "%d %u %u\n", i, mtk_gpu_power[i + gpu_max_opp].gpufreq_khz, mtk_gpu_power[i+gpu_max_opp].gpufreq_power);
-			mtk_cooler_gpu_dprintk("len=%d\n",len);
-			mtk_cooler_gpu_dprintk("%u %u\n",mtk_gpu_power[i + gpu_max_opp].gpufreq_khz, mtk_gpu_power[i + gpu_max_opp].gpufreq_power);
-		}
-	} else
-		mtk_cooler_gpu_dprintk("%s: not gpu_power table\n", __func__);
-	
-	return 0;
-}
-
-
-/* bind fan callbacks to fan device */
+/*
+ * The 4.14 .get_available hook (a Xiaomi addition to the cooling device
+ * ops, listing the OPPs) has no 6.12 counterpart; the table is in the
+ * gpufreq procfs.
+ */
 static struct thermal_cooling_device_ops mtk_cl_gpu_ops = {
 	.get_max_state = mtk_cl_gpu_get_max_state,
 	.get_cur_state = mtk_cl_gpu_get_cur_state,
 	.set_cur_state = mtk_cl_gpu_set_cur_state,
-	.get_available = mtk_cl_gpu_get_available,
 };
 
-static int mtk_cooler_gpu_register_ltf(void)
-{
-	mtk_cooler_gpu_dprintk("%s\n", __func__);
+/*
+ * 6.12 reads max_state once, at registration, and the gpufreq platform
+ * module (mtk_gpufreq_mt6893) loads after this one: register the cooler
+ * when its working table is there, well before mi_thermald starts.
+ */
+#define MTK_CL_GPU_RETRY_MAX	60
+static int g_retry;
+static void mtk_cooler_gpu_register_work(struct work_struct *work);
+static DECLARE_DELAYED_WORK(mtk_cl_gpu_work, mtk_cooler_gpu_register_work);
 
+static void mtk_cooler_gpu_register_work(struct work_struct *work)
+{
+	int num = gpufreq_get_opp_num(TARGET_DEFAULT);
+
+	if (num <= 0) {
+		if (++g_retry < MTK_CL_GPU_RETRY_MAX)
+			schedule_delayed_work(&mtk_cl_gpu_work, HZ);
+		else
+			mtk_cooler_gpu_dprintk("%s: no gpufreq table\n",
+				__func__);
+		return;
+	}
+
+	g_gpu_opp_num = num;
 	g_cl_id = 0;
 	cl_gpu_dev = mtk_thermal_cooling_device_register
 		("mtk-cl-gpu", (void *)&g_cl_id,
 		 &mtk_cl_gpu_ops);
+	mtk_cooler_gpu_dprintk("%s: %d OPPs\n", __func__, num);
+}
 
+static int mtk_cooler_gpu_register_ltf(void)
+{
+	mtk_cooler_gpu_dprintk("%s\n", __func__);
+	g_retry = 0;
+	schedule_delayed_work(&mtk_cl_gpu_work, 2 * HZ);
 	return 0;
 }
 
 static void mtk_cooler_gpu_unregister_ltf(void)
 {
 	mtk_cooler_gpu_dprintk("%s\n", __func__);
-
+	cancel_delayed_work_sync(&mtk_cl_gpu_work);
 	if (cl_gpu_dev) {
 		mtk_thermal_cooling_device_unregister(cl_gpu_dev);
 		cl_gpu_dev = NULL;
 	}
 }
 
-static int __init mtk_cooler_gpu_init(void)
+/* Part of thermal_monitor.ko: called from thermal_monitor_init()/exit() */
+int mtk_cooler_gpu_init(void)
 {
 	int err = 0;
 
@@ -142,10 +163,9 @@ err_unreg:
 	return err;
 }
 
-static void __exit mtk_cooler_gpu_exit(void)
+void mtk_cooler_gpu_exit(void)
 {
 	mtk_cooler_gpu_unregister_ltf();
 }
-module_init(mtk_cooler_gpu_init);
-module_exit(mtk_cooler_gpu_exit);
-
+//module_init(mtk_cooler_gpu_init);
+//module_exit(mtk_cooler_gpu_exit);

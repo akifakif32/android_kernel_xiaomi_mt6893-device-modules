@@ -83,4 +83,6 @@ extern void mtk_cooler_sysrst_exit(void);
 extern int mtk_cooler_sysrst_init(void);
 extern int mtk_cooler_VR_FPS_init(void);
 extern void mtk_cooler_VR_FPS_exit(void);
+extern int mtk_cooler_gpu_init(void);
+extern void mtk_cooler_gpu_exit(void);
 #endif

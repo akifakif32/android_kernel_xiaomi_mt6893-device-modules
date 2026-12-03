@@ -219,6 +219,8 @@ thermal_monitor-y += common/thermal_zones/mtk_ts_btsnrpa.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_quiet.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_dctm.o
 thermal_monitor-y += common/coolers/mtk_cooler_bcct_v1.o
+# mtk-cl-gpu, the GPU cooler of mi_thermald (Xiaomi, built for mt6893 on 4.14)
+thermal_monitor-y += common/coolers/mtk_cooler_gpu_cus.o
 ifeq ($(CONFIG_MTK_THERMAL_PA_VIA_ATCMD),y)
 thermal_monitor-y += common/coolers/mtk_cooler_mutt_gen97.o
 endif

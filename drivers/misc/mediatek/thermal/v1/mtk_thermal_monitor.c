@@ -2074,6 +2074,9 @@ static int __init thermal_monitor_init(void)
 		mtk_cooler_mutt_init();
 		mtk_cooler_sysrst_init();
 		mtk_cooler_VR_FPS_init();
+#if IS_ENABLED(CONFIG_MTK_PLAT_POWER_6893)
+		mtk_cooler_gpu_init();
+#endif
 		ta_init();
 #if defined(LVTS_CPU_PM_NTFY_CALLBACK)
 		mtk_thermal_pm_init();
@@ -2123,6 +2126,9 @@ static void __exit thermal_monitor_exit(void)
 	mtk_cooler_mutt_exit();
 	mtk_cooler_sysrst_exit();
 	mtk_cooler_VR_FPS_exit();
+#if IS_ENABLED(CONFIG_MTK_PLAT_POWER_6893)
+	mtk_cooler_gpu_exit();
+#endif
 #if defined(LVTS_CPU_PM_NTFY_CALLBACK)
 	mtk_thermal_pm_exit();
 #endif
