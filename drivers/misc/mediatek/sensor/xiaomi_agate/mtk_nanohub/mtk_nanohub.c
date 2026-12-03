@@ -693,7 +693,7 @@ static void mtk_nanohub_init_sensor_info(void)
 	p->gain = 1000000;
 	strscpy(p->name, "ois", sizeof(p->name));
 	strscpy(p->vendor, "mtk", sizeof(p->vendor));
-#ifdef CONFIG_MTK_ULTRASND_PROXIMITY
+#if IS_ENABLED(CONFIG_MTK_ULTRASND_PROXIMITY)
 	p = &sensor_state[SENSOR_TYPE_ELLIPTIC_FUSION];
 	p->sensorType = SENSOR_TYPE_ELLIPTIC_FUSION;
 	p->gain = 1;
@@ -773,7 +773,7 @@ static void mtk_nanohub_init_sensor_info(void)
 	strscpy(p->name, "sar_algo_1", sizeof(p->name));
 	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
-#ifdef CONFIG_MTK_ULTRASND_PROXIMITY
+#if IS_ENABLED(CONFIG_MTK_ULTRASND_PROXIMITY)
 	p = &sensor_state[SENSOR_TYPE_ELLIPTIC_FUSION];
 	p->sensorType = SENSOR_TYPE_ELLIPTIC_FUSION;
 	p->gain = 1;
@@ -3507,17 +3507,20 @@ static void mtk_nanohub_shutdown(struct platform_device *pdev)
 	mutex_unlock(&sensor_state_mtx);
 }
 
+/* Used by the Elliptic driver, a separate module on 6.12 */
 int elliptic_io_open_port(int portid)
 {
 	pr_debug("ELUS sensor_enable_to_hub (1)");
 	return mtk_nanohub_enable_to_hub(ID_ELLIPTIC_FUSION, 1);
 }
+EXPORT_SYMBOL_GPL(elliptic_io_open_port);
 
 int elliptic_io_close_port(int portid)
 {
 	pr_debug("ELUS sensor_enable_to_hub (0)");
 	return mtk_nanohub_enable_to_hub(ID_ELLIPTIC_FUSION, 0);
 }
+EXPORT_SYMBOL_GPL(elliptic_io_close_port);
 
 
 static struct platform_device mtk_nanohub_pdev = {
