@@ -221,6 +221,8 @@ enum scp_reserve_mem_id_t {
 	SENS_FB_MEM_ID = 28,
 	SENS_PSEUDO_SENSOR_MEM_ID = 29,
 /* #endif OPLUS_FEATURE_SENSOR_SMEM */
+	/* Debug segment of the Elliptic engine (Xiaomi 11T, 4.14 enum) */
+	SCP_ELLIPTIC_DEBUG_MEM = 30,
 	NUMS_MEM_ID,
 };
 
