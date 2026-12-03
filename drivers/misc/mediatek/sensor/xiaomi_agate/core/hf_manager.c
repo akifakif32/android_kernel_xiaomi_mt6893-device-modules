@@ -995,7 +995,7 @@ struct hf_client *hf_client_create(void)
 		goto err_out;
 
 	/* record process id and thread id for debug */
-	strlcpy(client->proc_comm, current->comm, sizeof(client->proc_comm));
+	strscpy(client->proc_comm, current->comm, sizeof(client->proc_comm));
 	client->leader_pid = current->group_leader->pid;
 	client->pid = current->pid;
 	client->core = &hfcore;
@@ -1450,14 +1450,14 @@ static int hf_manager_proc_show(struct seq_file *m, void *v)
 
 static int hf_manager_proc_open(struct inode *inode, struct file *filp)
 {
-	return single_open(filp, hf_manager_proc_show, PDE_DATA(inode));
+	return single_open(filp, hf_manager_proc_show, pde_data(inode));
 }
 
-static const struct file_operations hf_manager_proc_fops = {
-	.open           = hf_manager_proc_open,
-	.release        = single_release,
-	.read           = seq_read,
-	.llseek         = seq_lseek,
+static const struct proc_ops hf_manager_proc_fops = {
+	.proc_open      = hf_manager_proc_open,
+	.proc_release   = single_release,
+	.proc_read      = seq_read,
+	.proc_lseek     = seq_lseek,
 };
 
 static int __init hf_manager_init(void)
@@ -1475,7 +1475,7 @@ static int __init hf_manager_init(void)
 		pr_err("Unable to get major\n");
 		return major;
 	}
-	hf_manager_class = class_create(THIS_MODULE, "hf_manager");
+	hf_manager_class = class_create("hf_manager");
 	if (IS_ERR(hf_manager_class)) {
 		pr_err("Failed to create class\n");
 		return PTR_ERR(hf_manager_class);

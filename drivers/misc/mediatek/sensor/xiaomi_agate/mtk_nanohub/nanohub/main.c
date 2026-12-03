@@ -31,7 +31,7 @@
 #include <linux/semaphore.h>
 #include <uapi/linux/sched/types.h>
 #include <linux/sched/rt.h>
-#include <linux/platform_data/nanohub.h>
+#include "nanohub.h"
 
 #include "main.h"
 #include "comms.h"
@@ -149,7 +149,7 @@ int nanohub_resume(struct nanohub_device *nano_dev)
 	return 0;
 }
 
-static int __init nanohub_init(void)
+int __init nanohub_init(void)
 {
 	int ret = 0;
 
@@ -167,7 +167,7 @@ static int __init nanohub_init(void)
 	return ret;
 }
 
-subsys_initcall(nanohub_init);
+/* called by mtk_nanohub_init(): one module here, see there */
 
 MODULE_AUTHOR("Ben Fennema");
 MODULE_LICENSE("GPL");

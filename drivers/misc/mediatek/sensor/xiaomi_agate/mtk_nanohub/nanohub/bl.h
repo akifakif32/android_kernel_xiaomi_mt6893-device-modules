@@ -15,7 +15,7 @@
 #ifndef _NANOHUB_BL_H
 #define _NANOHUB_BL_H
 
-#include <linux/platform_data/nanohub.h>
+#include "nanohub.h"
 #include <linux/i2c.h>
 #include <linux/spi/spi.h>
 

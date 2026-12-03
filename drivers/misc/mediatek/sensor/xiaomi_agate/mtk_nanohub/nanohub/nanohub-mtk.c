@@ -41,19 +41,6 @@ static struct nanohub_ipi_data *g_nanohub_ipi_data;
 /* scp_nano_ipi_status: 1 :ready to ipi  0:not ready*/
 int scp_nano_ipi_status;
 
-enum scp_ipi_status __attribute__((weak))
-scp_ipi_registration(enum ipi_id id, void (*ipi_handler)(int id,
-	void *data, unsigned int len),	const char *name)
-{
-	return SCP_IPI_ERROR;
-}
-
-enum scp_ipi_status __attribute__((weak))
-scp_ipi_send(enum ipi_id id, void *buf, unsigned int  len,
-	unsigned int wait, enum scp_core_id scp_id)
-{
-	return SCP_IPI_ERROR;
-}
 
 #define NANOHUB_IPI_SEND_RETRY 100
 void mtk_ipi_scp_isr_sim(int got_size)
@@ -185,7 +172,7 @@ static void nanohub_ipi_comms_init(struct nanohub_ipi_data *ipi_data)
 	sema_init(&scp_nano_ipi_sem, 1);
 }
 
-static int nanohub_ipi_remove(struct platform_device *pdev);
+static void nanohub_ipi_remove(struct platform_device *pdev);
 
 struct platform_device nanohub_ipi_pdev = {
 	.name = "nanohub_ipi",
@@ -264,9 +251,8 @@ int nanohub_ipi_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int nanohub_ipi_remove(struct platform_device *pdev)
+static void nanohub_ipi_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static struct platform_driver nanohub_ipi_pdrv = {

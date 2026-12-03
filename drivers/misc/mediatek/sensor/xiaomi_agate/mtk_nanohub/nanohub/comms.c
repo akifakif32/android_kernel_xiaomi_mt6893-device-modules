@@ -310,7 +310,7 @@ int nanohub_comms_rx_retrans_boottime(struct nanohub_data *data,
 	int delay = 0;
 	int ret;
 	u32 seq;
-	struct timespec ts;
+	struct timespec64 ts;
 	s64 boottime;
 
 	if (!pad)
@@ -321,8 +321,8 @@ int nanohub_comms_rx_retrans_boottime(struct nanohub_data *data,
 
 	do {
 		data->comms.open(data);
-		get_monotonic_boottime(&ts);
-		boottime = timespec_to_ns(&ts);
+		ktime_get_boottime_ts64(&ts);
+		boottime = timespec64_to_ns(&ts);
 		packet_size =
 		    packet_create(&pad->packet, seq, cmd, sizeof(boottime),
 				  (u8 *)&boottime, false);

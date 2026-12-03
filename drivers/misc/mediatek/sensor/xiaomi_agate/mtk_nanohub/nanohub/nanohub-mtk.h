@@ -16,7 +16,6 @@
 #include <linux/notifier.h>
 
 int nanohub_ipi_init(void);
-void scp_wdt_reset(enum scp_core_id cpu_id);
 
 #endif
 

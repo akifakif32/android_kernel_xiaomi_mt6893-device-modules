@@ -12,7 +12,7 @@
  *
  */
 
-#include <linux/platform_data/nanohub.h>
+#include "nanohub.h"
 #include <linux/vmalloc.h>
 
 #include "main.h"

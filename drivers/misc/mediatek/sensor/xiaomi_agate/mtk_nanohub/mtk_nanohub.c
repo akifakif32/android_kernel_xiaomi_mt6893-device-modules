@@ -14,6 +14,7 @@
 #define pr_fmt(fmt) "[mtk_nanohub]" fmt
 
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <linux/kthread.h>
 #include <linux/platform_device.h>
@@ -111,8 +112,8 @@ struct mtk_nanohub_device {
 	struct hf_device hf_dev;
 	struct timer_list sync_time_timer;
 	struct work_struct sync_time_worker;
-	struct wakeup_source time_sync_wakeup_src;
-	struct wakeup_source data_notify_wakeup_src;
+	struct wakeup_source *time_sync_wakeup_src;
+	struct wakeup_source *data_notify_wakeup_src;
 
 	struct sensor_fifo *scp_sensor_fifo;
 	struct als_cali_fifo *als_cali_fifo;
@@ -175,50 +176,6 @@ static int mtk_nanohub_send_timestamp_to_hub(void);
 static int mtk_nanohub_server_dispatch_data(uint32_t *currWp);
 static int mtk_nanohub_report_to_manager(struct data_unit_t *data);
 static int mtk_nanohub_create_manager(void);
-
-enum scp_ipi_status __attribute__((weak)) scp_ipi_registration(enum ipi_id id,
-	void (*ipi_handler)(int id, void *data, unsigned int len),
-	const char *name)
-{
-	return SCP_IPI_ERROR;
-}
-
-enum scp_ipi_status __attribute__((weak)) scp_ipi_unregistration(enum ipi_id id)
-{
-	return SCP_IPI_ERROR;
-}
-
-void __attribute__((weak)) scp_A_register_notify(struct notifier_block *nb)
-{
-
-}
-
-void __attribute__((weak)) scp_A_unregister_notify(struct notifier_block *nb)
-{
-
-}
-
-phys_addr_t __attribute__((weak))
-	scp_get_reserve_mem_virt(enum scp_reserve_mem_id_t id)
-{
-	return 0;
-}
-
-phys_addr_t __attribute__((weak))
-	scp_get_reserve_mem_phys(enum scp_reserve_mem_id_t id)
-{
-	return 0;
-}
-
-phys_addr_t __attribute__((weak))
-	scp_get_reserve_mem_size(enum scp_reserve_mem_id_t id)
-{
-	return 0;
-}
-
-void __attribute__((weak)) scp_register_feature(enum feature_id id)
-{
-}
 
 /* arch counter is 13M, mult is 161319385, shift is 21 */
 static inline uint64_t arch_counter_to_ns(uint64_t cyc)
@@ -360,7 +317,7 @@ static void mtk_nanohub_sync_time_work(struct work_struct *work)
 	mtk_nanohub_send_timestamp_to_hub();
 }
 
-static void mtk_nanohub_sync_time_func(unsigned long data)
+static void mtk_nanohub_sync_time_func(struct timer_list *t)
 {
 	struct mtk_nanohub_device *device = mtk_nanohub_dev;
 
@@ -395,12 +352,15 @@ static void mtk_nanohub_moving_average(union SCP_SENSOR_HUB_DATA *rsp)
 	uint64_t scp_raw_time = 0, scp_now_time = 0;
 	uint64_t ipi_transfer_time = 0;
 
-	if (!timekeeping_rtc_skipresume()) {
-		if (READ_ONCE(rtc_compensation_suspend))
-			return;
-	}
+	/*
+	 * 4.14 returned here in suspend unless timekeeping_rtc_skipresume()
+	 * (not exported by GKI). That is true from the first resume on: the
+	 * arch timer counts in suspend (CLOCK_SOURCE_SUSPEND_NONSTOP) and
+	 * injects the sleep time. mtk_nanohub_send_timestamp_to_hub() still
+	 * drops the sync while suspending.
+	 */
 	ap_now_time = ktime_get_boottime_ns();
-	arch_counter = arch_counter_get_cntvct();
+	arch_counter = __arch_counter_get_cntvct();
 	scp_raw_time = rsp->notify_rsp.scp_timestamp;
 	ipi_transfer_time = arch_counter_to_ns(arch_counter -
 		rsp->notify_rsp.arch_counter);
@@ -501,9 +461,9 @@ static void mtk_nanohub_get_sensor_info(void)
 			continue;
 		support_sensors[j].sensor_type = sensor_state[i].sensorType;
 		support_sensors[j].gain = sensor_state[i].gain;
-		strlcpy(support_sensors[j].name, sensor_state[i].name,
+		strscpy(support_sensors[j].name, sensor_state[i].name,
 				sizeof(support_sensors[j].name));
-		strlcpy(support_sensors[j].vendor, sensor_state[i].vendor,
+		strscpy(support_sensors[j].vendor, sensor_state[i].vendor,
 				sizeof(support_sensors[j].vendor));
 		j++;
 	}
@@ -522,9 +482,9 @@ static void mtk_nanohub_set_sensor_info(struct sensor_info *info,
 	if (!status)
 		p->sensorType = 0;
 	else {
-		strlcpy(p->name, info->name, sizeof(p->name));
+		strscpy(p->name, info->name, sizeof(p->name));
 		if (strlen(info->vendor))
-			strlcpy(p->vendor, info->vendor, sizeof(p->vendor));
+			strscpy(p->vendor, info->vendor, sizeof(p->vendor));
 	}
 }
 
@@ -535,303 +495,303 @@ static void mtk_nanohub_init_sensor_info(void)
 	p = &sensor_state[SENSOR_TYPE_ACCELEROMETER];
 	p->sensorType = SENSOR_TYPE_ACCELEROMETER;
 	p->gain = 1000;
-	strlcpy(p->name, "accelerometer", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "accelerometer", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_GYROSCOPE];
 	p->sensorType = SENSOR_TYPE_GYROSCOPE;
 	p->gain = 1000000;
-	strlcpy(p->name, "gyroscope", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "gyroscope", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_MAGNETIC_FIELD];
 	p->sensorType = SENSOR_TYPE_MAGNETIC_FIELD;
 	p->gain = 100;
-	strlcpy(p->name, "magnetic", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "magnetic", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_LIGHT];
 	p->sensorType = SENSOR_TYPE_LIGHT;
 	p->gain = 1;
-	strlcpy(p->name, "light", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "light", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_PROXIMITY];
 	p->sensorType = SENSOR_TYPE_PROXIMITY;
 	p->gain = 1;
-	strlcpy(p->name, "proximity", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "proximity", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_PRESSURE];
 	p->sensorType = SENSOR_TYPE_PRESSURE;
 	p->gain = 100;
-	strlcpy(p->name, "pressure", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "pressure", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_ORIENTATION];
 	p->sensorType = SENSOR_TYPE_ORIENTATION;
 	p->gain = 1000;
-	strlcpy(p->name, "orientation", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "orientation", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_ROTATION_VECTOR];
 	p->sensorType = SENSOR_TYPE_ROTATION_VECTOR;
 	p->gain = 1000000;
-	strlcpy(p->name, "rotvec", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "rotvec", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_GAME_ROTATION_VECTOR];
 	p->sensorType = SENSOR_TYPE_GAME_ROTATION_VECTOR;
 	p->gain = 1000000;
-	strlcpy(p->name, "grotvec", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "grotvec", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_GEOMAGNETIC_ROTATION_VECTOR];
 	p->sensorType = SENSOR_TYPE_GEOMAGNETIC_ROTATION_VECTOR;
 	p->gain = 1000000;
-	strlcpy(p->name, "gmrotvec", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "gmrotvec", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_LINEAR_ACCELERATION];
 	p->sensorType = SENSOR_TYPE_LINEAR_ACCELERATION;
 	p->gain = 1000;
-	strlcpy(p->name, "linearacc", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "linearacc", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_GRAVITY];
 	p->sensorType = SENSOR_TYPE_GRAVITY;
 	p->gain = 1000;
-	strlcpy(p->name, "gravity", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "gravity", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_SIGNIFICANT_MOTION];
 	p->sensorType = SENSOR_TYPE_SIGNIFICANT_MOTION;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "significant", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "significant", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_STEP_COUNTER];
 	p->sensorType = SENSOR_TYPE_STEP_COUNTER;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "stepcounter", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "stepcounter", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_STEP_DETECTOR];
 	p->sensorType = SENSOR_TYPE_STEP_DETECTOR;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "stepdetector", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "stepdetector", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_TILT_DETECTOR];
 	p->sensorType = SENSOR_TYPE_TILT_DETECTOR;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "tiltdetector", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "tiltdetector", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_IN_POCKET];
 	p->sensorType = SENSOR_TYPE_IN_POCKET;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "inpocket", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "inpocket", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_ACTIVITY];
 	p->sensorType = SENSOR_TYPE_ACTIVITY;
 	p->gain = 1;
-	strlcpy(p->name, "activity", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "activity", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_GLANCE_GESTURE];
 	p->sensorType = SENSOR_TYPE_GLANCE_GESTURE;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "glance", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "glance", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_PICK_UP_GESTURE];
 	p->sensorType = SENSOR_TYPE_PICK_UP_GESTURE;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "pickup", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "pickup", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_WAKE_GESTURE];
 	p->sensorType = SENSOR_TYPE_WAKE_GESTURE;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "wake", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "wake", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_ANSWER_CALL];
 	p->sensorType = SENSOR_TYPE_ANSWER_CALL;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "answercall", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "answercall", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_STATIONARY_DETECT];
 	p->sensorType = SENSOR_TYPE_STATIONARY_DETECT;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "stationary", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "stationary", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_MOTION_DETECT];
 	p->sensorType = SENSOR_TYPE_MOTION_DETECT;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "motion", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "motion", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_DEVICE_ORIENTATION];
 	p->sensorType = SENSOR_TYPE_DEVICE_ORIENTATION;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "devori", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "devori", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_GEOFENCE];
 	p->sensorType = SENSOR_TYPE_GEOFENCE;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "geofence", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "geofence", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_FLOOR_COUNTER];
 	p->sensorType = SENSOR_TYPE_FLOOR_COUNTER;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "floor", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "floor", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_FLAT];
 	p->sensorType = SENSOR_TYPE_FLAT;
 	p->rate = SENSOR_RATE_ONESHOT;
 	p->gain = 1;
-	strlcpy(p->name, "flat", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "flat", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_RGBW];
 	p->sensorType = SENSOR_TYPE_RGBW;
 	p->gain = 1;
-	strlcpy(p->name, "rgbw", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "rgbw", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_SAR];
 	p->sensorType = SENSOR_TYPE_SAR;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "sar", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "sar", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_OIS];
 	p->sensorType = SENSOR_TYPE_OIS;
 	p->gain = 1000000;
-	strlcpy(p->name, "ois", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "ois", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 #ifdef CONFIG_MTK_ULTRASND_PROXIMITY
 	p = &sensor_state[SENSOR_TYPE_ELLIPTIC_FUSION];
 	p->sensorType = SENSOR_TYPE_ELLIPTIC_FUSION;
 	p->gain = 1;
-	strlcpy(p->name, "prox", sizeof(p->name));
-	strlcpy(p->vendor, "ellip", sizeof(p->vendor));
+	strscpy(p->name, "prox", sizeof(p->name));
+	strscpy(p->vendor, "ellip", sizeof(p->vendor));
 #endif
 
 	p = &sensor_state[SENSOR_TYPE_ALS_FACTORY_STRM];
 	p->sensorType = SENSOR_TYPE_ALS_FACTORY_STRM;
 	//p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "als_factory_strm", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "als_factory_strm", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_ELEVATOR_DETECT];
 	p->sensorType = SENSOR_TYPE_ELEVATOR_DETECT;
 	//p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "elevator_detect", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "elevator_detect", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_FOD];
 	p->sensorType = SENSOR_TYPE_FOD;
 	//p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "fod", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "fod", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_AOD];
 	p->sensorType = SENSOR_TYPE_AOD;
 	//p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "aod", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "aod", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_NONUI];
 	p->sensorType = SENSOR_TYPE_NONUI;
 	//p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "nonui", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "nonui", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_LUX_B];
 	p->sensorType = SENSOR_TYPE_LUX_B;
 	p->gain = 1;
-	strlcpy(p->name, "lux_b", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "lux_b", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_FREE_FALL];
 	p->sensorType = SENSOR_TYPE_FREE_FALL;
 	p->gain = 1;
-	strlcpy(p->name, "free_fall", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "free_fall", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_LIGHT_SMD];
 	p->sensorType = SENSOR_TYPE_LIGHT_SMD;
 	p->gain = 1;
-	strlcpy(p->name, "light_smd", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "light_smd", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_SAR_SECONDARY];
 	p->sensorType = SENSOR_TYPE_SAR_SECONDARY;
 	p->rate = SENSOR_RATE_ONCHANGE;
 	p->gain = 1;
-	strlcpy(p->name, "sar_secondary", sizeof(p->name));
-	strlcpy(p->vendor, "mtk", sizeof(p->vendor));
+	strscpy(p->name, "sar_secondary", sizeof(p->name));
+	strscpy(p->vendor, "mtk", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_SAR_ALGO];
 	p->sensorType = SENSOR_TYPE_SAR_ALGO;
 	p->gain = 1;
-	strlcpy(p->name, "sar_algo", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "sar_algo", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_SAR_ALGO_1];
 	p->sensorType = SENSOR_TYPE_SAR_ALGO_1;
 	p->gain = 1;
-	strlcpy(p->name, "sar_algo_1", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "sar_algo_1", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 #ifdef CONFIG_MTK_ULTRASND_PROXIMITY
 	p = &sensor_state[SENSOR_TYPE_ELLIPTIC_FUSION];
 	p->sensorType = SENSOR_TYPE_ELLIPTIC_FUSION;
 	p->gain = 1;
-	strlcpy(p->name, "prox", sizeof(p->name));
-	strlcpy(p->vendor, "ellip", sizeof(p->vendor));
+	strscpy(p->name, "prox", sizeof(p->name));
+	strscpy(p->vendor, "ellip", sizeof(p->vendor));
 #endif
 
 	p = &sensor_state[SENSOR_TYPE_FRONT_CCT];
 	p->sensorType = SENSOR_TYPE_FRONT_CCT;
 	p->gain = 1;
-	strlcpy(p->name, "cct", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "cct", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 	p = &sensor_state[SENSOR_TYPE_FRONT_CCT_FACTORY_STRM];
 	p->sensorType = SENSOR_TYPE_FRONT_CCT_FACTORY_STRM;
 	p->gain = 1;
-	strlcpy(p->name, "cct_factory_strm", sizeof(p->name));
-	strlcpy(p->vendor, "xiaomi", sizeof(p->vendor));
+	strscpy(p->name, "cct_factory_strm", sizeof(p->name));
+	strscpy(p->vendor, "xiaomi", sizeof(p->vendor));
 
 }
 
@@ -1062,7 +1022,7 @@ static int mtk_nanohub_send_timestamp_wake_locked(void)
 	/* send_timestamp_to_hub is process context, disable irq is safe */
 	local_irq_disable();
 	now_time = ktime_get_boottime_ns();
-	arch_counter = arch_counter_get_cntvct();
+	arch_counter = __arch_counter_get_cntvct();
 	local_irq_enable();
 	req.set_config_req.sensorType = 0;
 	req.set_config_req.action = SENSOR_HUB_SET_TIMESTAMP;
@@ -1088,9 +1048,9 @@ static int mtk_nanohub_send_timestamp_to_hub(void)
 		return 0;
 	}
 
-	__pm_stay_awake(&device->time_sync_wakeup_src);
+	__pm_stay_awake(device->time_sync_wakeup_src);
 	err = mtk_nanohub_send_timestamp_wake_locked();
-	__pm_relax(&device->time_sync_wakeup_src);
+	__pm_relax(device->time_sync_wakeup_src);
 	return err;
 }
 
@@ -1980,10 +1940,10 @@ static void mtk_nanohub_get_devinfo(void)
 			find_sensor = false;
 		} else {
 			find_sensor = true;
-			strlcpy(info.name, hubinfo.name, sizeof(info.name));
+			strscpy(info.name, hubinfo.name, sizeof(info.name));
 			/* restore mag lib info */
 			if (sensor == SENSOR_TYPE_MAGNETIC_FIELD) {
-				strlcpy(info.vendor,
+				strscpy(info.vendor,
 					hubinfo.mag_dev_info.libname,
 					sizeof(info.vendor));
 			}
@@ -3246,7 +3206,7 @@ static int mtk_nanohub_report_to_manager(struct data_unit_t *data)
 			data->sensor_type == ID_TILT_DETECTOR ||
 			sensor_state[id_to_type(data->sensor_type)].rate ==
 				SENSOR_RATE_ONESHOT) {
-			__pm_wakeup_event(&device->data_notify_wakeup_src,
+			__pm_wakeup_event(device->data_notify_wakeup_src,
 				250);
 		}
 	}
@@ -3445,13 +3405,12 @@ static int mtk_nanohub_probe(struct platform_device *pdev)
 	INIT_WORK(&device->cabc_notify_work, cabc_backled_data_notification_work);
 	device->cabc_backled_data = 0;
 #endif
+	timer_setup(&device->sync_time_timer, mtk_nanohub_sync_time_func, 0);
 	device->sync_time_timer.expires =
 		jiffies + msecs_to_jiffies(SYNC_TIME_START_CYCLC);
-	device->sync_time_timer.function = mtk_nanohub_sync_time_func;
-	init_timer(&device->sync_time_timer);
 	/* init wakeup source */
-	wakeup_source_init(&device->time_sync_wakeup_src, "sync_time");
-	wakeup_source_init(&device->data_notify_wakeup_src, "data_notify");
+	device->time_sync_wakeup_src = wakeup_source_register(NULL, "sync_time");
+	device->data_notify_wakeup_src = wakeup_source_register(NULL, "data_notify");
 	/* init nanohub ipi */
 	mtk_nanohub_ipi_init();
 	/* register ipi interrupt handler */
@@ -3508,7 +3467,7 @@ exit:
 	return err;
 }
 
-static int mtk_nanohub_remove(struct platform_device *pdev)
+static void mtk_nanohub_remove(struct platform_device *pdev)
 {
 	struct mtk_nanohub_device *device = mtk_nanohub_dev;
 
@@ -3521,7 +3480,6 @@ static int mtk_nanohub_remove(struct platform_device *pdev)
 	vfree(device->wp_queue.ringbuffer);
 	hf_device_unregister(&device->hf_dev);
 	kfree(device);
-	return 0;
 }
 
 static void mtk_nanohub_shutdown(struct platform_device *pdev)
@@ -3576,8 +3534,16 @@ static struct platform_driver mtk_nanohub_pdrv = {
 	.shutdown = mtk_nanohub_shutdown,
 };
 
+/*
+ * nanohub/main.c, a subsys_initcall of the built-in 4.14 stack: it ran
+ * before this one, and its failure did not stop it.
+ */
+int __init nanohub_init(void);
+
 static int __init mtk_nanohub_init(void)
 {
+	if (nanohub_init())
+		pr_err("nanohub init error\n");
 	if (platform_device_register(&mtk_nanohub_pdev)) {
 		pr_err("mtk_nanohub platform device error\n");
 		return -1;
