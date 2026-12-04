@@ -13,7 +13,12 @@
 #include <linux/seq_file.h>
 #include <linux/energy_model.h>
 #include <linux/jump_label.h>
+/* sched_assist.h is OPPO's own kernel header (not in the MTK release); keep it
+ * behind the switch OPPO uses for its other sched assist code in this file.
+ */
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 #include <linux/sched_assist.h>
+#endif
 #include <trace/events/sched.h>
 #include <trace/events/task.h>
 #include <trace/hooks/sched.h>
@@ -434,7 +439,9 @@ static void mtk_sched_trace_init(void)
 	ret = register_trace_android_rvh_dequeue_task(sched_queue_task_hook, &dequeue);
 	if (ret)
 		pr_info("register android_rvh_dequeue_task failed!\n");
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	enable_sched_assist(OPLUS_UX_HOOK_DEQUEUE);
+#endif
 
 	ret = register_trace_android_rvh_enqueue_task_fair(hook_enqueue_task_fair, NULL);
 	if (ret)
@@ -1378,7 +1385,9 @@ static int __init mtk_scheduler_init(void)
 	if (ret)
 		pr_info("register android_rvh_after_enqueue_task failed, returned %d\n", ret);
 
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	enable_sched_assist(OPLUS_UX_HOOK_ENQUEUE);
+#endif
 
 	ret = register_trace_android_rvh_after_dequeue_task(mtk_hook_after_dequeue_task, NULL);
 	if (ret)
