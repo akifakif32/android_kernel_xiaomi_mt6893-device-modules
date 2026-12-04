@@ -14,3 +14,9 @@ subdir-ccflags-y += \
 #obj-$(CONFIG_MTK_FPSGO_V3) += fpsgo_v3/
 obj-$(CONFIG_MTK_FRS) += frs/
 obj-$(CONFIG_MTK_SBE) += sbe/
+
+# powerhal_cpu_ctrl and mtk_ioctl_powerhal were only defined in BUILD.bazel. The MTK
+# scheduler (sched/eas/eas_adpf.c) needs adpf_register_callback from powerhal_cpu_ctrl.
+obj-$(CONFIG_MTK_PERFORMANCE_MODULE) += mtk_ioctl_powerhal.o
+mtk_ioctl_powerhal-y += perf_ioctl/ioctl_powerhal.o
+obj-$(CONFIG_MTK_PERFORMANCE_MODULE) += powerhal_cpu_ctrl/
