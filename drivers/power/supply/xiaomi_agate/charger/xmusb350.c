@@ -104,6 +104,8 @@ Bit14-Bit0: Number of Pules
 #define QC30_DPDM	0x00
 
 #define RECHECK_DELAY		5000
+/* 6.12 agate: first recheck after a real attach (see xmusb350_enable_chg_type_det()) */
+#define ATTACH_RECHECK_DELAY	1500
 #define MAX_RECHECK_COUNT	4
 
 static const enum power_supply_type const xmusb350_apsd_results[] = {
@@ -1012,6 +1014,17 @@ static void xmusb350_charger_type_recheck(struct work_struct *work)
 	struct xmusb350_charger *chip = container_of(work, struct xmusb350_charger, charger_type_recheck_work.work);
 	int ret = 0;
 
+	/*
+	 * 6.12 agate: plug_out() returns before it cancels this work for the
+	 * Injoinic chip (xmusb_vid != 0x584d3335), so the work kept running
+	 * with the cable out. Its RERUN_APSD without VBUS left the chip
+	 * missing the next attach (no BC1.2 result until the next recheck,
+	 * or none at all once the 4 rechecks were spent). Nothing to detect
+	 * while detached: stop; the next attach starts the rechecks again.
+	 */
+	if (!chip->tcpc_attach)
+		return;
+
 	if (chip->chg_type == NONSTANDARD_CHARGER || chip->chg_type == CHARGER_UNKNOWN) {
 		chip->recheck_count++;
 		//ret = xmusb350_write_byte_only(chip, XMUSB350_REG_RERUN_APSD);
@@ -1273,6 +1286,15 @@ static int xmusb350_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 			xmusb350_write_byte(chip, XMUSB350_REG_RERUN_APSD, ENABLE);
 			xm35_info("rerun APSD\n");
 		}
+		/*
+		 * 6.12 agate: the rechecks were only (re)started from plug_in(),
+		 * which runs after the charger type is known. When the chip missed
+		 * this attach the type stayed unknown and nothing retried, so the
+		 * port charged with no USB data. Start them for every attach.
+		 */
+		chip->recheck_count = 0;
+		mod_delayed_work(system_wq, &chip->charger_type_recheck_work,
+				 msecs_to_jiffies(ATTACH_RECHECK_DELAY));
 	}
 
 	return ret;
@@ -1467,6 +1489,13 @@ static int xmusb350_plug_out(struct charger_device *chg_dev)
 	rc = smblib_set_sw_conn_therm_regulation(chip, false);
 	if (rc < 0)
 		xm35_err("%s: Couldn't stop SW conn therm rc=%d\n", __func__, rc);
+
+	/*
+	 * 6.12 agate: cancel the rechecks before the vendor-specific return
+	 * below; the cancel at the end of this function is never reached for
+	 * the Injoinic chip.
+	 */
+	cancel_delayed_work_sync(&chip->charger_type_recheck_work);
 
 	// work around for only 6360
 	if (cm) {
