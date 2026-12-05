@@ -7,6 +7,11 @@ obj-$(CONFIG_MTK_CM_MGR_LEGACY_V0) += cm_mgr_legacy_v0/
 obj-$(CONFIG_MTK_QOS_FRAMEWORK) += qos/
 obj-$(CONFIG_NFC_CHIP_SUPPORT) += nfc/
 obj-$(CONFIG_MTK_ECCCI_DRIVER) +=  eccci/
+# Only in BUILD.bazel before (ccci_util_lib, ccmni); their Makefiles gate themselves on these symbols
+obj-$(CONFIG_MTK_ECCCI_DRIVER) += ccci_util/
+obj-$(CONFIG_MTK_NET_CCMNI) += ccmni/
+# set_rps_map() for ccmni comes from MTK's rps_perf module (only in BUILD.bazel before)
+obj-$(CONFIG_MTK_NET_RPS) += rps/
 obj-$(CONFIG_MTK_MEMORY_BLOCK) += memblock/
 obj-$(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) += sspm/
 obj-$(CONFIG_MTK_TINYSYS_MCUPM_SUPPORT) += mcupm/
@@ -87,7 +92,7 @@ obj-$(CONFIG_MTK_SCHEDULER) += sched/
 obj-$(CONFIG_MTK_CROSS_SCHEDULER) += cross_sched/
 obj-$(CONFIG_MTK_AMMS) += memory-amms/
 obj-$(CONFIG_MTK_SDA) += sda/
-#obj-$(CONFIG_MTK_MDDP_SUPPORT) += mddp/
+obj-$(CONFIG_MTK_MDDP_SUPPORT) += mddp/
 obj-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp/
 obj-$(CONFIG_MTK_SENSOR_SUPPORT) += sensor/
 # The Elliptic ultrasound proximity of the Xiaomi 11T (agate), as on 4.14

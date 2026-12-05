@@ -25,6 +25,9 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/rv/
 #ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/eccci/hif/
 
+# ccci_fsm_scp was only defined in BUILD.bazel
+obj-$(CONFIG_MTK_ECCCI_DRIVER) += ccci_fsm_scp.o
+ccci_fsm_scp-y := ccci_fsm_scp_c.o
 endif
 
 ifeq ($(CONFIG_MTK_ECCCI_DRIVER), y)

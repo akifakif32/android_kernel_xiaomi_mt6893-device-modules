@@ -27,6 +27,14 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/base/power/include
 # ccci_dpmaif.ko
 # ccci_cldma.ko
 
+# ccci_ccif and ccci_dpmaif were only defined in BUILD.bazel (lyriq loads both; no ccci_cldma on MT6893)
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/
+obj-$(CONFIG_MTK_ECCCI_DRIVER) += ccci_ccif.o ccci_dpmaif.o
+ccci_ccif-y := ccci_hif_ccif.o ccci_ringbuf.o
+ccci_dpmaif-y := ccci_dpmaif_bat.o ccci_dpmaif_com.o ccci_dpmaif_debug.o ccci_dpmaif_drv_com.o ccci_dpmaif_drv_v1.o \
+	ccci_dpmaif_drv_v2.o ccci_dpmaif_drv_v3.o ccci_dpmaif_page_pool.o ccci_dpmaif_resv_mem.o ccci_dpmaif_v1_6789.o \
+	md_spd_dvfs_fn.o md_spd_dvfs_method.o net_pool.o net_speed.o
+$(foreach o,$(ccci_dpmaif-y),$(eval CFLAGS_$(o) += -DRX_PAGE_POOL))
 endif
 
 

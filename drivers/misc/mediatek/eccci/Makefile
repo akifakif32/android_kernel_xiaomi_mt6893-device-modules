@@ -67,6 +67,18 @@ obj-$(CCCI_OBJ)	+= fsm/
 subdir-ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/eccci/hif
 obj-$(CCCI_OBJ)	+= hif/
 
+# ccci_auxadc and ccci_md_all were only defined in BUILD.bazel (OPPO tree builds with Bazel): md_all is the
+# core, the ports, udc and the md_all_need_srcs of fsm/ and hif/ (eccci/fsm, eccci/hif BUILD.bazel)
+obj-$(CCCI_OBJ) += ccci_auxadc.o ccci_md_all.o
+ccci_md_all-y := ccci_bm.o ccci_core.o ccci_modem.o port/ccci_mbrain.o port/ccci_swtp.o \
+	port/port_cfg.o port/port_char.o port/port_ctlmsg.o port/port_ipc.o port/port_kernel_interface.o \
+	port/port_poller.o port/port_proxy.o port/port_rpc.o port/port_smem.o port/port_sysmsg.o \
+	port/port_udc.o udc/udc.o fsm/ap_md_mem.o fsm/ap_md_reg_dump.o fsm/ap_md_reg_dump_gen93.o \
+	fsm/ap_md_reg_dump_gen95.o fsm/ap_md_reg_dump_gen97.o fsm/ccci_fsm.o fsm/ccci_fsm_ee.o fsm/ccci_fsm_ioctl.o \
+	fsm/ccci_fsm_monitor.o fsm/ccci_fsm_poller.o fsm/ccci_fsm_sys.o fsm/mdee_dumper_v1.o fsm/mdee_dumper_v2.o \
+	fsm/mdee_dumper_v3.o fsm/mdee_dumper_v5.o fsm/mdee_dumper_v6.o fsm/md_sys1_platform.o fsm/modem_sys1.o \
+	fsm/criticallog_class.o fsm/oplus_criticallog.o hif/ccci_hif.o
+
 
 
 
