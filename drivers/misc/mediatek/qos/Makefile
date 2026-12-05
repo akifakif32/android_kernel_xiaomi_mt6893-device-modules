@@ -23,9 +23,10 @@ ifeq ($(CONFIG_MTK_QOS_LEGACY),y)
 obj-$(CONFIG_MTK_QOS_FRAMEWORK) += mtk_qos_legacy.o
 mtk_qos_legacy-objs := mtk_qos_common.o mtk_qos_bound.o mtk_qos_sysfs.o qos-legacy.o mtk_qos_ipi_v1.o
 else
-#obj-$(CONFIG_MTK_QOS_FRAMEWORK) += mtk_qos.o
+# mtk_qos was only defined in BUILD.bazel (lyriq loads it on MT6893)
+obj-$(CONFIG_MTK_QOS_FRAMEWORK) += mtk_qos.o
 ifeq ($(CONFIG_MTK_QOS_MT6893),y)
-#mtk_qos-objs := mtk_qos_common.o  mtk_qos_bound.o  mtk_qos_sysfs.o mtk_qos_share.o qos-v6893.o
+mtk_qos-objs := mtk_qos_common.o  mtk_qos_bound.o  mtk_qos_sysfs.o mtk_qos_share.o qos-v6893.o
 else ifeq ($(CONFIG_MTK_QOS_MT6833),y)
 mtk_qos-objs := mtk_qos_common.o  mtk_qos_bound.o  mtk_qos_sysfs.o mtk_qos_share.o qos-v6833.o
 else

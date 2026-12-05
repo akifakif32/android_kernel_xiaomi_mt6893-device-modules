@@ -114,9 +114,12 @@ void qos_force_polling_mode(int enable, unsigned int userID)
 	qos_ipi_d.u.qos_force_polling.userID = userID;
 	qos_ipi_d.u.qos_force_polling.enable = enable;
 	// pr_info("%s: userID: %d, enable: %d\n", __func__, userID, enable);
+	/* SCMI-only command: the SSPM v2 firmware (4.14 era, IPI) has no such call */
+#ifdef MTK_SCMI
 	qos_ipi_to_sspm_scmi_command(qos_ipi_d.cmd,
 		qos_ipi_d.u.qos_force_polling.userID,
 		qos_ipi_d.u.qos_force_polling.enable, 0, 0);
+#endif
 }
 EXPORT_SYMBOL_GPL(qos_force_polling_mode);
 
@@ -126,8 +129,11 @@ void qos_evt_tri_dbg_enable(int enable)
 
 	qos_ipi_d.cmd = QOS_IPI_EVT_TRI_DEBUG;
 	qos_ipi_d.u.qos_evt_tri_dbg.enable = enable;
+	/* SCMI-only command: the SSPM v2 firmware (4.14 era, IPI) has no such call */
+#ifdef MTK_SCMI
 	qos_ipi_to_sspm_scmi_command(qos_ipi_d.cmd,
 		qos_ipi_d.u.qos_evt_tri_dbg.enable, 0, 0, 0);
+#endif
 }
 EXPORT_SYMBOL_GPL(qos_evt_tri_dbg_enable);
 
