@@ -18,8 +18,8 @@ $(warning CCU_MAKE_FILE_CALLED_2_1_1)
 
 platform = $(subst $\",,$(CONFIG_MTK_CAMERA_ISP_PLATFORM))
 
-# folder_name = isp6s
-# obj-$(CONFIG_MTK_CCU) += $(subst ",,$(folder_name))/
+# ccu_isp6s was only defined in BUILD.bazel; MT6893 uses the isp6s CCU, isp4 stays off
+obj-$(CONFIG_MTK_CCU) += isp6s/
 
 #ifeq ($(CONFIG_MTK_CCU),m)
 #obj-$(CONFIG_MTK_CCU) += isp4/
