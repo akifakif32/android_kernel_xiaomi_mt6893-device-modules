@@ -123,6 +123,21 @@ struct _modem_info {
 	unsigned int reserved[2];
 };
 
+/*
+ * hdr_tbl_inf as the Xiaomi 11T LK (4.14 era) writes it: md_type and ver are
+ * single bytes right after errno (24 bytes). 4.14 read it with this layout;
+ * read with struct _modem_info, md_type lands on reserved[0] and is 0.
+ */
+struct _modem_info_v1 {
+	unsigned long long base_addr;
+	unsigned int size;
+	char md_id;
+	char errno;
+	char md_type;
+	char ver;
+	unsigned int reserved[2];
+};
+
 static int lk_load_img_err_no;
 
 static void __iomem *s_g_lk_inf_base;
@@ -507,6 +522,7 @@ static void md_mem_info_parsing(void)
 {
 	struct _modem_info md_inf;
 	int md_num = 0;
+	int ret;
 
 	memset(&md_inf, 0, sizeof(md_inf));
 	if (mtk_ccci_find_args_val("hdr_count", (unsigned char *)&md_num,
@@ -515,9 +531,20 @@ static void md_mem_info_parsing(void)
 		s_g_lk_load_img_status |= LK_LOAD_MD_ERR_NO_MD_LOAD;
 		return;
 	}
-	if (mtk_ccci_find_args_val("hdr_tbl_inf", (unsigned char *)&md_inf,
-				sizeof(struct _modem_info)) < 0)
+	ret = mtk_ccci_find_args_val("hdr_tbl_inf", (unsigned char *)&md_inf,
+				sizeof(struct _modem_info));
+	CCCI_UTIL_INF_MSG("[hdr_tbl_inf] size %d\n", ret);
+	if (ret < 0)
 		CCCI_UTIL_INF_MSG("[hdr_tbl_inf] get fail, will pasing invalid data\n");
+	else if (ret == sizeof(struct _modem_info_v1)) {
+		struct _modem_info_v1 inf_v1;
+
+		memcpy(&inf_v1, &md_inf, sizeof(inf_v1));
+		md_inf.md_type = (unsigned char)inf_v1.md_type;
+		md_inf.ver = inf_v1.ver;
+		CCCI_UTIL_INF_MSG("[hdr_tbl_inf] v1 layout: md_type %u ver %d\n",
+			md_inf.md_type, (int)md_inf.ver);
+	}
 
 	/* MD ROM and RW part */
 #ifdef LK_LOAD_MD_INFO_DEBUG_EN
@@ -821,6 +848,18 @@ static int __init collect_lk_boot_arguments(void)
 		CCCI_UTIL_INF_MSG("device node no mediatek,mddriver node\n");
 		return -1;
 	}
+
+	/*
+	 * The newer MTK LK writes ccci,modem_info(_v2) into the node it finds by
+	 * this compatible. The Xiaomi 11T LK (4.14 era) writes it into /chosen
+	 * and into the root /mddriver node it finds by path, while the real
+	 * mddriver of the 6.12 base sits under /soc and is found first here.
+	 * 4.14 read it from /chosen (of_get_flat_dt_prop(chosen,
+	 * "ccci,modem_info_v2")): do the same when this node has neither.
+	 */
+	if (!of_find_property(node, "ccci,modem_info_v2", NULL) &&
+	    !of_find_property(node, "ccci,modem_info", NULL) && of_chosen)
+		node = of_chosen;
 
 	raw_ptr = (unsigned int *)of_get_property(node, "ccci,modem_info_v2",
 			NULL);
