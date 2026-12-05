@@ -606,7 +606,8 @@ static int wl2866d_driver_register(int index, struct regmap *regmap)
 	}
 
 	if (pwl2866d_class == NULL) {
-		pwl2866d_class = class_create(THIS_MODULE, WL2866D_CLASS_NAME);
+		/* 6.4+ class_create() takes the name only (4.14: owner, name) */
+		pwl2866d_class = class_create(WL2866D_CLASS_NAME);
 		if (IS_ERR(pwl2866d_class)) {
 			int ret = PTR_ERR(pwl2866d_class);
 			wl2866d_debug("Unable to create class, err = %d\n", ret);
@@ -628,8 +629,8 @@ static int wl2866d_driver_register(int index, struct regmap *regmap)
 
 	return 0;
 }
-static int wl2866d_regulator_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+/* 6.3+ i2c probe has no i2c_device_id argument (4.14 had it; unused here) */
+static int wl2866d_regulator_probe(struct i2c_client *client)
 {
 	int rc                = 0;
 	unsigned int val      = 0xFF;
@@ -701,3 +702,7 @@ static struct i2c_driver wl2866d_regulator_driver = {
 
 module_i2c_driver(wl2866d_regulator_driver);
 
+
+/* 4.14 built this in (=y); as a 6.12 module it needs a license tag */
+MODULE_DESCRIPTION("WillSemi WL2866D camera LDO regulator");
+MODULE_LICENSE("GPL v2");

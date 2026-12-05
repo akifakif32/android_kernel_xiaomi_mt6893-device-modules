@@ -63,6 +63,14 @@ config DEVICE_MODULES_REGULATOR_MT6358
 	  This driver supports the control of different power rails of device
 	  through regulator interface.
 
+config REGULATOR_WL2866D
+	tristate "WillSemi WL2866D camera LDO regulator"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Two-channel LDO the Xiaomi 11T uses for its camera sensors
+	  (from the 4.14 kernel).
+
 config REGULATOR_MT6359P
 	tristate "MediaTek MT6359P PMIC"
 	depends on DEVICE_MODULES_MFD_MT6397
