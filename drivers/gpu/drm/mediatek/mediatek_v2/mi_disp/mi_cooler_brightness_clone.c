@@ -23,7 +23,7 @@
 #include <linux/types.h>
 #include <linux/kobject.h>
 
-#include "mt-plat/mtk_thermal_monitor.h"
+#include <linux/thermal.h>
 
 #include "mi_disp_feature.h"
 #include "mi_dsi_display.h"
@@ -108,7 +108,18 @@ static int mi_cooler_brightness_clone_register_ltf(struct mtk_dsi *dsi)
 {
 	mi_cooler_brightness_clone_dprintk("register ltf\n");
 
-	cl_backlight_dev[0] = mtk_thermal_cooling_device_register
+	/*
+	 * 4.14 registered this through the MTK legacy thermal wrapper; display and
+	 * thermal were both built in. On 6.12 mediatek-drm is a module, and the
+	 * legacy thermal_monitor module reaches ccci_md_all (mtk_ppm_v3 ->
+	 * mtk_bp_thl), which itself needs mediatek-drm: a module dependency cycle
+	 * that neither can load past. MTK keeps the display free of thermal
+	 * dependencies, so use the core API. The wrapper only added
+	 * /proc/mtkcooler/<type> and conditional cooling, which no stock thermal
+	 * policy uses for this cooler; mi_thermald finds it by its type in
+	 * /sys/class/thermal (thermald-devices.conf cooling_name).
+	 */
+	cl_backlight_dev[0] = thermal_cooling_device_register
 			("brightness0-clone", (void *)dsi,
 			 &mi_cooler_brightness_clone_ops);
 
@@ -120,7 +131,7 @@ static void mi_cooler_brightness_clone_unregister_ltf(void)
 	mi_cooler_brightness_clone_dprintk("unregister ltf\n");
 
 	if (cl_backlight_dev[0]) {
-		mtk_thermal_cooling_device_unregister
+		thermal_cooling_device_unregister
 			(cl_backlight_dev[0]);
 		cl_backlight_dev[0] = NULL;
 	}
