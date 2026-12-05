@@ -17,15 +17,26 @@
  * screen_state (on: target / 100, off: target % 100), and applies its levels
  * again when screen_state or usb_online changes: the charger drops a level
  * written while it is offline and clears the thermal vote on plug-in.
- * cpu_limits is left out: 4.14 passed it to PPM sysboost, which 6.12 has
- * not; without the node mi_thermald writes scaling_max_freq, which works.
+ *
+ * cpu_limits: mi_thermald writes "cpu<N> <kHz>" for each CPU. 4.14 passed
+ * it to PPM sysboost (BOOST_BY_XM_THERMAL) with a cluster map written for
+ * MT6877 ("cluster 0: 0-5, cluster 1: 6-7"), so on MT6893 the limits of
+ * cpu0-5 went to the little cluster, those of cpu6-7 to the medium one and
+ * the prime core never got one; PPM dropped a value above the cluster's top
+ * frequency. Without the node mi_thermald writes scaling_max_freq of every
+ * CPU instead, which caps the prime core together with the medium cluster
+ * (1632 MHz under a sustained load, where 4.14 kept 2600). The 4.14 routing
+ * is kept, with a frequency QoS request on the cluster's policy in place of
+ * the PPM sysboost limit.
  */
 
 #include <linux/atomic.h>
+#include <linux/cpufreq.h>
 #include <linux/device.h>
 #include <linux/kernel.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
+#include <linux/pm_qos.h>
 #include <linux/power_supply.h>
 #include <linux/string.h>
 #include <linux/sysfs.h>
@@ -74,7 +85,7 @@ static const struct thermal_cooling_device_ops batt_cooling_ops = {
 
 static struct thermal_cooling_device *batt_cdev;
 
-/* /sys/class/thermal/thermal_message, the 4.14 nodes but cpu_limits */
+/* /sys/class/thermal/thermal_message, the 4.14 nodes */
 
 static atomic_t switch_mode = ATOMIC_INIT(-1);
 static atomic_t balance_mode = ATOMIC_INIT(0);
@@ -194,6 +205,55 @@ static ssize_t usb_online_show(struct device *dev,
 }
 static DEVICE_ATTR(usb_online, 0664, usb_online_show, NULL);
 
+/* PPM clusters 0 (cpu0-3) and 1 (cpu4-6), the targets of the 4.14 map */
+static const unsigned int cpu_limits_cluster_cpu[] = { 0, 4 };
+static struct freq_qos_request cpu_limits_req[ARRAY_SIZE(cpu_limits_cluster_cpu)];
+static DEFINE_MUTEX(cpu_limits_lock);
+
+static ssize_t cpu_limits_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+static ssize_t cpu_limits_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t len)
+{
+	struct cpufreq_policy *policy;
+	unsigned int cpu, max, cluster;
+	int ret = 0;
+
+	if (sscanf(buf, "cpu%u %u", &cpu, &max) != 2)
+		return -EINVAL;
+
+	/* 4.14: cpu0-5 -> cluster 0, cpu6-7 -> cluster 1, else PPM refused */
+	if (cpu > 7)
+		return len;
+	cluster = cpu <= 5 ? 0 : 1;
+
+	policy = cpufreq_cpu_get(cpu_limits_cluster_cpu[cluster]);
+	if (!policy)
+		return -ENODEV;
+
+	/* PPM sysboost kept the old limit for a value above the top OPP */
+	if (max <= policy->cpuinfo.max_freq) {
+		mutex_lock(&cpu_limits_lock);
+		if (freq_qos_request_active(&cpu_limits_req[cluster]))
+			ret = freq_qos_update_request(&cpu_limits_req[cluster],
+						      max);
+		else
+			ret = freq_qos_add_request(&policy->constraints,
+						   &cpu_limits_req[cluster],
+						   FREQ_QOS_MAX, max);
+		mutex_unlock(&cpu_limits_lock);
+	}
+	cpufreq_cpu_put(policy);
+
+	return ret < 0 ? ret : len;
+}
+static DEVICE_ATTR(cpu_limits, 0664, cpu_limits_show, cpu_limits_store);
+
 static struct attribute *thermal_message_attrs[] = {
 	&dev_attr_sconfig.attr,
 	&dev_attr_balance_mode.attr,
@@ -206,6 +266,7 @@ static struct attribute *thermal_message_attrs[] = {
 	&dev_attr_board_sensor_temp.attr,
 	&dev_attr_charger_temp.attr,
 	&dev_attr_usb_online.attr,
+	&dev_attr_cpu_limits.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(thermal_message);
@@ -310,8 +371,14 @@ void mi_thermal_interface_init(void)
 
 void mi_thermal_interface_exit(void)
 {
+	unsigned int i;
+
 	if (!batt_cdev)
 		return;
+
+	for (i = 0; i < ARRAY_SIZE(cpu_limits_req); i++)
+		if (freq_qos_request_active(&cpu_limits_req[i]))
+			freq_qos_remove_request(&cpu_limits_req[i]);
 
 	power_supply_unreg_notifier(&usb_online_nb);
 	mtk_disp_notifier_unregister(&screen_state_nb);
