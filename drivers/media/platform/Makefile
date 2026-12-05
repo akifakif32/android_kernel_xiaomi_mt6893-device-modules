@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 
-#obj-$(CONFIG_DEVICE_MODULES_VIDEO_MEDIATEK_JPEG)	+= mtk-jpeg/
+# mtk_jpeg was only defined in BUILD.bazel
+obj-$(CONFIG_DEVICE_MODULES_VIDEO_MEDIATEK_JPEG)	+= mtk-jpeg/
 
 obj-y					+= mtk-isp/
 
