@@ -37,8 +37,8 @@ obj-$(CONFIG_MTK_MDP) += mdp/
 obj-$(CONFIG_MTK_DVFSRC_HELPER) += dvfsrc/
 obj-$(CONFIG_MTK_V4L2_LENS) += lens/
 obj-$(CONFIG_MTK_LENS)      += lens/
-#obj-$(CONFIG_MTK_FLASHLIGHT) += flashlight/
-#obj-$(CONFIG_MTK_V4L2_FLASHLIGHT) += flashlight/v4l2/
+# Only in BUILD.bazel before (flashlight, mtk-composite); the v4l2/ sensor-flash chips are not on agate
+obj-$(CONFIG_MTK_FLASHLIGHT) += flashlight/
 obj-$(CONFIG_MMSTAT_TRACER) += mmstat/
 obj-$(CONFIG_MTK_SSC_MODULE) += ssc/
 obj-$(CONFIG_MTK_SWPM_MODULE) += swpm/

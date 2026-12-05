@@ -20,7 +20,10 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/thermal.h>
+/* is_project() comes from OPLUS's project info module, which is not part of this tree */
+#if IS_ENABLED(CONFIG_OPLUS_SYSTEM_PROJECT)
 #include <soc/oplus/system/oplus_project.h>
+#endif
 
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
@@ -379,6 +382,7 @@ int flashlight_dev_register(
 	int type_index, ct_index, part_index;
 	int i;
 
+#if IS_ENABLED(CONFIG_OPLUS_SYSTEM_PROJECT)
 	if (is_project(24267) || is_project(24268) || is_project(24269)) {
 		flashlight_id = flashlight_id_24267;
 		flashlight_device_num = 1;
@@ -386,6 +390,7 @@ int flashlight_dev_register(
 		flashlight_id = flashlight_id_cl4;
 		flashlight_device_num = 1;
 	}
+#endif
 
 	for (i = 0; i < flashlight_device_num; i++) {
 		if (!strncmp(name, flashlight_id[i].name,
