@@ -257,9 +257,15 @@ static ssize_t kcfg_setting_show(char *buf)
 	} else if (actual_write >= 4096 - 16 - curr)
 		actual_write = 4096 - 16 - curr - 1;
 	curr += actual_write;
-	/* Reserve 16 byte to store size info */
+	/*
+	 * Keep the 4.14 layout, one flag per modem (MD1..MD5): the stock
+	 * ccci_mdinit parses it. With a single flag its MD3 instance
+	 * (ccci_mdinit 2) takes MD3 as enabled and retries opening ccci_fs
+	 * about 100 times a second. MT6893 only has MD1.
+	 * Reserve 16 byte to store size info
+	 */
 	actual_write = snprintf(&buf[curr], 4096 - 16 - curr,
-		"[modem en]:%c\n", md_en);
+		"[modem en]:%c-0-0-0-0\n", md_en);
 	if (actual_write < 0) {
 		CCCI_UTIL_ERR_MSG(
 			"%s-%d:snprintf fail,actual_write=%d\n",
