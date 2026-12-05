@@ -99,6 +99,8 @@ static void ccci_aed_v5(struct ccci_fsm_ee *mdee, unsigned int dump_flag,
 		goto err_exit1;
 	}
 	memset(mdee->ex_start_time, 0x0, sizeof(mdee->ex_start_time));
+#if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
+	/* OPPO minidump hash for the AEE report: its variables are AEE-only (declared above) */
 		//#ifdef OPLUS_FEATURE_MODEM_MINIDUMP
 	aed_str_for_hash = aed_str;
 	if( aed_str_for_hash != NULL ) {
@@ -179,6 +181,7 @@ static void ccci_aed_v5(struct ccci_fsm_ee *mdee, unsigned int dump_flag,
 		kfree(logBuf);
 	}
 //#endif /*OPLUS_FEATURE_MODEM_MINIDUMP*/
+#endif
 	/* MD ID must sync with aee_dump_ccci_debug_info() */
  err_exit1:
 	if ((dump_flag & CCCI_AED_DUMP_CCIF_REG) && (mdss_dbg != NULL)) {
