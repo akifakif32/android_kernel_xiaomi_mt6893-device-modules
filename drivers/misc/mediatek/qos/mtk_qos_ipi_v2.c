@@ -111,6 +111,16 @@ static void qos_sspm_enable(void)
 
 	qos_ipi_d.cmd = QOS_IPI_QOS_ENABLE;
 	qos_ipi_to_sspm_command(&qos_ipi_d, 1);
+
+	/*
+	 * 4.14 told the SSPM QoS that DVFSRC runs from helio_dvfsrc_enable() ->
+	 * helio_dvfsrc_sspm_init() (QOS_IPI_DVFSRC_ENABLE, dvfsrc_en 1), and the
+	 * agate SSPM firmware is that 4.14 one. 6.12 has no helio-dvfsrc to send
+	 * it; this module owns the IPIS_C_QOS channel, so send it here.
+	 */
+	qos_ipi_d.cmd = QOS_IPI_DVFSRC_ENABLE;
+	qos_ipi_d.u.dvfsrc_enable.dvfsrc_en = 1;
+	qos_ipi_to_sspm_command(&qos_ipi_d, 2);
 }
 #endif
 

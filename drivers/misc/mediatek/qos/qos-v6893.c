@@ -25,6 +25,11 @@ static const struct qos_ipi_cmd mt6893_qos_ipi_pin[] = {
 			.id = 0,
 			.valid = true,
 		},
+	/* 4.14 helio-dvfsrc-qos.c sent it to the 4.14 SSPM firmware the agate has (id 1) */
+	[QOS_IPI_DVFSRC_ENABLE] = {
+			.id = 1,
+			.valid = true,
+		},
 	[QOS_IPI_QOS_BOUND] = {
 			.id = 10,
 			.valid = true,
