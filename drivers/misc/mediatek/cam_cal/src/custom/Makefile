@@ -41,5 +41,6 @@ KERNEL_CAM_CAL := $(basename $(KERNEL_CAM_CAL_SRC))
 CAM_CAL_CONFIG_LIST := $(subst $(space),$(comma),$(foreach e,$(subst ",,$(KERNEL_CAM_CAL)),E($(e))))
 subdir-ccflags-y += -D'CAM_CAL_CONFIG_LIST=$(CAM_CAL_CONFIG_LIST)'
 
-camera_eeprom-objs += cam_cal_config.o
+# cam_cal_config.o is not in the BUILD.bazel srcs of camera_eeprom and nothing references it
+#camera_eeprom-objs += cam_cal_config.o
 camera_eeprom-objs += $(KERNEL_CAM_CAL_OBJ)

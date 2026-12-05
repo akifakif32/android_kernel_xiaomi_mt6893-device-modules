@@ -26,9 +26,10 @@
 # obj-$(CONFIG_MTK_CAM_CAL_ISP4_C) += isp4_c/
 # endif
 
-# ifneq (,$(filter $(CONFIG_MTK_CAM_CAL), m))
-# obj-$(CONFIG_MTK_CAM_CAL) += custom/
-# endif
+# camera_eeprom (custom/Makefile) was only defined in BUILD.bazel
+ifneq (,$(filter $(CONFIG_MTK_CAM_CAL), m))
+obj-$(CONFIG_MTK_CAM_CAL) += custom/
+endif
 
 # ifneq (,$(filter $(CONFIG_MTK_CAM_CAL_ISP6S_MON), m y))
 # obj-$(CONFIG_MTK_CAM_CAL_ISP6S_MON) += isp6s_mon/
