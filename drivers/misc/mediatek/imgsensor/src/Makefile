@@ -13,7 +13,8 @@
 #obj-$(CONFIG_MTK_IMGSENSOR_ISP3_M) += isp3_m/
 #obj-$(CONFIG_MTK_IMGSENSOR_ISP4_T) += isp4_t/
 #obj-$(CONFIG_MTK_IMGSENSOR_ISP4_C) += isp4_c/
-#obj-$(CONFIG_MTK_IMGSENSOR) += isp6s/
+# imgsensor_isp6s was only defined in BUILD.bazel
+obj-$(CONFIG_MTK_IMGSENSOR) += isp6s/
 #obj-$(CONFIG_MTK_IMGSENSOR_ISP6S_MON) += isp6s_mon/
 #obj-$(CONFIG_MTK_IMGSENSOR_ISP6S_MOU) += isp6s_mou/
 #obj-$(CONFIG_MTK_IMGSENSOR_ISP6S_LAG) += isp6s_lag/

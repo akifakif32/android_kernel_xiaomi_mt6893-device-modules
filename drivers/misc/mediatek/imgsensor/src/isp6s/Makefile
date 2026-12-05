@@ -13,6 +13,11 @@ subdir-ccflags-y += -I$(IMGSENSOR_DRIVER_PATH)/common/$(COMMON_VERSION) \
 	-I$(DEVICE_MODULES_PATH)/drivers/i2c/busses/ \
 	-I$(srctree)/drivers/thermal
 
+# imgsensor_kd_header (kd_*.h), mt-plat and n3d_fsync as in the BUILD.bazel target
+subdir-ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/imgsensor/inc \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat \
+	-I$(IMGSENSOR_DRIVER_PATH)/common/$(COMMON_VERSION)/n3d_fsync
+
 obj-$(CONFIG_MTK_IMGSENSOR) += imgsensor_isp6s.o
 imgsensor_isp6s-objs :=
 imgsensor_isp6s-objs += ../common/$(COMMON_VERSION)/imgsensor.o

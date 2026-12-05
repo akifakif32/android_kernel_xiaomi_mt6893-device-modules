@@ -11,12 +11,23 @@
 
 #include "imgsensor_sensor.h"
 #include "imgsensor_hw.h"
+#if IS_ENABLED(CONFIG_OPLUS_SYSTEM_PROJECT)
 #include <soc/oplus/system/oplus_project.h>
 #include "../../../../aw37004/aw37004.h"
-static DEFINE_MUTEX(avdd1_mutex);
-static DEFINE_MUTEX(avdd2_mutex);
 extern int aw37004_camera_power_up(int out_iotype, unsigned int out_val);
 extern int aw37004_camera_power_down(int out_iotype);
+#else
+/*
+ * The OPLUS project info (is_project()) and the aw37004 camera LDO are OPLUS
+ * board specifics that are not part of this tree; every other board takes the
+ * generic power sequence, so the project branches below are never selected.
+ */
+#define is_project(project)			false
+#define aw37004_camera_power_up(...)		((void)0)
+#define aw37004_camera_power_down(...)		((void)0)
+#endif
+static DEFINE_MUTEX(avdd1_mutex);
+static DEFINE_MUTEX(avdd2_mutex);
 
 /*the index is consistent with enum IMGSENSOR_HW_PIN*/
 char * const imgsensor_hw_pin_names[] = {
