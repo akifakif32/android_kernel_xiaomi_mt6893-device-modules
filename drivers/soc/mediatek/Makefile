@@ -28,6 +28,13 @@ obj-$(CONFIG_DEVICE_MODULES_MTK_MMSYS_MUTEX) += mtk-mutex.o
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmp
 obj-$(CONFIG_MTK_MMDVFS) += mtk-mmdvfs.o
 obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o
+# mtk-dvfsrc-start is only defined in BUILD.bazel. The DVFSRC_INIT call of the
+# mtk-dvfsrc probe makes the ATF hold the highest OPP while the frameworks come
+# up (MT6893: DVFSRC_SW_REQ4 0x7000, DDR 4266 Mbps / Vcore 750 mV), and only the
+# MTK_SIP_DVFSRC_START call of this driver, bound to the "mtk-dvfsrc-start"
+# child that mtk-dvfsrc registers, releases it. Without it the DDR never left
+# the top OPP. 4.14 never sent DVFSRC_INIT, so it had no hold to release.
+obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc-start.o
 # mtk-mbox and mtk_tinysys_ipi are only defined in BUILD.bazel, as
 # dependencies of the tinysys drivers; the SSPM v2 driver needs them.
 obj-$(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) += mtk-mbox.o mtk_tinysys_ipi.o
