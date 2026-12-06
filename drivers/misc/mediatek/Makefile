@@ -22,8 +22,13 @@ obj-$(CONFIG_MTK_ET) += et/
 obj-$(CONFIG_MMPROFILE) += mmp/
 obj-$(CONFIG_MMEVENT) += mme/
 obj-$(CONFIG_MTK_APUSYS_SUPPORT) += apusys/
-#obj-$(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM) += trusted_mem/
-#obj-$(CONFIG_MTK_ENABLE_GENIEZONE) += geniezone/
+# MT6893 runs the secure video path on GenieZone (MTEE): 4.14 had
+# CONFIG_MTK_GZ_KREE and CONFIG_MTK_SVP_ON_MTEE_SUPPORT, and the agate GZ
+# firmware answers (mTEE_SDK 2.2.2, trusty API 5). The vcodec, MDP and
+# secure heap need GZ and the trusted memory subsystem, which were only
+# built by Bazel.
+obj-$(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM) += trusted_mem/
+obj-$(CONFIG_MTK_ENABLE_GENIEZONE) += geniezone/
 obj-$(CONFIG_ISE_TRUSTY) += ise_trusty/
 obj-$(CONFIG_MTK_ISE_LPM_SUPPORT) += ise_lpm/
 obj-$(CONFIG_MTK_SECURITY_SW_SUPPORT) += masp/
