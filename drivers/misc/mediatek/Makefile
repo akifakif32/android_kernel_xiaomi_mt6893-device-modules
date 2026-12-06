@@ -120,7 +120,9 @@ obj-$(CONFIG_DEVICE_MODULES_MTK_IOMMU) += iommu/
 #obj-$(CONFIG_INTERCONNECT_MTK_MMQOS_COMMON) += mmqos/
 obj-$(CONFIG_MTK_MM_MONITOR) += mm_monitor/
 obj-$(CONFIG_MTK_GATE_IC) += gate_ic/
-#obj-$(CONFIG_MTK_WIDEVINE_DRM) += widevine_drm/
+# /dev/drm_wv for the Widevine L1 client of the TEE (TLCMdw opens it; without
+# it Widevine falls back to L3). Commented out in the import, like geniezone/.
+obj-$(CONFIG_MTK_WIDEVINE_DRM) += widevine_drm/
 obj-$(CONFIG_MTK_PGBOOST) += pgboost/
 obj-$(CONFIG_MTK_ZRAM) += mtk_zram/
 obj-$(CONFIG_MTK_MBRAINK)      += mbraink/
