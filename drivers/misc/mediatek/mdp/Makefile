@@ -27,6 +27,11 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/smi/ \
 
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq/mailbox/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/dma-buf/heaps
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq/ \
+	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat/ \
+	-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2/ \
+	-I$(DEVICE_MODULES_PATH)/drivers/media/platform/mtk-vcodec/ \
+	-I$(DEVICE_MODULES_PATH)/drivers/devfreq
 
 ifneq ($(filter y m, $(CONFIG_MTK_MME_SUPPORT)),)
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mme/
@@ -71,7 +76,23 @@ endif # !CONFIG_MTK_GMO_RAM_OPTIMIZE
 #==========================================================================
 
 # obj-$(CONFIG_MTK_MDP) += cmdq_helper_inf.o
+# The dummy exports the same mdp_* symbols as the real driver: only one of them
+ifeq ($(CONFIG_MTK_MDP_MT6893),)
 obj-$(CONFIG_MTK_MDP_DUMMY) += mdp_drv_dummy.o
+endif
+# The MT6893 MDP driver (/dev/mtk_mdp, /dev/mdp_sync) was only defined in
+# BUILD.bazel. The HWC (hwcomposer.mt6893.so via libdpframework) and the
+# Codec2 decoder use it to convert video frames to a display format; with
+# only the dummy, a decoded frame went to the GPU, which cannot sample the
+# MTK YUV format, and SurfaceFlinger aborted. Built without the secure path
+# (cmdq-sec, mtk_sec_heap are not built).
+obj-$(CONFIG_MTK_MDP) += cmdq_helper_inf.o
+obj-$(CONFIG_MTK_MDP_MT6893) += mdp_drv_mt6893.o
+mdp_drv_mt6893-objs := mdp_mt6893.o cmdq_device.o cmdq_helper_ext.o \
+	cmdq_mmp.o cmdq_prof.o cmdq_record.o cmdq_subsys_common.o cmdq_virtual.o \
+	mdp_common.o mdp_dpc.o mdp_driver.o mdp_event_common.o mdp_fence.o \
+	mdp_ioctl_ex.o
+CFLAGS_mdp_mt6893.o += -DMML_STASH_SUPPORT
 # ifeq ($(CONFIG_MTK_MDP), y)
 # obj-$(CONFIG_MTK_MDP_MT6768) += mdp_drv_mt6768.o
 # obj-$(CONFIG_MTK_MDP_MT6761) += mdp_drv_mt6761.o
