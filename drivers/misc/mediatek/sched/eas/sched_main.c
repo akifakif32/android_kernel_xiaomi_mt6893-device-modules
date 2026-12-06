@@ -195,6 +195,49 @@ static void sched_select_task_rq_fair_hook(void *ignore, struct task_struct *p,
 
 				mtk_find_energy_efficient_cpu(NULL, p, prev_cpu, sync, target_cpu, loom_select_reason);
 			}
+	} else if ((wake_flags & (WF_FORK | WF_EXEC)) && p->mm && p->nr_cpus_allowed > 1) {
+		/*
+		 * 4.14 placed forked user tasks with the HMP fork balance
+		 * (hmp_fork_balance: the least loaded CPU of the fastest HMP
+		 * domain). This hook only handled wakeups in 6.12, so mainline
+		 * fork/exec balancing (sched_balance_find_dst_cpu) picked the
+		 * group with the most idle CPUs, the little cluster, where
+		 * short-lived exec'd processes run about 2.5x slower. Prefer an
+		 * idle big CPU, the parent's cluster first, keep an exec'd task
+		 * that already runs on a big CPU in place, and fall back to the
+		 * least loaded big CPU for forks like hmp_domain_min_load().
+		 */
+		int c, best = -1;
+		int base = (wake_flags & WF_FORK) ? smp_processor_id() : prev_cpu;
+
+		if ((wake_flags & WF_EXEC) && topology_cluster_id(prev_cpu) != 0 &&
+		    cpumask_test_cpu(prev_cpu, p->cpus_ptr)) {
+			*target_cpu = prev_cpu;
+			return;
+		}
+		for_each_cpu_and(c, p->cpus_ptr, cpu_active_mask) {
+			if (topology_cluster_id(c) == 0 || !mtk_available_idle_cpu(c))
+				continue;
+			if (best < 0 || (topology_cluster_id(c) == topology_cluster_id(base) &&
+					 topology_cluster_id(best) != topology_cluster_id(base)))
+				best = c;
+		}
+		if (best < 0 && (wake_flags & WF_FORK)) {
+			/* No idle big CPU: lowest (load + 1) * nr_running, like 4.14 */
+			unsigned long w, best_w = ULONG_MAX;
+
+			for_each_cpu_and(c, p->cpus_ptr, cpu_active_mask) {
+				if (topology_cluster_id(c) == 0)
+					continue;
+				w = (cpu_rq(c)->cfs.avg.load_avg + 1) * cpu_rq(c)->nr_running;
+				if (w < best_w || (w == best_w && c == base)) {
+					best_w = w;
+					best = c;
+				}
+			}
+		}
+		if (best >= 0)
+			*target_cpu = best;
 	}
 
 }
