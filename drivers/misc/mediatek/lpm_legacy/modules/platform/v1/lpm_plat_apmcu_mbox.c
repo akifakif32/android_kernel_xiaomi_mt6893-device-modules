@@ -204,11 +204,18 @@ void mtk_wait_mbox_init_done(void)
 	mtk_set_mcupm_pll_mode(MCUPM_ARMPLL_OFF);
 	mtk_set_mcupm_buck_mode(MCUPM_BUCK_OFF_MODE);
 
+	/*
+	 * MCUPM_CM_CTRL lets the MCUPM feed the CPU stall counters to the CM
+	 * of the SSPM. 4.14 set it under CONFIG_MTK_CM_MGR, which MT6893 had
+	 * (cm_mgr_v1). In 6.12 that option is the new CM manager and the
+	 * MT6893 one is CONFIG_MTK_CM_MGR_LEGACY_V1, so the bit was dropped:
+	 * PWR_CTRL_EN read 0x7 and the SSPM CM saw zero stall on every CPU
+	 * (QoS SRAM CM_STALL_RATIO all 0, the DRAM never raised for a CPU
+	 * stalled on memory). MTK's 6.6 tree sets it unconditionally.
+	 */
 	mtk_mcupm_pwr_ctrl_setting(
 			 MCUPM_MCUSYS_CTRL |
-#if IS_ENABLED(CONFIG_MTK_CM_MGR)
 			 MCUPM_CM_CTRL |
-#endif
 			 MCUPM_BUCK_CTRL |
 			 MCUPM_ARMPLL_CTRL);
 }
