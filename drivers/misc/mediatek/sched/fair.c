@@ -2836,7 +2836,29 @@ fail:
 #endif // CONFIG_MTK_SCHED_VIP_TASK
 
 	if (*new_cpu == -1 && cpumask_test_cpu(target, p->cpus_ptr)) {
-		*new_cpu = target;
+		/*
+		 * No idle CPU is left. 4.14 handed this case to the HMP selector
+		 * (hmp_select_task_rq_fair -> hmp_select_cpu), which took the
+		 * allowed CPU of the cluster with the lowest (load + 1) * nr_running
+		 * and kept prev on a tie. 6.12 has no HMP and only chose between
+		 * the waker and prev here, so a task that wakes often while every
+		 * CPU of its cluster is busy (SystemUI with all little CPUs loaded)
+		 * stacked on one CPU and delayed the task running there. Pick the
+		 * least loaded allowed CPU of the target's cluster like 4.14 did.
+		 */
+		int c, best = target;
+		unsigned long best_w = ULONG_MAX, w;
+
+		for_each_cpu_and(c, &allowed_cpu_mask, p->cpus_ptr) {
+			if (topology_cluster_id(c) != topology_cluster_id(target))
+				continue;
+			w = (cpu_load(cpu_rq(c)) + 1) * cpu_rq(c)->nr_running;
+			if (w < best_w || (w == best_w && c == prev_cpu)) {
+				best_w = w;
+				best = c;
+			}
+		}
+		*new_cpu = best;
 		backup_reason = LB_BACKUP_AFFINE_WITHOUT_IDLE_CAP;
 		goto backup_unlock;
 	}
