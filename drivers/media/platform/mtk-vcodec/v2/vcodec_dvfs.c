@@ -5,6 +5,7 @@
  */
 
 
+#include <linux/vmalloc.h>
 #include <linux/time.h>
 #include <linux/ktime.h>
 #include <linux/timekeeping.h>

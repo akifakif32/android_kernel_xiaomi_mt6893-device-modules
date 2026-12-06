@@ -3,6 +3,7 @@
  * Copyright (c) 2016 MediaTek Inc.
  * Author: Tiffany Lin <tiffany.lin@mediatek.com>
  */
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
@@ -36,7 +37,15 @@
 #endif
 
 #if IS_ENABLED(CONFIG_MTK_TASK_TURBO)
+/*
+ * The 6.6 task_turbo exported enforce_ct_to_vip() from task_turbo_v.h; the
+ * 6.12 one calls it through task_turbo_enforce_ct_to_vip_fp (vip_engine.h)
+ * and is not built here, so the encoder CPU hint goes without the VIP boost.
+ */
+#define VENC_USE_TASK_TURBO 0
+#if VENC_USE_TASK_TURBO
 #include "task_turbo_v.h"
+#endif
 #endif
 
 //#define VENC_PRINT_DTS_INFO
@@ -490,7 +499,7 @@ void mtk_venc_dvfs_sync_vsi_data(struct mtk_vcodec_ctx *ctx)
 	dev->venc_dvfs_params.target_freq = inst->vsi->config.target_freq;
 	dev->venc_dvfs_params.target_bw_factor = inst->vsi->config.target_bw_factor;
 	mtk_vcodec_cpu_adaptive_ctrl(ctx, inst->vsi->config.cpu_hint);
-#if IS_ENABLED(CONFIG_MTK_TASK_TURBO)
+#if VENC_USE_TASK_TURBO
 	if (inst->vsi->config.cpu_hint) {
 		if (enforce_ct_to_vip(1, VIDEO) != 0)
 			mtk_v4l2_debug(0, "[VENC] enable ct to TA Fail");

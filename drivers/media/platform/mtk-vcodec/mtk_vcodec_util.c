@@ -6,6 +6,7 @@
 */
 
 #include <linux/module.h>
+#include <linux/vmalloc.h>
 #include <linux/dma-resv.h>
 #include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>

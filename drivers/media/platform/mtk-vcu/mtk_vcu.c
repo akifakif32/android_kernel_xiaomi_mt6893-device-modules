@@ -4,6 +4,7 @@
  * Author: Andrew-CT Chen <andrew-ct.chen@mediatek.com>
  */
 
+#include <linux/vmalloc.h>
 #include <asm/cacheflush.h>
 #include <linux/cdev.h>
 #include <linux/delay.h>
@@ -3129,9 +3130,8 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 			devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
 	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+		/* 6.12: dma_set_max_seg_size() returns void */
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 #endif
 
@@ -3418,7 +3418,8 @@ static const struct of_device_id mtk_vcu_match[] = {
 
 MODULE_DEVICE_TABLE(of, mtk_vcu_match);
 
-static int mtk_vcu_remove(struct platform_device *pdev)
+/* 6.12: platform_driver.remove returns void */
+static void mtk_vcu_remove(struct platform_device *pdev)
 {
 	struct mtk_vcu *vcu = platform_get_drvdata(pdev);
 
@@ -3431,8 +3432,6 @@ static int mtk_vcu_remove(struct platform_device *pdev)
 	class_destroy(vcu->vcu_class);
 	cdev_del(vcu->vcu_cdev);
 	unregister_chrdev_region(vcu->vcu_devno, 1);
-
-	return 0;
 }
 
 static const struct dev_pm_ops mtk_vcu_pm_ops = {
@@ -3500,9 +3499,8 @@ static int mtk_vcu_io_probe(struct platform_device *pdev)
 			devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
 	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+		/* 6.12: dma_set_max_seg_size() returns void */
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 #endif
 
@@ -3517,9 +3515,8 @@ static const struct of_device_id mtk_vcu_io_match[] = {
 
 MODULE_DEVICE_TABLE(of, mtk_vcu_io_match);
 
-static int mtk_vcu_io_remove(struct platform_device *pdev)
+static void mtk_vcu_io_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static struct platform_driver mtk_vcu_io_driver = {

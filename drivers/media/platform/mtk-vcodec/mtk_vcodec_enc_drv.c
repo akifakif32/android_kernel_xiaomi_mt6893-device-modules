@@ -623,9 +623,8 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 			devm_kzalloc(dev->smmu_dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
 	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(dev->smmu_dev, (unsigned int)DMA_BIT_MASK(34));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+		/* 6.12: dma_set_max_seg_size() returns void */
+		dma_set_max_seg_size(dev->smmu_dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 #endif
 	mtk_v4l2_debug(0, "encoder registered as /dev/video%d",
@@ -708,7 +707,8 @@ static const struct of_device_id mtk_vcodec_enc_match[] = {
 };
 MODULE_DEVICE_TABLE(of, mtk_vcodec_enc_match);
 
-static int mtk_vcodec_enc_remove(struct platform_device *pdev)
+/* 6.12: platform_driver.remove returns void */
+static void mtk_vcodec_enc_remove(struct platform_device *pdev)
 {
 	struct mtk_vcodec_dev *dev = platform_get_drvdata(pdev);
 
@@ -733,7 +733,7 @@ static int mtk_vcodec_enc_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 		venc_vcp_remove(dev);
 #endif
-	return 0;
+
 }
 
 static const struct dev_pm_ops mtk_vcodec_enc_pm_ops = {
