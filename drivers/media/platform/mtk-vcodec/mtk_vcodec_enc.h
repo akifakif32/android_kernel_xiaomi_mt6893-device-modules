@@ -31,7 +31,7 @@
 struct mtk_video_enc_buf {
 	struct vb2_v4l2_buffer vb;
 	struct list_head list;
-	u64 param_change;
+	u32 param_change;
 	struct mtk_enc_params enc_params;
 	enum eos_types lastframe;
 	int    flags;
@@ -46,11 +46,8 @@ extern const struct v4l2_m2m_ops mtk_venc_m2m_ops;
 void mtk_venc_unlock(struct mtk_vcodec_ctx *ctx, u32 hw_id);
 int mtk_venc_lock(struct mtk_vcodec_ctx *ctx, u32 hw_id, bool sec);
 void mtk_venc_queue_error_event(struct mtk_vcodec_ctx *ctx);
-void mtk_venc_queue_videogo_info_event(struct mtk_vcodec_ctx *ctx, unsigned int info);
 int mtk_vcodec_enc_queue_init(void *priv, struct vb2_queue *src_vq,
 	struct vb2_queue *dst_vq);
-void venc_worker_probe(struct mtk_vcodec_dev *dev);
-void venc_worker_remove(struct mtk_vcodec_dev *dev);
 void mtk_vcodec_enc_empty_queues(struct file *file, struct mtk_vcodec_ctx *ctx);
 void mtk_vcodec_enc_release(struct mtk_vcodec_ctx *ctx);
 int mtk_vcodec_enc_ctrls_setup(struct mtk_vcodec_ctx *ctx);

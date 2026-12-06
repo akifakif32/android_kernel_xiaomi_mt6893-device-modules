@@ -143,11 +143,6 @@ enum vdec_reset_type {
  *                       get codec supported frame size & alignment info
  */
 enum vdec_get_param_type {
-	GET_PARAM_VDEC_CAP_SUPPORTED_FORMATS,
-	GET_PARAM_VDEC_CAP_FRAME_SIZES,
-	GET_PARAM_VDEC_CAP_FRAMEINTERVALS,
-	GET_PARAM_VDEC_CAP_MAX_BUF_INFO,
-	/** only for kernel **/
 	GET_PARAM_DISP_FRAME_BUFFER,
 	GET_PARAM_FREE_FRAME_BUFFER,
 	GET_PARAM_FREE_BITSTREAM_BUFFER,
@@ -155,6 +150,9 @@ enum vdec_get_param_type {
 	GET_PARAM_CROP_INFO,
 	GET_PARAM_DPB_SIZE,
 	GET_PARAM_FRAME_INTERVAL,
+	GET_PARAM_ERRORMB_MAP,
+	GET_PARAM_VDEC_CAP_SUPPORTED_FORMATS,
+	GET_PARAM_VDEC_CAP_FRAME_SIZES,
 	GET_PARAM_COLOR_DESC,
 	GET_PARAM_ASPECT_RATIO,
 	GET_PARAM_PLATFORM_SUPPORTED_FIX_BUFFERS,
@@ -162,9 +160,10 @@ enum vdec_get_param_type {
 	GET_PARAM_INPUT_DRIVEN,
 	GET_PARAM_OUTPUT_ASYNC,
 	GET_PARAM_LOW_POWER_MODE,
-	GET_PARAM_VDEC_HW_TIME,
 	GET_PARAM_INTERLACING_FIELD_SEQ,
+	GET_PARAM_VDEC_CAP_FRAMEINTERVALS,
 	GET_PARAM_RES_INFO,
+	GET_PARAM_VDEC_CAP_MAX_BUF_INFO,
 	GET_PARAM_BANDWIDTH_INFO,
 	GET_PARAM_TRICK_MODE,
 	GET_PARAM_VDEC_VCU_VPUD_LOG,
@@ -219,7 +218,6 @@ enum vdec_set_param_type {
 	SET_PARAM_VDEC_PWR_CTRL,
 	SET_PARAM_VDEC_VCU_VPUD_LOG,
 	SET_PARAM_VDEC_IN_GROUP,
-	SET_PARAM_VDEC_CUSTOM_HDR_MODE,
 	SET_PARAM_MAX = 0xFFFFFFFF
 };
 
@@ -504,7 +502,7 @@ struct vdec_vsi {
 	struct mtk_dec_params dec_params;
 	struct vdec_dec_info dec;
 	struct vdec_pic_info pic;
-	struct v4l2_mtk_color_desc color_desc;
+	struct mtk_color_desc color_desc;
 	struct v4l2_rect crop;
 	struct v4l2_fract time_per_frame;
 	__u32 aspect_ratio;
@@ -513,12 +511,9 @@ struct vdec_vsi {
 	__u32 codec_type;
 	__u8 input_driven;
 	__u8 output_async;
-	__u8 output_async_handling;
 	__u8 low_pw_mode;
-	__u8 dynamic_low_latency;
 	__u8 in_group;
 	__u8 cpu_hint;
-	__u8 thermal_hint;
 	__s8 crc_path[256];
 	__s8 golden_path[256];
 	__u64 general_buf_dma;
@@ -535,8 +530,6 @@ struct vdec_vsi {
 	__u8 trick_mode;
 	__u8 flush_type;
 	__u32 ctx_id;
-	__u32 hw_proc_cnt[MTK_VDEC_HW_NUM];
-	__u32 hw_proc_time[MTK_VDEC_HW_NUM];
 	/* mmdvfs param from up */
 	__s32 op_rate;
 	__s32 op_rate_adaptive;
@@ -545,7 +538,7 @@ struct vdec_vsi {
 	__s32 target_freq;
 	__u32 is_active;
 	struct vdec_resource_info res_info;
-	struct v4l2_vdec_bandwidth_info bandwidth_info;
+	struct vdec_bandwidth_info bandwidth_info;
 };
 
 struct vdec_common_vsi {

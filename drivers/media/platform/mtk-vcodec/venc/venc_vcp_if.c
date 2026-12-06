@@ -9,34 +9,32 @@
 #include <linux/soc/mediatek/mtk_tinysys_ipi.h>
 #include <linux/mtk_vcu_controls.h>
 #include <linux/delay.h>
-#include <linux/sched.h>
-#include <linux/vmalloc.h>
+#include <soc/mediatek/smi.h>
 #include <media/v4l2-mem2mem.h>
+#include <linux/sched.h>
 #include <uapi/linux/sched/types.h>
 
-#include "mtk_vcodec_drv.h"
-#include "mtk_vcodec_util.h"
-#include "mtk_vcodec_enc.h"
-#include "venc_drv_base.h"
-#include "venc_ipi_msg.h"
-#include "venc_vcu_if.h"
+#include "../mtk_vcodec_drv.h"
+#include "../mtk_vcodec_util.h"
+#include "../mtk_vcodec_enc.h"
+#include "../venc_drv_base.h"
+#include "../venc_ipi_msg.h"
+#include "../venc_vcu_if.h"
 #include "mtk_vcodec_enc_pm.h"
-// TODO: need remove ISR ipis
-#include "mtk_vcodec_intr.h"
-
-#include <soc/mediatek/smi.h>
+#include "vcp_ipi_pin.h"
 #if IS_ENABLED(CONFIG_MTK_EMI)
 #include <soc/mediatek/emi.h>
 #endif
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 #include "vcp_status.h"
 #endif
-#include "mtk_irq_mon.h"
+// TODO: need remove ISR ipis
+#include "mtk_vcodec_intr.h"
 
 #ifdef CONFIG_MTK_ENG_BUILD
 #define IPI_TIMEOUT_MS          (10000U)
 #else
-#define IPI_TIMEOUT_MS          (5000U + ((mtk_vcodec_dbg | mtk_v4l2_dbg_level | mtk_vcodec_dvfs_qos_log_en) ? 5000U : 0U))
+#define IPI_TIMEOUT_MS          (5000U + ((mtk_vcodec_dbg | mtk_v4l2_dbg_level) ? 5000U : 0U))
 #endif
 #define IPI_SEND_TIMEOUT_MS	1000U
 #define IPI_FIRST_VENC_SETPARAM_TIMEOUT_MS    (60000U)
@@ -122,39 +120,6 @@ static struct device *get_dev_by_mem_type(struct venc_inst *inst, struct vcodec_
 		return NULL;
 }
 
-
-static void venc_get_bs_list(struct venc_inst *inst)
-{
-	struct ring_input_list *src_list = &inst->vsi->list_free;
-	struct ring_input_list *dst_list = &inst->list_free;
-
-	while (src_list->read_idx != src_list->write_idx) {
-
-		if (dst_list->count >= VENC_MAX_FB_NUM)
-			break;
-
-		mtk_vcodec_debug(inst, "bs list copy: src read_idx %d write_idx %d count %d, dst read_idx %d write_idx %d count %d, venc_bs_handle 0x%llx venc_fb_handle 0x%llx",
-			src_list->read_idx, src_list->write_idx, src_list->count,
-			dst_list->read_idx, dst_list->write_idx, dst_list->count,
-			src_list->venc_bs_va_list[src_list->read_idx],
-			src_list->venc_fb_va_list[src_list->read_idx]);
-
-		//ring_input_list structure requires sync between kernel and driver to ensure consistent data handling
-		dst_list->venc_bs_va_list[dst_list->write_idx] = src_list->venc_bs_va_list[src_list->read_idx];
-		dst_list->venc_fb_va_list[dst_list->write_idx] = src_list->venc_fb_va_list[src_list->read_idx];
-		dst_list->is_key_frm[dst_list->write_idx] = src_list->is_key_frm[src_list->read_idx];
-		dst_list->bs_size[dst_list->write_idx] = src_list->bs_size[src_list->read_idx];
-		dst_list->is_last_slice[dst_list->write_idx] = src_list->is_last_slice[src_list->read_idx];
-		dst_list->flags[dst_list->write_idx] = src_list->flags[src_list->read_idx];
-
-		dst_list->write_idx = (dst_list->write_idx + 1U) % VENC_MAX_FB_NUM;
-		dst_list->count++;
-
-		src_list->read_idx = (src_list->read_idx == VENC_MAX_FB_NUM - 1U) ? 0U : src_list->read_idx + 1U;
-		src_list->count = (VENC_MAX_FB_NUM + src_list->write_idx - src_list->read_idx) % VENC_MAX_FB_NUM;
-	}
-}
-
 static int venc_vcp_ipi_send(struct venc_inst *inst, void *msg, int len,
 	bool is_ack, bool need_wait_suspend, bool has_lock_dvfs)
 {
@@ -180,9 +145,7 @@ static int venc_vcp_ipi_send(struct venc_inst *inst, void *msg, int len,
 		ipi_wait_type = IPI_SEND_POLLING;
 
 	if (!is_ack) {
-		vcodec_trace_begin("msg_mutex(msg 0x%x)", msg_ap->msg_id);
 		mutex_lock(&inst->ctx->dev->ipi_mutex);
-		vcodec_trace_end();
 		if (need_wait_suspend) {
 			while (inst->ctx->dev->is_codec_suspending == 1) {
 				mutex_unlock(&inst->ctx->dev->ipi_mutex);
@@ -239,7 +202,6 @@ static int venc_vcp_ipi_send(struct venc_inst *inst, void *msg, int len,
 	mtk_v4l2_debug(2, "[%d] id %d len %d msg 0x%x is_ack %d %d",
 		inst->ctx->id, obj.id, obj.len, msg_ap->msg_id, is_ack, inst->vcu_inst.signaled);
 
-	vcodec_trace_begin("mtk_ipi_send(msg 0x%x is_ack %d)", msg_ap->msg_id, is_ack);
 	ipidev = vcp_get_ipidev(VENC_FEATURE_ID);
 	if (!ipidev) {
 		mtk_vcodec_err(inst, "[%d] vcp_get_ipidev(VENC_FEATURE_ID) get NULL", inst->ctx->id);
@@ -254,10 +216,8 @@ static int venc_vcp_ipi_send(struct venc_inst *inst, void *msg, int len,
 			goto ipi_err_wait_and_unlock;
 	}
 
-	if (is_ack) {
-		vcodec_trace_end();
+	if (is_ack)
 		return 0;
-	}
 
 	// if (!is_ack)
 
@@ -292,7 +252,7 @@ wait_ack:
 		mtk_vcodec_err(inst, "wait vcp ipi %X ack time out! %d %d",
 			msg_ap->msg_id, ret, inst->vcu_inst.failure);
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
-		dump_vcp_irq_status_ex();
+		dump_vcp_irq_status();
 #endif
 		goto ipi_err_wait_and_unlock;
 	} else if (-ERESTARTSYS == ret) {
@@ -307,14 +267,12 @@ wait_ack:
 			msg_ap->msg_id, ret, inst->vcu_inst.failure);
 		goto ipi_err_wait_and_unlock;
 	}
-	vcodec_trace_end();
 	mutex_unlock(&inst->ctx->dev->ipi_mutex);
 
 	return inst->vcu_inst.failure;
 
 ipi_err_wait_and_unlock:
 	timeout = 0;
-	vcodec_trace_end();
 	if (inst->vcu_inst.daemon_pid == vcp_cmd_ex(VENC_FEATURE_ID, VCP_GET_GEN, "venc_srv")) {
 		vcp_cmd_ex(VENC_FEATURE_ID, VCP_SET_HALT, "venc_srv");
 		while (inst->vcu_inst.daemon_pid == vcp_cmd_ex(VENC_FEATURE_ID, VCP_GET_GEN, "venc_srv")) {
@@ -633,12 +591,15 @@ int vcp_enc_ipi_handler(void *arg)
 			}
 		}
 		if (!msg_valid) {
-			if (vcu)
+			if (vcu) {
 				inst = container_of(vcu, struct venc_inst, vcu_inst);
-			else
+				ctx = vcu->ctx;
+			} else {
 				inst = NULL;
-			mtk_v4l2_err(" msg msg_id %X vcu not exist 0x%lx (inst 0x%lx)\n", msg->msg_id,
-				(unsigned long)vcu, (unsigned long)inst);
+				ctx = NULL;
+			}
+			mtk_v4l2_err(" msg msg_id %X vcu not exist 0x%lx (ctx 0x%lx, inst 0x%lx)\n", msg->msg_id,
+				(unsigned long)vcu, (unsigned long)ctx, (unsigned long)inst);
 			mtk_vcodec_dump_ctx_list(dev, 0);
 			mutex_unlock(&dev->ctx_mutex);
 			continue;
@@ -691,36 +652,21 @@ return_venc_ipi_ack:
 			wake_up(&vcu->wq_hd);
 			break;
 		case VCU_IPIMSG_ENC_PUT_BUFFER:
-			inst->put_bs_async = 0;
-			vcodec_trace_begin("venc_ipi(PUT_FRAME_BUFFER)");
 			mtk_enc_put_buf(ctx);
 			msg->msg_id = AP_IPIMSG_ENC_PUT_BUFFER_DONE;
 			venc_vcp_ipi_send(inst, msg, sizeof(*msg), true, false, false);
-			vcodec_trace_end();
-			break;
-		case VCU_ASYNCIPIMSG_ENC_PUT_FRAME_BUFFER:
-			inst->put_bs_async = 1;
-			inst->vsi->put_async_handling = 0;
-			vcodec_trace_begin("venc_ipi(ASYNC_PUT_FRAME_BUFFER)");
-			venc_get_bs_list(inst);
-			mtk_enc_put_buf(ctx);
-			vcodec_trace_end();
 			break;
 		case VCU_IPIMSG_ENC_MEM_ALLOC:
-			vcodec_trace_begin("venc_ipi(MEM_ALLOC)");
 			handle_venc_mem_alloc((void *)obj->share_buf);
 			msg->msg_id = AP_IPIMSG_ENC_MEM_ALLOC_DONE;
 			venc_vcp_ipi_send(inst, msg, sizeof(struct venc_vcu_ipi_mem_op),
 				true, false, false);
-			vcodec_trace_end();
 			break;
 		case VCU_IPIMSG_ENC_MEM_FREE:
-			vcodec_trace_begin("venc_ipi(MEM_FREE)");
 			handle_venc_mem_free((void *)obj->share_buf);
 			msg->msg_id = AP_IPIMSG_ENC_MEM_FREE_DONE;
 			venc_vcp_ipi_send(inst, msg, sizeof(struct venc_vcu_ipi_mem_op),
 				true, false, false);
-			vcodec_trace_end();
 			break;
 		// TODO: need remove HW locks /power ipis
 		case VCU_IPIMSG_ENC_WAIT_ISR:
@@ -821,40 +767,24 @@ static int venc_vcp_ipi_isr(unsigned int id, void *prdata, void *data, unsigned 
 	struct mtk_vcodec_msg_node *mq_node;
 	unsigned long flags;
 
-	irq_log_store();
 	msg = (struct venc_vcu_ipi_msg_common *)obj->share_buf;
 
 	// add to ipi msg list
 	spin_lock_irqsave(&dev->mq.lock, flags);
-	irq_log_store();
 	if (!list_empty(&dev->mq.nodes)) {
 		mq_node = list_entry(dev->mq.nodes.next, struct mtk_vcodec_msg_node, list);
 		memcpy(&mq_node->ipi_data, obj, sizeof(struct share_obj));
 		list_move_tail(&mq_node->list, &dev->mq.head);
 		atomic_inc(&dev->mq.cnt);
 		spin_unlock_irqrestore(&dev->mq.lock, flags);
-		irq_log_store();
 		mtk_v4l2_debug(8, "push ipi_id %x msg_id %x, ml_cnt %d",
 			obj->id, msg->msg_id, atomic_read(&dev->mq.cnt));
 		wake_up(&dev->mq.wq);
 	} else {
-		struct share_obj *obj;
-		struct venc_vcu_ipi_msg_common *msg;
-		int i = 0;
-
-		mtk_v4l2_err("mq no free nodes, ml_cnt %d", atomic_read(&dev->mq.cnt));
-		list_for_each_entry(mq_node, &dev->mq.head, list) {
-			obj = &mq_node->ipi_data;
-			msg = (struct venc_vcu_ipi_msg_common *)obj->share_buf;
-			mtk_v4l2_err("msg q idx %d [%d] msg_id %X, vcu %lx, status %d",
-				i, msg->ctx_id, msg->msg_id, (unsigned long)msg->ap_inst_addr, msg->status);
-			i++;
-		}
-		irq_log_store();
 		spin_unlock_irqrestore(&dev->mq.lock, flags);
+		mtk_v4l2_err("mq no free nodes\n");
 	}
 
-	irq_log_store();
 	return 0;
 }
 
@@ -863,146 +793,6 @@ static void venc_vcp_set_vcu(struct venc_vcu_inst *vcu)
 	vcu->daemon_pid = vcp_cmd_ex(VENC_FEATURE_ID, VCP_GET_GEN, "venc_srv");
 	if (vcu->ctx == vcu->ctx->dev_ctx)
 		vcu->abort = false;
-}
-
-extern struct VENC_SLB_CB_T mtk_venc_slb_cb;
-
-static int venc_vcp_suspend_release_slbc(struct mtk_vcodec_dev *dev)
-{
-	struct mtk_vcodec_ctx *ctx;
-	struct venc_inst *inst;
-	int curr_daemon_pid = vcp_cmd_ex(VENC_FEATURE_ID, VCP_GET_GEN, "venc_srv");
-
-	list_for_each_entry(ctx, &dev->ctx_list, list) {
-		if (ctx != NULL && ctx->drv_handle != 0 && ctx != &dev->dev_ctx) {
-			inst = (struct venc_inst *)ctx->drv_handle;
-			if (inst->vcu_inst.init_done && !inst->vcu_inst.abort &&
-			    inst->vcu_inst.daemon_pid == curr_daemon_pid) {
-				if (ctx->use_slbc == 1)
-					slbc_release(&ctx->sram_data);
-				if (ctx->use_slbc_extra == 1)
-					slbc_release(&ctx->sram_data_extra);
-			}
-		}
-	}
-	return 0;
-}
-
-static int venc_vcp_resume_request_slbc(struct mtk_vcodec_dev *dev)
-{
-	struct mtk_vcodec_ctx *ctx;
-	struct venc_ap_ipi_msg_set_param out_slb;
-	int curr_daemon_pid = vcp_cmd_ex(VENC_FEATURE_ID, VCP_GET_GEN, "venc_srv");
-	struct venc_inst *inst;
-	unsigned int ret_slb;
-	bool need_notify_driver = false;
-	unsigned int slbc_addr_backup = 0;
-
-	list_for_each_entry(ctx, &dev->ctx_list, list) {
-		if (ctx != NULL && ctx->drv_handle != 0 && ctx != &dev->dev_ctx) {
-			inst = (struct venc_inst *)ctx->drv_handle;
-			if (inst->vcu_inst.init_done && !inst->vcu_inst.abort &&
-			    inst->vcu_inst.daemon_pid == curr_daemon_pid) {
-
-				slbc_addr_backup = ctx->slbc_addr;
-				need_notify_driver = false;
-
-				if (ctx->use_slbc == 1) {
-					ctx->sram_data.uid = UID_MM_VENC;
-					ctx->sram_data.type = TP_BUFFER;
-					ctx->sram_data.size = 0;
-					ctx->sram_data.flag = FG_POWER;
-					if (slbc_request(&ctx->sram_data) >= 0) {
-						ctx->use_slbc = 1;
-						ctx->slbc_addr =
-							(unsigned int)(unsigned long)ctx->sram_data.paddr;
-					} else {
-						mtk_v4l2_debug(0, "[%d]slbc_request fail", ctx->id);
-						ctx->use_slbc = 0;
-						ctx->slbc_addr = 0;
-						need_notify_driver = true;
-					}
-					if (ctx->slbc_addr % 256 != 0 || ctx->slbc_addr == 0) {
-						mtk_v4l2_debug(0, "[%d]slbc_addr error 0x%x", ctx->id, ctx->slbc_addr);
-						ctx->use_slbc = 0;
-						ctx->slbc_addr = 0;
-						need_notify_driver = true;
-					}
-				}
-
-				if (ctx->use_slbc_extra == 1) {
-					ctx->sram_data_extra.uid = UID_MM_VENC_EXT;
-					ctx->sram_data_extra.type = TP_BUFFER;
-					ctx->sram_data_extra.size = 0;
-					ctx->sram_data_extra.flag = FG_POWER;
-					if (slbc_request(&ctx->sram_data_extra) >= 0) {
-						ctx->use_slbc_extra = 1;
-						ctx->slbc_addr_extra =
-							(unsigned int)(unsigned long)ctx->sram_data_extra.paddr;
-					} else {
-						mtk_v4l2_debug(0, "[%d]slbc_request_extra fail", ctx->id);
-						ctx->use_slbc_extra = 0;
-						ctx->slbc_addr = 0;
-						need_notify_driver = true;
-					}
-
-					if (ctx->slbc_addr_extra % 256 != 0 || ctx->slbc_addr_extra == 0) {
-						mtk_v4l2_debug(0, "[%d]slbc_addr_extra error 0x%x",
-							ctx->id, ctx->slbc_addr_extra);
-						ctx->use_slbc_extra = 0;
-						need_notify_driver = true;
-					}
-
-					if (ctx->use_slbc_extra) {
-						// use extra slbc address as slbc start address
-						ctx->slbc_addr = ctx->slbc_addr_extra;
-					} else if (ctx->use_slbc) { // request extra slbc fail, release all
-						mtk_v4l2_debug(0, "[%d]request extra slbc fail and release all slbc %p",
-							ctx->id, &ctx->sram_data);
-						slbc_release(&ctx->sram_data);
-						ctx->use_slbc = 0;
-						ctx->slbc_addr = 0;
-						mtk_v4l2_debug(0, "[%d]request extra slbc fail and release all slbc ref %d",
-							ctx->id, ctx->sram_data.ref);
-						if (ctx->sram_data.ref <= 0)
-							atomic_set(&mtk_venc_slb_cb.release_slbc, 0);
-						need_notify_driver = true;
-					}
-				}
-
-				if (slbc_addr_backup != ctx->slbc_addr) {
-					mtk_v4l2_debug(0, "[%d] %d %d slbc_addr changed, need notify driver 0x%x -> 0x%x",
-						ctx->id, ctx->use_slbc, ctx->use_slbc_extra, slbc_addr_backup,
-						ctx->slbc_addr);
-					need_notify_driver = true;
-				}
-
-				if (need_notify_driver) {
-					//send ipi to notify slbc addr change
-					memset(&out_slb, 0, sizeof(out_slb));
-					out_slb.msg_id = AP_IPIMSG_ENC_SET_PARAM;
-					out_slb.vcu_inst_addr = inst->vcu_inst.inst_addr;
-					out_slb.ctx_id = inst->ctx->id;
-					out_slb.param_id = VENC_SET_PARAM_RELEASE_SLB;
-					out_slb.data_item = 2;
-					out_slb.data[0] = !ctx->use_slbc;
-					out_slb.data[1] = ctx->slbc_addr;
-					ret_slb = venc_vcp_ipi_send(inst, &out_slb, sizeof(out_slb),
-						false, false, false);
-
-					if (ret_slb) {
-						mtk_v4l2_debug(0, "[%d]set VENC_SET_PARAM_RELEASE_SLB fail %d",
-							ctx->id, ret_slb);
-					}
-
-				} else {
-					mtk_v4l2_debug(0, "[%d] slbc status remain the same, no update %d 0x%x",
-						ctx->id, ctx->use_slbc, ctx->slbc_addr);
-				}
-			}
-		}
-	}
-	return 0;
 }
 
 static int venc_vcp_backup(struct venc_inst *inst)
@@ -1020,7 +810,7 @@ static int venc_vcp_backup(struct venc_inst *inst)
 	msg.ap_inst_addr = (uintptr_t)&inst->vcu_inst;
 	msg.ctx_id = inst->ctx->id;
 	venc_vcp_set_vcu(&inst->vcu_inst);
-	mtk_vcodec_dvfs_qos_log(true, "[VDVFS] VENC suspend");
+	mtk_v4l2_debug(0, "[VDVFS] VENC suspend");
 	err = venc_vcp_ipi_send(inst, &msg, sizeof(msg), false, false, false);
 
 	mtk_vcodec_debug(inst, "- ret=%d", err);
@@ -1043,7 +833,7 @@ static int venc_vcp_resume(struct venc_inst *inst)
 	msg.ap_inst_addr = (uintptr_t)&inst->vcu_inst;
 	msg.ctx_id = inst->ctx->id;
 	venc_vcp_set_vcu(&inst->vcu_inst);
-	mtk_vcodec_dvfs_qos_log(true, "[VDVFS] VENC resume");
+	mtk_v4l2_debug(0, "[VDVFS] VENC resume");
 	err = venc_vcp_ipi_send(inst, &msg, sizeof(msg), false, false, false);
 	mtk_vcodec_debug(inst, "- ret=%d", err);
 
@@ -1128,7 +918,6 @@ static int vcp_venc_notify_callback(struct notifier_block *this,
 		mutex_unlock(&dev->ctx_mutex);
 		if (need_backup) {
 			venc_vcp_backup((struct venc_inst *)dev->dev_ctx.drv_handle);
-			venc_vcp_suspend_release_slbc(dev);
 			dev->has_backup = true;
 		}
 
@@ -1145,7 +934,6 @@ static int vcp_venc_notify_callback(struct notifier_block *this,
 		// send backup ipi to vcp by dev_ctx if vcp has inst
 		if (dev->has_backup) {
 			venc_vcp_resume((struct venc_inst *)dev->dev_ctx.drv_handle);
-			venc_vcp_resume_request_slbc(dev);
 			dev->has_backup = false;
 		}
 		dev->is_codec_suspending = 0;
@@ -1168,11 +956,8 @@ void venc_vcp_probe(struct mtk_vcodec_dev *dev)
 
 	INIT_LIST_HEAD(&dev->mq.nodes);
 	for (i = 0; i < MTK_VCODEC_MAX_MQ_NODE_CNT; i++) {
-		mq_node = vzalloc(sizeof(struct mtk_vcodec_msg_node));
-		if (mq_node)
-			list_add(&mq_node->list, &dev->mq.nodes);
-		else
-			mtk_v4l2_err("mq_node %d vzalloc fail", i);
+		mq_node = kmalloc(sizeof(struct mtk_vcodec_msg_node), GFP_DMA | GFP_ATOMIC);
+		list_add(&mq_node->list, &dev->mq.nodes);
 	}
 
 	if (!VCU_FPTR(vcu_load_firmware))
@@ -1364,31 +1149,12 @@ int vcp_enc_encode(struct venc_inst *inst, unsigned int bs_mode,
 		if (frm_buf->has_qpmap) {
 			vsi->qpmap_addr = frm_buf->qpmap_dma_addr;
 			vsi->qpmap_size = frm_buf->qpmap_dma->size;
-			vsi->is_aosp_qpmap = frm_buf->is_aosp_qpmap;
 		} else {
 			vsi->qpmap_addr = 0;
 			vsi->qpmap_size = 0;
 		}
 
-		if (frm_buf->has_adab) {
-			vsi->adab_addr = frm_buf->adab_dma_addr;
-			vsi->adab_size = frm_buf->adab_dma->size;
-		} else {
-			vsi->adab_addr = 0;
-			vsi->adab_size = 0;
-		}
-
-		if (frm_buf->has_qprects) {
-			vsi->qprects_addr = frm_buf->qprects_dma_addr;
-			vsi->qprects_size = frm_buf->qprects_dma->size;
-			vsi->qprects_meta_size = frm_buf->qprects_meta_size;
-		} else {
-			vsi->qprects_addr = 0;
-			vsi->qprects_size = 0;
-			vsi->qprects_meta_size = 0;
-		}
-
-		if (frm_buf->dyparams_dma_addr) {
+		if (frm_buf->dyparams_dma) {
 			vsi->dynamicparams_addr = frm_buf->dyparams_dma_addr;
 			vsi->dynamicparams_size = sizeof(struct inputqueue_dynamic_info);
 			vsi->dynamicparams_offset = frm_buf->dyparams_offset;
@@ -1401,15 +1167,13 @@ int vcp_enc_encode(struct venc_inst *inst, unsigned int bs_mode,
 			vsi->dynamicparams_size = 0;
 		}
 
-		mtk_vcodec_debug(inst, "[FB_BUF] input id=%u fb_va=%lx num_planes = %d (dmabuf:%pad), size %d %llx",
-			frm_buf->index, (unsigned long)frm_buf, frm_buf->num_planes, &frm_buf->fb_addr[0].dmabuf,
-			vsi->meta_size, vsi->meta_addr);
+		mtk_vcodec_debug(inst, " num_planes = %d input (dmabuf:%lx), size %d %llx",
+			frm_buf->num_planes,
+			(unsigned long)frm_buf->fb_addr[0].dmabuf,
+			vsi->meta_size,
+			vsi->meta_addr);
 		mtk_vcodec_debug(inst, "vsi qpmap addr %llx size%d",
 			vsi->qpmap_addr, vsi->qpmap_size);
-		mtk_vcodec_debug(inst, "vsi adab addr %llx size%d",
-			vsi->adab_addr, vsi->adab_size);
-		mtk_vcodec_debug(inst, "vsi qpmap addr %llx size %d, qprects addr %llx size %d meta_size %d",
-			vsi->qpmap_addr, vsi->qpmap_size, vsi->qprects_addr, vsi->qprects_size, vsi->qprects_meta_size);
 	}
 
 	if (bs_buf) {
@@ -1432,8 +1196,8 @@ int vcp_enc_encode(struct venc_inst *inst, unsigned int bs_mode,
 			mtk_vcodec_debug(inst, "no general buf dmabuf");
 		}
 
-		mtk_vcodec_debug(inst, "[BS_BUF] output id=%u bs_va %lx (dma:%pad)",
-			bs_buf->index, (unsigned long)bs_buf, &bs_buf->dmabuf);
+		mtk_vcodec_debug(inst, " output (dma:%lx)",
+			(unsigned long)bs_buf->dmabuf);
 	}
 
 	if (inst->ctx->use_slbc && atomic_read(&mtk_venc_slb_cb.release_slbc)) {
@@ -1471,7 +1235,7 @@ int vcp_enc_encode(struct venc_inst *inst, unsigned int bs_mode,
 			atomic_read(&mtk_venc_slb_cb.later_cnt),
 			inst->ctx->later_cnt_once);
 	} else if (!inst->ctx->use_slbc && atomic_read(&mtk_venc_slb_cb.request_slbc) &&
-		!inst->ctx->slbc_cpu_used_performance) {
+		!inst->ctx->enc_params.slbc_cpu_used_performance) {
 		if (slbc_request(&inst->ctx->sram_data) >= 0) {
 			inst->ctx->use_slbc = 1;
 			inst->ctx->slbc_addr = (unsigned int)(unsigned long)
@@ -1521,9 +1285,8 @@ int vcp_enc_encode(struct venc_inst *inst, unsigned int bs_mode,
 			atomic_read(&mtk_venc_slb_cb.later_cnt),
 			inst->ctx->later_cnt_once);
 	}
-	vcodec_trace_begin("%s(ipi)", __func__);
+
 	ret = venc_vcp_ipi_send(inst, &out, sizeof(out), false, true, false);
-	vcodec_trace_end();
 	if (ret) {
 		mtk_vcodec_err(inst, "AP_IPIMSG_ENC_ENCODE %d fail %d",
 					   bs_mode, ret);
@@ -1633,11 +1396,9 @@ static int venc_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 	struct venc_inst *inst;
 	struct venc_ap_ipi_msg_init out;
 
-	vcodec_trace_begin_func();
 	inst = kzalloc(sizeof(*inst), GFP_KERNEL);
 	if (!inst) {
 		*handle = (unsigned long)NULL;
-		vcodec_trace_end();
 		return -ENOMEM;
 	}
 
@@ -1657,7 +1418,6 @@ static int venc_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 	if (!inst->vcu_inst.ctx_ipi_lock) {
 		kfree(inst);
 		*handle = (unsigned long)NULL;
-		vcodec_trace_end();
 		return -ENOMEM;
 	}
 	mutex_init(inst->vcu_inst.ctx_ipi_lock);
@@ -1672,9 +1432,7 @@ static int venc_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 
 	mtk_vcodec_add_ctx_list(ctx);
 
-	vcodec_trace_begin("%s(ipi)", __func__);
 	ret = venc_vcp_ipi_send(inst, &out, sizeof(out), false, true, false);
-	vcodec_trace_end();
 	inst->vsi = (struct venc_vsi *)inst->vcu_inst.vsi;
 
 	mtk_vcodec_debug_leave(inst);
@@ -1686,7 +1444,6 @@ static int venc_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *handle)
 		(*handle) = (unsigned long)NULL;
 	}
 
-	vcodec_trace_end();
 	return ret;
 }
 
@@ -1787,7 +1544,7 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 			list->count = list->write_idx + VENC_MAX_FB_NUM - list->read_idx;
 	}
 	if (list->count == 0) {
-		mtk_vcodec_debug(inst, "there is no free buffers");
+		mtk_vcodec_debug(inst, "[FB] there is no free buffers");
 		pResult->bs_va = 0;
 		pResult->frm_va = 0;
 		pResult->is_key_frm = false;
@@ -1802,7 +1559,7 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 	pResult->is_last_slc = list->is_last_slice[list->read_idx];
 	pResult->flags = list->flags[list->read_idx];
 
-	mtk_vcodec_debug(inst, "[FB_BUF][BS_BUF] bsva %lx frva %lx bssize %d iskey %d is_last_slc=%d flags 0x%x",
+	mtk_vcodec_debug(inst, "bsva %lx frva %lx bssize %d iskey %d is_last_slc=%d flags 0x%x",
 		pResult->bs_va,
 		pResult->frm_va,
 		pResult->bs_size,
@@ -1817,7 +1574,7 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 
 static void venc_get_resolution_change(struct venc_inst *inst,
 			     struct venc_vcu_config *Config,
-			     struct v4l2_venc_resolution_change *pResChange)
+			     struct venc_resolution_change *pResChange)
 {
 	pResChange->width = Config->pic_w;
 	pResChange->height = Config->pic_h;
@@ -1832,21 +1589,6 @@ static void venc_get_resolution_change(struct venc_inst *inst,
 		 pResChange->height,
 		 pResChange->framerate,
 		 pResChange->resolutionchange);
-}
-
-static void venc_get_hw_time(struct venc_inst *inst, unsigned int *avg_hw_time)
-{
-	int i;
-
-	for (i = 0; i < MTK_VENC_HW_NUM; i++) {
-		if (inst->vsi->hw_proc_cnt[i] > 0)
-			avg_hw_time[i] = inst->vsi->hw_proc_time[i] / inst->vsi->hw_proc_cnt[i];
-		else
-			avg_hw_time[i] = 0;
-
-		inst->vsi->hw_proc_cnt[i] = 0;
-		inst->vsi->hw_proc_time[i] = 0;
-	}
 }
 
 
@@ -1883,11 +1625,7 @@ static int venc_vcp_get_param(unsigned long handle,
 	case GET_PARAM_FREE_BUFFERS:
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		if (inst->put_bs_async) {
-			venc_get_free_buffers(inst, &inst->list_free, out);
-		} else {
-			venc_get_free_buffers(inst, &inst->vsi->list_free, out);
-		}
+		venc_get_free_buffers(inst, &inst->vsi->list_free, out);
 		break;
 	case GET_PARAM_ROI_RC_QP: {
 		if (inst->vsi == NULL || out == NULL)
@@ -1899,11 +1637,6 @@ static int venc_vcp_get_param(unsigned long handle,
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		venc_get_resolution_change(inst, &inst->vsi->config, out);
-		break;
-	case GET_PARAM_VENC_HW_TIME:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		venc_get_hw_time(inst, out);
 		break;
 	default:
 		mtk_vcodec_err(inst, "invalid get parameter type=%d", type);
@@ -2053,16 +1786,12 @@ int vcp_enc_set_param(struct venc_inst *inst,
 		out.data[0] = enc_param->highquality;
 		break;
 	case VENC_SET_PARAM_ADJUST_MAX_QP:
-		out.data_item = 3;
-		out.data[0] = enc_param->i_max_qp;
-		out.data[1] = enc_param->p_max_qp;
-		out.data[2] = enc_param->b_max_qp;
+		out.data_item = 1;
+		out.data[0] = enc_param->max_qp;
 		break;
 	case VENC_SET_PARAM_ADJUST_MIN_QP:
-		out.data_item = 3;
-		out.data[0] = enc_param->i_min_qp;
-		out.data[1] = enc_param->p_min_qp;
-		out.data[2] = enc_param->b_min_qp;
+		out.data_item = 1;
+		out.data[0] = enc_param->min_qp;
 		break;
 	case VENC_SET_PARAM_ADJUST_I_P_QP_DELTA:
 		out.data_item = 1;
@@ -2106,7 +1835,7 @@ int vcp_enc_set_param(struct venc_inst *inst,
 		out.data_item = 1;
 		out.data[0] = enc_param->venc_dvfs_state;
 		has_lock_dvfs = true;
-		mtk_vcodec_dvfs_qos_log(false, "[VDVFS][VENC] data VENC_SET_PARAM_MMDVFS");
+		mtk_v4l2_debug(4, "[VDVFS][VENC] data VENC_SET_PARAM_MMDVFS");
 		break;
 	case VENC_SET_PARAM_VISUAL_QUALITY:
 		out.data_item = 0; // passed via vsi
@@ -2120,26 +1849,6 @@ int vcp_enc_set_param(struct venc_inst *inst,
 	case VENC_SET_PARAM_CONFIG:
 		out.data_item = 0; // passed via vsi
 		break;
-	case VENC_SET_PARAM_ADAB_INFO:
-		out.data_item = 0; // passed via vsi
-		break;
-	case VENC_SET_PARAM_I_FRM_SZ_CTRL:
-		out.data_item = 0; // passed via vsi
-		break;
-	case VENC_SET_PARAM_COMPATIBILITY_OPTION:
-		out.data_item = 1;
-		out.data[0] = enc_param->compatibility_option;
-		break;
-	case VENC_SET_PARAM_TIMING_INFO:
-		out.data_item = 1;
-		out.data[0] = enc_param->timing_info;
-		break;
-	case VENC_SET_PARAM_THERMAL_THROTTLE:
-#ifdef MTK_THERMAL_THROTTLE
-		out.data_item = 1;
-		out.data[0] = enc_param->thermal_throttle;
-		break;
-#endif
 	default:
 		mtk_vcodec_err(inst, "id %d not supported", id);
 		return -EINVAL;
@@ -2196,19 +1905,14 @@ static int venc_vcp_set_param(unsigned long handle,
 		inst->vsi->config.num_b_frame = enc_prm->num_b_frame;
 		inst->vsi->config.slbc_ready = enc_prm->slbc_ready;
 		inst->vsi->config.slbc_addr = enc_prm->slbc_addr;
-		inst->vsi->config.slbc_cpu_used_performance = enc_prm->slbc_cpu_used_performance;
 		inst->vsi->config.i_qp = enc_prm->i_qp;
 		inst->vsi->config.p_qp = enc_prm->p_qp;
 		inst->vsi->config.b_qp = enc_prm->b_qp;
 		inst->vsi->config.svp_mode = enc_prm->svp_mode;
 		inst->vsi->config.tsvc = enc_prm->tsvc;
 		inst->vsi->config.highquality = enc_prm->highquality;
-		inst->vsi->config.i_max_qp = enc_prm->i_max_qp;
-		inst->vsi->config.i_min_qp = enc_prm->i_min_qp;
-		inst->vsi->config.p_max_qp = enc_prm->p_max_qp;
-		inst->vsi->config.p_min_qp = enc_prm->p_min_qp;
-		inst->vsi->config.b_max_qp = enc_prm->b_max_qp;
-		inst->vsi->config.b_min_qp = enc_prm->b_min_qp;
+		inst->vsi->config.max_qp = enc_prm->max_qp;
+		inst->vsi->config.min_qp = enc_prm->min_qp;
 		inst->vsi->config.i_p_qp_delta = enc_prm->ip_qpdelta;
 		inst->vsi->config.qp_control_mode = enc_prm->qp_control_mode;
 		inst->vsi->config.frame_level_qp = enc_prm->framelvl_qp;
@@ -2237,61 +1941,41 @@ static int venc_vcp_set_param(unsigned long handle,
 		inst->vsi->config.ifrm_q_ltr = enc_prm->ifrm_q_ltr;
 		inst->vsi->config.pfrm_q_ltr = enc_prm->pfrm_q_ltr;
 		inst->vsi->config.bfrm_q_ltr = enc_prm->bfrm_q_ltr;
-		inst->vsi->config.use_clean_gop = enc_prm->use_clean_gop;
-		inst->vsi->query_encode_param = enc_prm->query_encode_param;
-		inst->vsi->config.compatibility_option = enc_prm->compatibility_option;
-		inst->vsi->config.timing_info = enc_prm->timing_info;
-
-		if (enc_prm->i_frm_sz_ctrl) {
-			memcpy(&inst->vsi->config.i_frm_sz_ctrl,
-				enc_prm->i_frm_sz_ctrl,
-				sizeof(struct v4l2_venc_i_frame_size_control));
-		}
-
-		inst->vsi->config.multiplex_record_enable = enc_prm->multiplex_record_enable;
-		memcpy(&inst->vsi->config.multiplex_record_param, enc_prm->multiplex_record_param,
-				sizeof(__u32)*MTK_VENC_MULTIPLEX_RECORD_PARAM_SZ);
 
 		if (enc_prm->visual_quality) {
 			memcpy(&inst->vsi->config.visual_quality,
 				enc_prm->visual_quality,
-				sizeof(struct v4l2_venc_visual_quality));
+				sizeof(struct mtk_venc_visual_quality));
 		}
 
 		if (enc_prm->init_qp) {
 			memcpy(&inst->vsi->config.init_qp,
 				enc_prm->init_qp,
-				sizeof(struct v4l2_venc_init_qp));
+				sizeof(struct mtk_venc_init_qp));
 		}
 
 		if (enc_prm->frame_qp_range) {
 			memcpy(&inst->vsi->config.frame_qp_range,
 				enc_prm->frame_qp_range,
-				sizeof(struct v4l2_venc_frame_qp_range));
+				sizeof(struct mtk_venc_frame_qp_range));
 		}
 
 		if (enc_prm->nal_length) {
 			memcpy(&inst->vsi->config.nal_length,
 				enc_prm->nal_length,
-				sizeof(struct v4l2_venc_nal_length));
-		}
-
-		if (enc_prm->adab_info) {
-			memcpy(&inst->vsi->config.adab_info,
-				enc_prm->adab_info,
-				sizeof(struct v4l2_venc_adab_info));
+				sizeof(struct mtk_venc_nal_length));
 		}
 
 		if (enc_prm->color_desc) {
 			memcpy(&inst->vsi->config.color_desc,
 				enc_prm->color_desc,
-				sizeof(struct v4l2_mtk_color_desc));
+				sizeof(struct mtk_color_desc));
 		}
 
 		if (enc_prm->multi_ref) {
 			memcpy(&inst->vsi->config.multi_ref,
 				enc_prm->multi_ref,
-				sizeof(struct v4l2_venc_multi_ref));
+				sizeof(struct mtk_venc_multi_ref));
 		}
 
 		if (enc_prm->vui_info) {
@@ -2347,7 +2031,7 @@ static int venc_vcp_set_param(unsigned long handle,
 			return -EINVAL;
 
 		memcpy(&inst->vsi->config.color_desc, enc_prm->color_desc,
-			sizeof(struct v4l2_mtk_color_desc));
+			sizeof(struct mtk_color_desc));
 		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_PROPERTY:
@@ -2361,52 +2045,39 @@ static int venc_vcp_set_param(unsigned long handle,
 	case VENC_SET_PARAM_MMDVFS:
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		mtk_vcodec_dvfs_qos_log(false, "[VDVFS][VENC] VENC_SET_PARAM_MMDVFS");
+		mtk_v4l2_debug(4, "[VDVFS][VENC] VENC_SET_PARAM_MMDVFS");
 		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_VISUAL_QUALITY:
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.visual_quality, enc_prm->visual_quality,
-			sizeof(struct v4l2_venc_visual_quality));
+			sizeof(struct mtk_venc_visual_quality));
 		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_INIT_QP:
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.init_qp, enc_prm->init_qp,
-			sizeof(struct v4l2_venc_init_qp));
+			sizeof(struct mtk_venc_init_qp));
 		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_FRAME_QP_RANGE:
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.frame_qp_range, enc_prm->frame_qp_range,
-			sizeof(struct v4l2_venc_frame_qp_range));
+			sizeof(struct mtk_venc_frame_qp_range));
 		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_CONFIG:
 		if (enc_prm->config_data) {
 			struct venc_common_vsi *venc_com_vsi;
+
 			venc_com_vsi = (struct venc_common_vsi *)inst->ctx->dev->com_vsi;
 			memcpy(venc_com_vsi->config_data, enc_prm->config_data,
-				sizeof(__u8) * VENC_CONFIG_LENGTH);
+			sizeof(__u8)*VENC_CONFIG_LENGTH);
 			ret = venc_set_config_data(inst);
 		}
-		break;
-	case VENC_SET_PARAM_ADAB_INFO:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		memcpy(&inst->vsi->config.adab_info, enc_prm->adab_info,
-			sizeof(struct v4l2_venc_adab_info));
-		ret = vcp_enc_set_param(inst, type, enc_prm);
-		break;
-	case VENC_SET_PARAM_I_FRM_SZ_CTRL:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		memcpy(&inst->vsi->config.i_frm_sz_ctrl, enc_prm->i_frm_sz_ctrl,
-			sizeof(struct v4l2_venc_i_frame_size_control));
-		ret = vcp_enc_set_param(inst, type, enc_prm);
 		break;
 	default:
 		if (inst->vsi == NULL)

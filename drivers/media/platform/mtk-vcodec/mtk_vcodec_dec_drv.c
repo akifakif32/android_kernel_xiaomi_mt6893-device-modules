@@ -18,7 +18,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/delay.h>
 #include <linux/suspend.h>
-
+#include <soc/mediatek/mmdvfs_v3.h>
 #include "mtk_vcodec_dec_pm.h"
 #include "mtk_vcodec_dec_pm_plat.h"
 #include "mtk_vcodec_drv.h"
@@ -28,8 +28,6 @@
 #include "mtk_vcu.h"
 #include "mtk_vcodec_dec_slc.h"
 #include "vdec_drv_if.h"
-
-#include <soc/mediatek/mmdvfs_v3.h>
 /* SMMU related header file */
 #include "mtk-smmu-v3.h"
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
@@ -40,13 +38,10 @@ module_param(mtk_v4l2_dbg_level, int, 0644);
 module_param(mtk_vdec_lpw_level, int, 0644);
 module_param(mtk_vcodec_dbg, bool, 0644);
 module_param(mtk_vcodec_perf, bool, 0644);
-module_param(mtk_vcodec_trace_enable, bool, 0644);
-module_param(mtk_vcodec_dvfs_qos_log_en, bool, 0644);
+module_param(mtk_vdec_trace_enable, bool, 0644);
 module_param(mtk_vcodec_vcp, int, 0644);
 char mtk_vdec_property_prev[LOG_PROPERTY_SIZE];
 char mtk_vdec_vcp_log_prev[LOG_PROPERTY_SIZE];
-module_param(mtk_vdec_work_debug_level, int, 0644);
-module_param(mtk_vdec_work_infos_level, int, 0644);
 module_param(mtk_vdec_lpw_limit, int, 0644);
 module_param(mtk_vdec_lpw_timeout, int, 0644);
 module_param(mtk_vdec_lpw_start, int, 0644);
@@ -98,51 +93,40 @@ static int fops_vcodec_open(struct file *file)
 
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
 	if (!ctx) {
-		ret = -ENOMEM;
-		goto err_alloc_ctx;
+		vcodec_trace_end();
+		return -ENOMEM;
 	}
 	mtk_buf = kzalloc(sizeof(*mtk_buf), GFP_KERNEL);
 	if (!mtk_buf) {
-		ret = -ENOMEM;
-		goto err_alloc_mtk_buf;
+		kfree(ctx);
+		vcodec_trace_end();
+		return -ENOMEM;
 	}
 
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	if (mtk_vcodec_is_vcp(MTK_INST_DECODER)) {
-		vcodec_trace_begin("vcp_register_feature_ex");
 		ret = vcp_register_feature_ex(VDEC_FEATURE_ID);
-		vcodec_trace_end();
 		if (ret) {
 			mtk_v4l2_err("Failed to vcp_register_feature");
-			ret = -EPERM;
-			goto err_before_lock;
+			kfree(ctx);
+			kfree(mtk_buf);
+			ctx = NULL;
+			mtk_buf = NULL;
+			vcodec_trace_end();
+			return -EPERM;
 		}
 #if DEC_DVFS
-		vcodec_trace_begin("mtk_mmdvfs_enable_vcp");
 		mtk_mmdvfs_enable_vcp(true, VCP_PWR_USR_VDEC);
-		vcodec_trace_end();
 #endif
 	}
 #endif
 
-	/*
-	 * Fill in the num_planes and
-	 * plane length for the flush buffer
-	 * as vb2_set_plane_payload will check num_planes and
-	 * lane length before setting the bytes_used
-	 */
-	mtk_buf->vb.vb2_buf.num_planes = 1;
-	mtk_buf->vb.vb2_buf.planes[0].length = 1;
-
 	mutex_lock(&dev->dev_mutex);
 	ctx->dec_flush_buf = mtk_buf;
-	ctx->type = MTK_INST_DECODER;
 	dev->id_counter++;
-	if (dev->id_counter <= 0)
-		dev->id_counter = 1;
+	if (dev->id_counter == 0)
+		dev->id_counter++;
 	ctx->id = dev->id_counter;
-	mtk_vcodec_send_info_to_vgo(ctx, MTK_VCODEC_VGO_OPEN);
-
 	v4l2_fh_init(&ctx->fh, video_devdata(file));
 	file->private_data = &ctx->fh;
 	v4l2_fh_add(&ctx->fh);
@@ -164,10 +148,8 @@ static int fops_vcodec_open(struct file *file)
 #endif
 	spin_lock_init(&ctx->state_lock);
 	spin_lock_init(&ctx->lpw_lock);
-	atomic_set(&ctx->output_cnt_in_driver, 0);
 
-	ctx->trace_count_tgid = current->tgid;
-
+	ctx->type = MTK_INST_DECODER;
 	ret = mtk_vcodec_dec_ctrls_setup(ctx);
 	if (ret) {
 		mtk_v4l2_err("Failed to setup mt vcodec controls");
@@ -232,7 +214,8 @@ static int fops_vcodec_open(struct file *file)
 	dev->dec_cnt++;
 
 	mutex_unlock(&dev->dev_mutex);
-	mtk_v4l2_debug(0, "%s decoder [%d][%d]", dev_name(&dev->plat_dev->dev), ctx->id, dev->dec_cnt);
+	mtk_v4l2_debug(0, "%s decoder [%d][%d]", dev_name(&dev->plat_dev->dev),
+				   ctx->id, dev->dec_cnt);
 
 #if ENABLE_FENCE
 	ctx->p_timeline_obj = timeline_create("Vdec-timeline");
@@ -264,14 +247,10 @@ err_m2m_ctx_init:
 err_ctrls_setup:
 	v4l2_fh_del(&ctx->fh);
 	v4l2_fh_exit(&ctx->fh);
-	mutex_unlock(&dev->dev_mutex);
-#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
-err_before_lock:
-#endif
-	kfree(mtk_buf);
-err_alloc_mtk_buf:
+	kfree(ctx->dec_flush_buf);
 	kfree(ctx);
-err_alloc_ctx:
+	mutex_unlock(&dev->dev_mutex);
+
 	vcodec_trace_end();
 	return ret;
 }
@@ -438,9 +417,6 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 	int i = 0, reg_index = 0, ret;
 	const char *name = NULL;
 	u32 port_id;
-#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
-	u32 value = 0;
-#endif
 
 	dev = devm_kzalloc(mtk_smmu_get_shared_device(&pdev->dev), sizeof(*dev), GFP_KERNEL);
 	if (!dev)
@@ -450,10 +426,10 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&dev->ctx_list);
 	for (i = 0; i < MTK_VDEC_HW_NUM; i++) {
 		sema_init(&dev->dec_sem[i], 1);
-		spin_lock_init(&dev->power_check_lock[i]);
+		spin_lock_init(&dev->dec_power_lock[i]);
 		dev->dec_is_power_on[i] = false;
 		atomic_set(&dev->dec_hw_active[i], 0);
-		atomic_set(&dev->clk_ref_cnt[i], 0);
+		atomic_set(&dev->dec_clk_ref_cnt[i], 0);
 		atomic_set(&dev->smi_ctrl_get_ref_cnt[i], 0);
 	}
 	atomic_set(&dev->larb_ref_cnt, 0);
@@ -632,7 +608,15 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 		goto err_dec_mem_init;
 	}
 
-	vdec_worker_probe(dev);
+	dev->decode_workqueue =
+		alloc_ordered_workqueue(MTK_VCODEC_DEC_NAME,
+			WQ_MEM_RECLAIM | WQ_FREEZABLE);
+	if (!dev->decode_workqueue) {
+		mtk_v4l2_err("Failed to create decode workqueue");
+		ret = -EINVAL;
+		goto err_event_workq;
+	}
+
 
 #ifdef VDEC_CHECK_ALIVE
 	/*Init workqueue for vdec alive checker*/
@@ -688,8 +672,11 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 		pdev->dev.dma_parms =
 			devm_kzalloc(dev->smmu_dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
-	if (pdev->dev.dma_parms)
-		dma_set_max_seg_size(dev->smmu_dev, (unsigned int)DMA_BIT_MASK(34));
+	if (pdev->dev.dma_parms) {
+		ret = dma_set_max_seg_size(dev->smmu_dev, (unsigned int)DMA_BIT_MASK(34));
+		if (ret)
+			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+	}
 
 	mtk_vdec_translation_fault_callback_setting(dev);
 #endif
@@ -727,10 +714,6 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 	mtk_v4l2_debug(0, "vdec slc ver: %d, support acp %d, mtk_vdec_acp_enable %d",
 		dev->dec_slc_ver, dev->support_acp, mtk_vdec_acp_enable);
 
-	ret = of_property_read_u32(pdev->dev.of_node, "vp-mode-buf-size-multi", &dev->vp_mode_buf_size_multi);
-	if (ret != 0)
-		dev->vp_mode_buf_size_multi = 0;
-
 	dev->queued_frame = false;
 	mtk_vdec_init_slc(&dev->dec_slc_frame, ID_VDEC_FRAME);
 	mtk_vdec_init_slc(&dev->dec_slc_ube, ID_VDEC_UBE);
@@ -740,11 +723,10 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	vdec_vcp_probe(dev);
 
-	ret = of_property_read_u32(pdev->dev.of_node, "vdec-power-in-vcp", &value);
-	dev->power_in_vcp = (ret == 0 && value);
+	ret = of_property_read_u32(pdev->dev.of_node, "vdec-power-in-vcp", &dev->power_in_vcp);
+	if (ret != 0)
+		dev->power_in_vcp = 0;
 #endif
-	mtk_v4l2_debug(0, "power in vcp: %d, power in kernel %d, mtk_vcodec_vcp 0x%x",
-		dev->power_in_vcp, dev->power_in_kernel, mtk_vcodec_vcp);
 
 	mtk_vcodec_dec_smi_pwr_ctrl_register(dev);
 
@@ -760,7 +742,8 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 	return 0;
 
 err_dec_reg:
-	kthread_stop(dev->worker_thread);
+	destroy_workqueue(dev->decode_workqueue);
+err_event_workq:
 	v4l2_m2m_release(dev->m2m_dev_dec);
 err_dec_mem_init:
 	video_unregister_device(vfd_dec);
@@ -772,28 +755,49 @@ err_res:
 }
 
 static const struct of_device_id mtk_vcodec_match[] = {
-	{.compatible = "mediatek,vcodec-dec",},
 	{.compatible = "mediatek,mt8173-vcodec-dec",},
 	{.compatible = "mediatek,mt2712-vcodec-dec",},
 	{.compatible = "mediatek,mt8167-vcodec-dec",},
+	{.compatible = "mediatek,mt6771-vcodec-dec",},
+	{.compatible = "mediatek,mt6885-vcodec-dec",},
+	{.compatible = "mediatek,mt6873-vcodec-dec",},
+	{.compatible = "mediatek,mt6853-vcodec-dec",},
+	{.compatible = "mediatek,mt6983-vcodec-dec",},
+	{.compatible = "mediatek,mt6879-vcodec-dec",},
+	{.compatible = "mediatek,mt6895-vcodec-dec",},
+	{.compatible = "mediatek,mt6855-vcodec-dec",},
+	{.compatible = "mediatek,mt6985-vcodec-dec",},
+	{.compatible = "mediatek,mt6886-vcodec-dec",},
 	{.compatible = "mediatek,mt8195-vcodec-dec",},
+	{.compatible = "mediatek,mt6835-vcodec-dec",},
+	{.compatible = "mediatek,mt6897-vcodec-dec",},
+	{.compatible = "mediatek,mt6989-vcodec-dec",},
+	{.compatible = "mediatek,mt6899-vcodec-dec",},
+	{.compatible = "mediatek,mt6991-vcodec-dec",},
+	{.compatible = "mediatek,mt6768-vcodec-dec",},
+	{.compatible = "mediatek,mt6877-vcodec-dec",},
+	{.compatible = "mediatek,mt6833-vcodec-dec",},
+	{.compatible = "mediatek,mt6781-vcodec-dec",},
 	{.compatible = "mediatek,vdec_gcon",},
 	{},
 };
 
 MODULE_DEVICE_TABLE(of, mtk_vcodec_match);
 
-static void mtk_vcodec_dec_remove(struct platform_device *pdev)
+static int mtk_vcodec_dec_remove(struct platform_device *pdev)
 {
 	struct mtk_vcodec_dev *dev = platform_get_drvdata(pdev);
+
+	vdec_if_dev_ctx_deinit(dev);
 
 	flush_workqueue(dev->vdec_buf_wq);
 	destroy_workqueue(dev->vdec_buf_wq);
 
-	vdec_worker_remove(dev);
-
 	mtk_unprepare_vdec_emi_bw(dev);
 	mtk_unprepare_vdec_dvfs(dev);
+
+	flush_workqueue(dev->decode_workqueue);
+	destroy_workqueue(dev->decode_workqueue);
 
 	flush_workqueue(dev->check_alive_workqueue);
 	destroy_workqueue(dev->check_alive_workqueue);
@@ -811,7 +815,7 @@ static void mtk_vcodec_dec_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	vdec_vcp_remove(dev);
 #endif
-	vdec_if_dev_ctx_deinit(dev);
+	return 0;
 }
 
 static const struct dev_pm_ops mtk_vcodec_dec_pm_ops = {

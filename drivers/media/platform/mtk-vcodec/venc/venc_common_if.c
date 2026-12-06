@@ -374,7 +374,7 @@ static void venc_get_free_buffers(struct venc_inst *inst,
 
 static void venc_get_resolution_change(struct venc_inst *inst,
 			     struct venc_vcu_config *Config,
-			     struct v4l2_venc_resolution_change *pResChange)
+			     struct venc_resolution_change *pResChange)
 {
 	pResChange->width = Config->pic_w;
 	pResChange->height = Config->pic_h;
@@ -476,25 +476,19 @@ static int venc_set_param(unsigned long handle,
 		inst->vsi->config.num_b_frame = enc_prm->num_b_frame;
 		inst->vsi->config.slbc_ready = enc_prm->slbc_ready;
 		inst->vsi->config.slbc_addr = enc_prm->slbc_addr;
-		inst->vsi->config.slbc_cpu_used_performance = enc_prm->slbc_cpu_used_performance;
 		inst->vsi->config.i_qp = enc_prm->i_qp;
 		inst->vsi->config.p_qp = enc_prm->p_qp;
 		inst->vsi->config.b_qp = enc_prm->b_qp;
 		inst->vsi->config.svp_mode = enc_prm->svp_mode;
 		if (inst->vsi->config.svp_mode)
-#if (!(IS_ENABLED(CONFIG_DEVICE_MODULES_ARM_SMMU_V3)) && \
-	IS_ENABLED(CONFIG_MTK_IOMMU_MISC_SECURE))
+#if (!(IS_ENABLED(CONFIG_DEVICE_MODULES_ARM_SMMU_V3)))
 			inst->vsi->config.svp_is_hal_secure_handle = is_disable_map_sec();
 #else
 			inst->vsi->config.svp_is_hal_secure_handle = false;
 #endif
 		inst->vsi->config.highquality = enc_prm->highquality;
-		inst->vsi->config.i_max_qp = enc_prm->i_max_qp;
-		inst->vsi->config.i_min_qp = enc_prm->i_min_qp;
-		inst->vsi->config.p_max_qp = enc_prm->p_max_qp;
-		inst->vsi->config.p_min_qp = enc_prm->p_min_qp;
-		inst->vsi->config.b_max_qp = enc_prm->b_max_qp;
-		inst->vsi->config.b_min_qp = enc_prm->b_min_qp;
+		inst->vsi->config.max_qp = enc_prm->max_qp;
+		inst->vsi->config.min_qp = enc_prm->min_qp;
 		inst->vsi->config.i_p_qp_delta = enc_prm->ip_qpdelta;
 		inst->vsi->config.qp_control_mode = enc_prm->qp_control_mode;
 		inst->vsi->config.frame_level_qp = enc_prm->framelvl_qp;
@@ -518,67 +512,47 @@ static int venc_set_param(unsigned long handle,
 		inst->vsi->config.ifrm_q_ltr = enc_prm->ifrm_q_ltr;
 		inst->vsi->config.pfrm_q_ltr = enc_prm->pfrm_q_ltr;
 		inst->vsi->config.bfrm_q_ltr = enc_prm->bfrm_q_ltr;
-		inst->vsi->config.use_clean_gop = enc_prm->use_clean_gop;
-		inst->vsi->query_encode_param = enc_prm->query_encode_param;
-		inst->vsi->config.compatibility_option = enc_prm->compatibility_option;
-		inst->vsi->config.timing_info = enc_prm->timing_info;
-
-		if (enc_prm->i_frm_sz_ctrl) {
-			memcpy(&inst->vsi->config.i_frm_sz_ctrl,
-				enc_prm->i_frm_sz_ctrl,
-				sizeof(struct v4l2_venc_i_frame_size_control));
-		}
-
-		inst->vsi->config.multiplex_record_enable = enc_prm->multiplex_record_enable;
-		memcpy(&inst->vsi->config.multiplex_record_param, enc_prm->multiplex_record_param,
-				sizeof(__u32)*MTK_VENC_MULTIPLEX_RECORD_PARAM_SZ);
 
 		if (enc_prm->visual_quality) {
 			memcpy(&inst->vsi->config.visual_quality,
 				enc_prm->visual_quality,
-				sizeof(struct v4l2_venc_visual_quality));
+				sizeof(struct mtk_venc_visual_quality));
 		}
 
 		if (enc_prm->init_qp) {
 			memcpy(&inst->vsi->config.init_qp,
 				enc_prm->init_qp,
-				sizeof(struct v4l2_venc_init_qp));
+				sizeof(struct mtk_venc_init_qp));
 		}
 
 		if (enc_prm->frame_qp_range) {
 			memcpy(&inst->vsi->config.frame_qp_range,
 				enc_prm->frame_qp_range,
-				sizeof(struct v4l2_venc_frame_qp_range));
+				sizeof(struct mtk_venc_frame_qp_range));
 		}
 
 		if (enc_prm->nal_length) {
 			memcpy(&inst->vsi->config.nal_length,
 				enc_prm->nal_length,
-				sizeof(struct v4l2_venc_nal_length));
+				sizeof(struct mtk_venc_nal_length));
 		}
 
 		if (enc_prm->color_desc) {
 			memcpy(&inst->vsi->config.color_desc,
 				enc_prm->color_desc,
-				sizeof(struct v4l2_mtk_color_desc));
+				sizeof(struct mtk_color_desc));
 		}
 
 		if (enc_prm->multi_ref) {
 			memcpy(&inst->vsi->config.multi_ref,
 				enc_prm->multi_ref,
-				sizeof(struct v4l2_venc_multi_ref));
+				sizeof(struct mtk_venc_multi_ref));
 		}
 
 		if (enc_prm->vui_info) {
 			memcpy(&inst->vsi->config.vui_info,
 				enc_prm->vui_info,
 				sizeof(struct mtk_venc_vui_info));
-		}
-
-		if (enc_prm->adab_info) {
-			memcpy(&inst->vsi->config.adab_info,
-				enc_prm->adab_info,
-				sizeof(struct v4l2_venc_adab_info));
 		}
 
 		inst->vsi->config.slice_header_spacing =
@@ -621,18 +595,14 @@ static int venc_set_param(unsigned long handle,
 
 		break;
 	case VENC_SET_PARAM_PREPEND_HEADER:
-		if (inst->vsi == NULL)
-			return -EINVAL;
 		inst->prepend_hdr = 1;
 		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
-		inst->ctx->async_mode = !(inst->vsi->sync_mode);
-		mtk_vcodec_debug(inst, "VENC_SET_PARAM_PREPEND_HEADER: async mode:%d", inst->ctx->async_mode);
 		break;
 	case VENC_SET_PARAM_COLOR_DESC:
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.color_desc, enc_prm->color_desc,
-			sizeof(struct v4l2_mtk_color_desc));
+			sizeof(struct mtk_color_desc));
 		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_PROPERTY:
@@ -645,35 +615,21 @@ static int venc_set_param(unsigned long handle,
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.visual_quality, enc_prm->visual_quality,
-			sizeof(struct v4l2_venc_visual_quality));
+			sizeof(struct mtk_venc_visual_quality));
 		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_INIT_QP:
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.init_qp, enc_prm->init_qp,
-			sizeof(struct v4l2_venc_init_qp));
+			sizeof(struct mtk_venc_init_qp));
 		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
 		break;
 	case VENC_SET_PARAM_FRAME_QP_RANGE:
 		if (inst->vsi == NULL)
 			return -EINVAL;
 		memcpy(&inst->vsi->config.frame_qp_range, enc_prm->frame_qp_range,
-			sizeof(struct v4l2_venc_frame_qp_range));
-		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
-		break;
-	case VENC_SET_PARAM_ADAB_INFO:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		memcpy(&inst->vsi->config.adab_info, enc_prm->adab_info,
-			sizeof(struct v4l2_venc_adab_info));
-		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
-		break;
-	case VENC_SET_PARAM_I_FRM_SZ_CTRL:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		memcpy(&inst->vsi->config.i_frm_sz_ctrl, enc_prm->i_frm_sz_ctrl,
-			sizeof(struct v4l2_venc_i_frame_size_control));
+			sizeof(struct mtk_venc_frame_qp_range));
 		ret = vcu_enc_set_param(&inst->vcu_inst, type, enc_prm);
 		break;
 	default:

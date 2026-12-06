@@ -27,7 +27,6 @@
 #include "mtk_vcodec_util.h"
 #include "mtk_vcu.h"
 #include "venc_drv_if.h"
-
 #include "mtk-smmu-v3.h"
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 #include "vcp_status.h"
@@ -36,7 +35,6 @@
 module_param(mtk_v4l2_dbg_level, int, 0644); //S_IRUGO | S_IWUSR
 module_param(mtk_vcodec_dbg, bool, 0644); //S_IRUGO | S_IWUSR
 module_param(mtk_vcodec_vcp, int, 0644); //S_IRUGO | S_IWUSR
-module_param(mtk_vcodec_dvfs_qos_log_en, bool, 0644); //S_IRUGO | S_IWUSR
 module_param(mtk_venc_acp_enable, bool, 0644);
 module_param(mtk_venc_input_acp_enable, bool, 0644);
 char mtk_venc_property_prev[LOG_PROPERTY_SIZE];
@@ -78,18 +76,12 @@ static int fops_vcodec_open(struct file *file)
 	struct vb2_queue *src_vq;
 	int ret = 0;
 
-	vcodec_trace_begin_func();
-
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-	if (!ctx) {
-		vcodec_trace_end();
+	if (!ctx)
 		return -ENOMEM;
-	}
-
 	mtk_buf = kzalloc(sizeof(*mtk_buf), GFP_KERNEL);
 	if (!mtk_buf) {
 		kfree(ctx);
-		vcodec_trace_end();
 		return -ENOMEM;
 	}
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
@@ -101,7 +93,6 @@ static int fops_vcodec_open(struct file *file)
 			kfree(mtk_buf);
 			ctx = NULL;
 			mtk_buf = NULL;
-			vcodec_trace_end();
 			return -EPERM;
 		}
 	}
@@ -113,13 +104,10 @@ static int fops_vcodec_open(struct file *file)
 	 * used for logging.
 	 */
 	ctx->enc_flush_buf = mtk_buf;
-	ctx->type = MTK_INST_ENCODER;
 	dev->id_counter++;
-	if (dev->id_counter <= 0)
-		dev->id_counter = 1;
+	if (dev->id_counter == 0)
+		dev->id_counter++;
 	ctx->id = dev->id_counter;
-	mtk_vcodec_send_info_to_vgo(ctx, MTK_VCODEC_VGO_OPEN);
-
 	v4l2_fh_init(&ctx->fh, video_devdata(file));
 	file->private_data = &ctx->fh;
 	v4l2_fh_add(&ctx->fh);
@@ -136,8 +124,8 @@ static int fops_vcodec_open(struct file *file)
 	mutex_init(&ctx->init_lock);
 	mutex_init(&ctx->ipi_use_lock);
 	mutex_init(&ctx->gen_buf_list_lock);
-	INIT_LIST_HEAD(&ctx->worker_node.node);
 
+	ctx->type = MTK_INST_ENCODER;
 	ret = mtk_vcodec_enc_ctrls_setup(ctx);
 	if (ret) {
 		mtk_v4l2_err("Failed to setup controls() (%d)",
@@ -150,7 +138,7 @@ static int fops_vcodec_open(struct file *file)
 	if (dev->support_acp && mtk_venc_acp_enable && vcp_get_io_device_ex(VCP_IOMMU_ACP_VENC) != NULL) {
 		ctx->general_dev = vcp_get_io_device_ex(VCP_IOMMU_ACP_VENC);
 		mtk_v4l2_debug(4, "general buffer use VCP_IOMMU_ACP_VENC domain");
-	} else if (mtk_vcodec_is_vcp(MTK_INST_ENCODER)) {
+	} else {
 		ctx->general_dev = vcp_get_io_device_ex(VCP_IOMMU_VENC);
 		mtk_v4l2_debug(4, "general buffer use VCP_IOMMU_VENC domain");
 	}
@@ -174,6 +162,7 @@ static int fops_vcodec_open(struct file *file)
 
 	ctx->enc_flush_buf->vb.vb2_buf.vb2_queue = src_vq;
 	ctx->enc_flush_buf->lastframe = NON_EOS;
+	ctx->enc_flush_buf->vb.vb2_buf.planes[0].bytesused = 1;
 	mtk_vcodec_enc_set_default_params(ctx);
 
 #if IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU)
@@ -201,8 +190,6 @@ static int fops_vcodec_open(struct file *file)
 	mutex_unlock(&dev->dev_mutex);
 	mtk_v4l2_debug(0, "%s encoder [%d][%d]", dev_name(&dev->plat_dev->dev),
 				   ctx->id, dev->enc_cnt);
-
-	vcodec_trace_end();
 	return ret;
 
 	/* Deinit when failure occurred */
@@ -220,7 +207,6 @@ err_ctrls_setup:
 	kfree(ctx);
 	mutex_unlock(&dev->dev_mutex);
 
-	vcodec_trace_end();
 	return ret;
 }
 
@@ -231,8 +217,6 @@ static int fops_vcodec_release(struct file *file)
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	int ret = 0;
 #endif
-
-	vcodec_trace_begin_func();
 
 	mtk_v4l2_debug(0, "[%d][%d] encoder", ctx->id, dev->enc_cnt);
 	mutex_lock(&dev->dev_mutex);
@@ -263,12 +247,11 @@ static int fops_vcodec_release(struct file *file)
 		ret = vcp_deregister_feature_ex(VENC_FEATURE_ID);
 		if (ret) {
 			mtk_v4l2_err("Failed to vcp_deregister_feature");
-			vcodec_trace_end();
 			return -EPERM;
 		}
 	}
 #endif
-	vcodec_trace_end();
+
 	return 0;
 }
 
@@ -354,73 +337,16 @@ static int mtk_vcodec_enc_suspend_notifier(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
-static void venc_acp_enable_check(struct platform_device *pdev, struct mtk_vcodec_dev *dev)
-{
-	int ret;
-	bool enable_acp = false;
-	unsigned int sw_ver;
-
-	ret = of_property_read_u32(pdev->dev.of_node, "support-acp", &dev->support_acp);
-	if (ret != 0)
-		dev->support_acp = 0;
-
-	if (!dev->support_acp) {
-		mtk_v4l2_debug(0, "not support acp");
-		mtk_venc_acp_enable = mtk_venc_input_acp_enable = false;
-		return;
-	}
-
-	enable_acp = of_property_read_bool(pdev->dev.of_node, "enable-acp");
-	if (!enable_acp && of_property_read_bool(pdev->dev.of_node, "enable-acp-by-sw-ver")) {
-		ret = of_property_read_u32(pdev->dev.of_node, "enable-acp-by-sw-ver", &sw_ver);
-		mtk_v4l2_debug(0, "enable-acp-by-sw-ver %d, current sw_ver %d, ret %d",
-			sw_ver, dev->chip_id.sw_ver, ret);
-		if (!ret && dev->chip_id.sw_ver == sw_ver)
-			enable_acp = true;
-	}
-	if (enable_acp) {
-		mtk_venc_acp_enable = mtk_venc_input_acp_enable = enable_acp;
-		return;
-	}
-
-	if (!mtk_venc_acp_enable) {
-		mtk_venc_acp_enable = of_property_read_bool(pdev->dev.of_node, "enable-output-acp");
-		if (mtk_venc_acp_enable)
-			mtk_v4l2_debug(0, "enable-output-acp");
-		else if (of_property_read_bool(pdev->dev.of_node, "enable-output-acp-by-sw-ver")) {
-			ret = of_property_read_u32(pdev->dev.of_node, "enable-output-acp-by-sw-ver", &sw_ver);
-			mtk_v4l2_debug(0, "enable-output-acp-by-sw-ver %d, current sw_ver %d, ret %d",
-				sw_ver, dev->chip_id.sw_ver, ret);
-			if (!ret && dev->chip_id.sw_ver == sw_ver)
-				mtk_venc_acp_enable = true;
-		} else
-			mtk_v4l2_debug(0, "output acp disable");
-	}
-	if (!mtk_venc_input_acp_enable) {
-		mtk_venc_input_acp_enable = of_property_read_bool(pdev->dev.of_node, "enable-input-acp");
-		if (mtk_venc_input_acp_enable)
-			mtk_v4l2_debug(0, "enable-input-acp");
-		else if (of_property_read_bool(pdev->dev.of_node, "enable-input-acp-by-sw-ver")) {
-			ret = of_property_read_u32(pdev->dev.of_node, "enable-input-acp-by-sw-ver", &sw_ver);
-			mtk_v4l2_debug(0, "enable-input-acp-by-sw-ver %d, current sw_ver %d, ret %d",
-				sw_ver, dev->chip_id.sw_ver, ret);
-			if (!ret && dev->chip_id.sw_ver == sw_ver)
-				mtk_venc_input_acp_enable = true;
-		} else
-			mtk_v4l2_debug(0, "input acp disable");
-	}
-}
-
 static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 {
 	struct mtk_vcodec_dev *dev;
 	struct video_device *vfd_enc;
 	struct resource *res;
-	int i = 0, reg_index = 0, ret;
-	int port_num[MTK_VENC_MAX_HW_NUM] = {0};
+	int i = 0, reg_index = 0, ret, slb_cpu_used_pref, slb_extra;
+	int port_num[MTK_VENC_HW_NUM] = {0};
 	const char *name = NULL;
 	int port_args_num = 0, port_data_len = 0, total_port_num = 0;
-	unsigned int offset = 0, value = 0;
+	unsigned int offset = 0;
 	unsigned int core_id = 0, ram_type = 0, port_id = 0;
 
 	dev = devm_kzalloc(mtk_smmu_get_shared_device(&pdev->dev), sizeof(*dev), GFP_KERNEL);
@@ -431,9 +357,8 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&dev->ctx_list);
 	for (i = 0; i < MTK_VENC_HW_NUM; i++) {
 		sema_init(&dev->enc_sem[i], 1);
-		spin_lock_init(&dev->power_check_lock[i]);
+		spin_lock_init(&dev->enc_power_lock[i]);
 		dev->enc_is_power_on[i] = false;
-		atomic_set(&dev->clk_ref_cnt[i], 0);
 		atomic_set(&dev->smi_ctrl_get_ref_cnt[i], 0);
 	}
 	atomic_set(&dev->larb_ref_cnt, 0);
@@ -547,7 +472,6 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_res;
 
-	/* get venc_ports table */
 	ret = of_property_read_u32(pdev->dev.of_node, "port-arg-num", &port_args_num);
 	if (ret != 0)
 		dev_info(&pdev->dev, "Failed to get port_arg_num!");
@@ -562,63 +486,64 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 
 	for (i = 0; i < total_port_num; i++) {
 		offset = i * port_args_num;
-		if (of_property_read_u32_index(pdev->dev.of_node, "port-def", offset, &core_id)) {
+		if (of_property_read_u32_index(pdev->dev.of_node, "port-def",
+					offset, &core_id)) {
 			dev_info(&pdev->dev, "fail core id offset %d i %d!", offset, i);
 			goto err_res;
 		}
-		if (port_args_num > 1 &&
-		    of_property_read_u32_index(pdev->dev.of_node, "port-def", offset + 1, &port_id)) {
+		if (of_property_read_u32_index(pdev->dev.of_node, "port-def",
+					offset + 1, &port_id)) {
 			dev_info(&pdev->dev, "fail port id offset %d i %d!", offset, i);
 			goto err_res;
 		}
-		if (port_args_num > 2 &&
-		    of_property_read_u32_index(pdev->dev.of_node, "port-def", offset + 2, &ram_type)) {
+		if (of_property_read_u32_index(pdev->dev.of_node, "port-def",
+					offset + 2, &ram_type)) {
 			dev_info(&pdev->dev, "fail ram type offset %d i %d!", offset, i);
 			goto err_res;
 		}
 
-		if (core_id < MTK_VENC_MAX_HW_NUM) {
-			dev->venc_ports[core_id].port_id[port_num[core_id]] = (int)port_id;
-			dev->venc_ports[core_id].ram_type[port_num[core_id]] = (unsigned char)ram_type;
+		if (core_id < MTK_VENC_HW_NUM) {
+			dev->venc_ports[core_id].port_id[port_num[core_id]] = port_id;
+			dev->venc_ports[core_id].ram_type[port_num[core_id]] = ram_type;
 			port_num[core_id]++;
 		}
+
 	}
-	for (i = 0; i < MTK_VENC_MAX_HW_NUM; i++) {
+	for (i = 0; i < MTK_VENC_HW_NUM; i++) {
 		dev->venc_ports[i].total_port_num = port_num[i];
 		pr_info("after get port-def  port num [%d] %d\n", i, port_num[i]);
 	}
 
-	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,uniq-dom", &dev->unique_domain);
-	if (ret)
-		mtk_v4l2_debug(0, "[VENC] Cannot get uniq dom, skip");
-
-	/* get slb params */
-	ret = of_property_read_u32(pdev->dev.of_node, "venc-slb-cpu-used-perf", &value);
+	ret = of_property_read_u32(pdev->dev.of_node, "venc-slb-cpu-used-perf", &slb_cpu_used_pref);
 	if (ret != 0)
 		dev_info(&pdev->dev, "Failed to get venc-slb-cpu-used-perf!");
-	else
-		dev->enc_slb_cpu_used_perf = (int)value;
-	pr_info("after get venc-slb-cpu-used-perf %d\n", dev->enc_slb_cpu_used_perf);
 
-	ret = of_property_read_u32(pdev->dev.of_node, "venc-slb-extra", &value);
+	dev->enc_slb_cpu_used_perf = slb_cpu_used_pref;
+	pr_info("after get venc-slb-cpu-used-perf %d\n", slb_cpu_used_pref);
+
+	ret = of_property_read_u32(pdev->dev.of_node, "venc-slb-extra", &slb_extra);
 	if (ret != 0)
 		dev_info(&pdev->dev, "Failed to get venc-slb-extra!");
-	else
-		dev->enc_slb_extra = (int)value;
-	pr_info("after get venc-slb-extra %d\n", dev->enc_slb_extra);
 
-	for (offset = 0; offset < 2; offset++) {
-		ret = of_property_read_u32_index(pdev->dev.of_node, "venc-slb-extra-resolution-threshold",
-				offset, &value);
-		if (ret != 0)
-			dev_info(&pdev->dev, "fail venc-slb-extra-resolution-threshold offset %d!", offset);
-		else
-			dev->enc_slb_extra_res_thresh[offset] = (int)value;
-		pr_info("after get venc-slb-extra-resolution-threshold %d %d\n",
-			offset, dev->enc_slb_extra_res_thresh[offset]);
+	dev->enc_slb_extra = slb_extra;
+	pr_info("after get venc-slb-extra %d\n", slb_extra);
+
+	ret = of_property_read_u32(pdev->dev.of_node, "support-acp", &dev->support_acp);
+	if (ret != 0)
+		dev->support_acp = 0;
+
+	if (dev->support_acp && !mtk_venc_acp_enable) {
+		mtk_venc_acp_enable = of_property_read_bool(pdev->dev.of_node, "enable-acp");
+		mtk_venc_input_acp_enable = mtk_venc_acp_enable;
 	}
+	if (dev->support_acp && !mtk_venc_acp_enable &&
+	    of_property_read_bool(pdev->dev.of_node, "enable-acp-by-sw-ver")) {
+		unsigned int sw_ver;
 
-	venc_acp_enable_check(pdev, dev);
+		ret = of_property_read_u32(pdev->dev.of_node, "enable-acp-by-sw-ver", &sw_ver);
+		if (!ret && dev->chip_id.sw_ver == sw_ver)
+			mtk_venc_input_acp_enable = mtk_venc_acp_enable = true;
+	}
 
 	mtk_v4l2_debug(0, "venc slb_cpu_used_pref %d, slb_extra %d, support acp %d, mtk_venc_acp_enable %d, mtk_venc_input_acp_enable %d",
 		dev->enc_slb_cpu_used_perf, dev->enc_slb_extra,
@@ -662,7 +587,15 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 		goto err_enc_mem_init;
 	}
 
-	venc_worker_probe(dev);
+	dev->encode_workqueue =
+		alloc_ordered_workqueue(MTK_VCODEC_ENC_NAME,
+								WQ_MEM_RECLAIM |
+								WQ_FREEZABLE);
+	if (!dev->encode_workqueue) {
+		mtk_v4l2_err("Failed to create encode workqueue");
+		ret = -EINVAL;
+		goto err_event_workq;
+	}
 
 	ret = video_register_device(vfd_enc, VFL_TYPE_VIDEO, -1);
 	if (ret) {
@@ -689,8 +622,11 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 		pdev->dev.dma_parms =
 			devm_kzalloc(dev->smmu_dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
-	if (pdev->dev.dma_parms)
-		dma_set_max_seg_size(dev->smmu_dev, (unsigned int)DMA_BIT_MASK(34));
+	if (pdev->dev.dma_parms) {
+		ret = dma_set_max_seg_size(dev->smmu_dev, (unsigned int)DMA_BIT_MASK(34));
+		if (ret)
+			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+	}
 #endif
 	mtk_v4l2_debug(0, "encoder registered as /dev/video%d",
 				   vfd_enc->num);
@@ -712,11 +648,10 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	venc_vcp_probe(dev);
 
-	ret = of_property_read_u32(pdev->dev.of_node, "venc-power-in-vcp", &value);
-	dev->power_in_vcp = (ret == 0 && value);
+	ret = of_property_read_u32(pdev->dev.of_node, "venc-power-in-vcp", &dev->power_in_vcp);
+	if (ret != 0)
+		dev->power_in_vcp = 0;
 #endif
-	mtk_v4l2_debug(0, "power in vcp: %d, power in kernel %d, mtk_vcodec_vcp 0x%x",
-		dev->power_in_vcp, dev->power_in_kernel, mtk_vcodec_vcp);
 
 	mtk_vcodec_enc_smi_pwr_ctrl_register(dev);
 
@@ -732,7 +667,8 @@ static int mtk_vcodec_enc_probe(struct platform_device *pdev)
 	return 0;
 
 err_enc_reg:
-	kthread_stop(dev->worker_thread);
+	destroy_workqueue(dev->encode_workqueue);
+err_event_workq:
 	v4l2_m2m_release(dev->m2m_dev_enc);
 err_enc_mem_init:
 	video_unregister_device(vfd_enc);
@@ -744,26 +680,46 @@ err_res:
 }
 
 static const struct of_device_id mtk_vcodec_enc_match[] = {
-	{.compatible = "mediatek,vcodec-enc",},
 	{.compatible = "mediatek,mt8173-vcodec-enc",},
 	{.compatible = "mediatek,mt2712-vcodec-enc",},
 	{.compatible = "mediatek,mt8167-vcodec-enc",},
+	{.compatible = "mediatek,mt6771-vcodec-enc",},
+	{.compatible = "mediatek,mt6885-vcodec-enc",},
+	{.compatible = "mediatek,mt6873-vcodec-enc",},
+	{.compatible = "mediatek,mt6853-vcodec-enc",},
+	{.compatible = "mediatek,mt6983-vcodec-enc",},
+	{.compatible = "mediatek,mt6879-vcodec-enc",},
+	{.compatible = "mediatek,mt6895-vcodec-enc",},
+	{.compatible = "mediatek,mt6855-vcodec-enc",},
+	{.compatible = "mediatek,mt6985-vcodec-enc",},
+	{.compatible = "mediatek,mt6886-vcodec-enc",},
 	{.compatible = "mediatek,mt8195-vcodec-enc",},
+	{.compatible = "mediatek,mt6835-vcodec-enc",},
+	{.compatible = "mediatek,mt6897-vcodec-enc",},
+	{.compatible = "mediatek,mt6989-vcodec-enc",},
+	{.compatible = "mediatek,mt6899-vcodec-enc",},
+	{.compatible = "mediatek,mt6991-vcodec-enc",},
+	{.compatible = "mediatek,mt6768-vcodec-enc",},
+	{.compatible = "mediatek,mt6877-vcodec-enc",},
+	{.compatible = "mediatek,mt6833-vcodec-enc",},
+	{.compatible = "mediatek,mt6781-vcodec-enc",},
 	{.compatible = "mediatek,venc_gcon",},
 	{},
 };
 MODULE_DEVICE_TABLE(of, mtk_vcodec_enc_match);
 
-static void mtk_vcodec_enc_remove(struct platform_device *pdev)
+static int mtk_vcodec_enc_remove(struct platform_device *pdev)
 {
 	struct mtk_vcodec_dev *dev = platform_get_drvdata(pdev);
 
-	venc_worker_remove(dev);
+	venc_if_dev_ctx_deinit(dev);
 
 	mtk_unprepare_venc_emi_bw(dev);
 	mtk_unprepare_venc_dvfs(dev);
 
 	mtk_v4l2_debug_enter();
+	flush_workqueue(dev->encode_workqueue);
+	destroy_workqueue(dev->encode_workqueue);
 	if (dev->m2m_dev_enc)
 		v4l2_m2m_release(dev->m2m_dev_enc);
 
@@ -777,7 +733,7 @@ static void mtk_vcodec_enc_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 		venc_vcp_remove(dev);
 #endif
-	venc_if_dev_ctx_deinit(dev);
+	return 0;
 }
 
 static const struct dev_pm_ops mtk_vcodec_enc_pm_ops = {

@@ -49,16 +49,12 @@ int venc_if_dev_ctx_init(struct mtk_vcodec_dev *dev)
 	struct mtk_vcodec_ctx *ctx = &dev->dev_ctx;
 	struct venc_inst *inst = NULL;
 
-	vcodec_trace_begin_func();
-
 	inst = kzalloc(sizeof(struct venc_inst), GFP_KERNEL);
-	if (inst == NULL) {
-		vcodec_trace_end();
+	if (inst == NULL)
 		return -ENOMEM;
-	}
 	dev->id_counter++;
-	if (dev->id_counter <= 0)
-		dev->id_counter = 1;
+	if (dev->id_counter == 0)
+		dev->id_counter++;
 	ctx->id = dev->id_counter;
 	inst->ctx = ctx;
 	inst->vcu_inst.ctx = ctx;
@@ -78,7 +74,6 @@ int venc_if_dev_ctx_init(struct mtk_vcodec_dev *dev)
 	mtk_vcodec_add_ctx_list(ctx);
 	mtk_v4l2_debug(0, "[%d] init drv_handle = 0x%lx", ctx->id, ctx->drv_handle);
 
-	vcodec_trace_end();
 	return 0;
 }
 
@@ -127,8 +122,6 @@ int venc_if_get_param(struct mtk_vcodec_ctx *ctx, enum venc_get_param_type type,
 			     type == GET_PARAM_VENC_CAP_FRAME_SIZES ||
 			     type == GET_PARAM_VENC_CAP_COMMON);
 
-	vcodec_trace_begin_func();
-
 	if (is_query_cap && ctx->dev_ctx != NULL) {
 		ctx = ctx->dev_ctx;
 		mtk_v4l2_debug(0, "type %d drv_handle = 0x%lx", type, ctx->drv_handle);
@@ -141,7 +134,6 @@ int venc_if_get_param(struct mtk_vcodec_ctx *ctx, enum venc_get_param_type type,
 	else
 		ret = -EINVAL;
 
-	vcodec_trace_end();
 	return ret;
 }
 
@@ -153,8 +145,6 @@ int venc_if_set_param(struct mtk_vcodec_ctx *ctx,
 			    type == VENC_SET_PARAM_VCP_LOG_INFO ||
 			    type == VENC_SET_PARAM_VCU_VPUD_LOG ||
 			    type == VENC_SET_PARAM_CONFIG);
-
-	vcodec_trace_begin_func();
 
 	if (is_set_prop && ctx->dev_ctx != NULL) {
 		ctx = ctx->dev_ctx;
@@ -168,7 +158,6 @@ int venc_if_set_param(struct mtk_vcodec_ctx *ctx,
 	else
 		ret = -EINVAL;
 
-	vcodec_trace_end();
 	return ret;
 }
 
@@ -177,15 +166,15 @@ void venc_encode_prepare(void *ctx_prepare,
 {
 	struct mtk_vcodec_ctx *ctx = (struct mtk_vcodec_ctx *)ctx_prepare;
 
-	if (ctx == NULL || core_id >= MTK_VENC_HW_NUM || ctx->dev->power_in_vcp)
+	if (ctx == NULL || core_id >= MTK_VENC_HW_NUM)
 		return;
 
 	mutex_lock(&ctx->hw_status);
 	spin_lock_irqsave(&ctx->dev->irqlock, *flags);
 	ctx->dev->curr_enc_ctx[core_id] = ctx;
 	spin_unlock_irqrestore(&ctx->dev->irqlock, *flags);
-	mtk_vcodec_enc_clock_on(ctx, core_id, false);
-	if (!mtk_vcodec_is_vcp(MTK_INST_ENCODER) && ctx->dev->enc_irq[core_id] > 0)
+	mtk_vcodec_enc_clock_on(ctx, core_id);
+	if (!mtk_vcodec_is_vcp(MTK_INST_ENCODER))
 		enable_irq(ctx->dev->enc_irq[core_id]);
 	if (core_id == MTK_VENC_CORE_0) {
 		mtk_venc_dvfs_check_boost(ctx->dev); // enable only when mmdvfs_in_adaptive == 1
@@ -210,7 +199,7 @@ void venc_encode_unprepare(void *ctx_unprepare,
 {
 	struct mtk_vcodec_ctx *ctx = (struct mtk_vcodec_ctx *)ctx_unprepare;
 
-	if (ctx == NULL || core_id >= MTK_VENC_HW_NUM || ctx->dev->power_in_vcp)
+	if (ctx == NULL || core_id >= MTK_VENC_HW_NUM)
 		return;
 
 	mutex_lock(&ctx->hw_status);
@@ -228,9 +217,9 @@ void venc_encode_unprepare(void *ctx_unprepare,
 	} else
 		vcodec_trace_count("VENC_HW_CORE_1", 0);
 
-	if (!mtk_vcodec_is_vcp(MTK_INST_ENCODER) && ctx->dev->enc_irq[core_id] > 0)
+	if (!mtk_vcodec_is_vcp(MTK_INST_ENCODER))
 		disable_irq(ctx->dev->enc_irq[core_id]);
-	mtk_vcodec_enc_clock_off(ctx, core_id, false);
+	mtk_vcodec_enc_clock_off(ctx, core_id);
 	spin_lock_irqsave(&ctx->dev->irqlock, *flags);
 	ctx->dev->curr_enc_ctx[core_id] = NULL;
 	spin_unlock_irqrestore(&ctx->dev->irqlock, *flags);
@@ -256,18 +245,13 @@ int venc_if_encode(struct mtk_vcodec_ctx *ctx,
 {
 	int ret = 0;
 
-	vcodec_trace_begin_func();
-
-	if (ctx->drv_handle == 0) {
-		vcodec_trace_end();
+	if (ctx->drv_handle == 0)
 		return 0;
-	}
 
 	//vcodec_trace_begin
 	ret = ctx->enc_if->encode(ctx->drv_handle, opt, frm_buf, bs_buf, result);
 	//vcodec_trace_end();
 
-	vcodec_trace_end();
 	return ret;
 }
 
@@ -275,10 +259,8 @@ int venc_if_deinit(struct mtk_vcodec_ctx *ctx)
 {
 	int ret = 0;
 
-	vcodec_trace_begin_func();
 	if (ctx->drv_handle == 0) {
 		mtk_venc_deinit_ctx_pm(ctx);
-		vcodec_trace_end();
 		return 0;
 	}
 
@@ -288,7 +270,6 @@ int venc_if_deinit(struct mtk_vcodec_ctx *ctx)
 
 	mtk_venc_deinit_ctx_pm(ctx);
 
-	vcodec_trace_end();
 	return ret;
 }
 

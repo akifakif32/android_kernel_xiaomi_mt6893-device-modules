@@ -13,11 +13,9 @@
 #include "mtk_vcodec_util.h"
 
 #define MTK_VDEC_GROUP_CNT		6
-#define MTK_VDEC_WAIT_GROUP_MS		180
+#define MTK_VDEC_WAIT_GROUP_MS		160
 #define MTK_VDEC_OPEN_CGRP_MS		200
 
-extern int mtk_vdec_work_debug_level;
-extern int mtk_vdec_work_infos_level;
 extern int mtk_vdec_lpw_limit;
 extern int mtk_vdec_lpw_timeout;
 extern int mtk_vdec_lpw_start;
@@ -100,15 +98,12 @@ extern const struct v4l2_m2m_ops mtk_vdec_m2m_ops;
  * to ctx instance that get lock
  */
 void mtk_vdec_queue_error_event(struct mtk_vcodec_ctx *ctx);
-void mtk_vdec_queue_error_code_event(struct mtk_vcodec_ctx *ctx, unsigned int info, unsigned int hw_id);
-void mtk_vdec_queue_videogo_info_event(struct mtk_vcodec_ctx *ctx, unsigned int info);
+void mtk_vdec_queue_error_code_event(struct mtk_vcodec_ctx *ctx, unsigned int info);
 void mtk_vdec_error_handle(struct mtk_vcodec_ctx *ctx, char *debug_str);
 void mtk_vdec_unlock(struct mtk_vcodec_ctx *ctx, u32 hw_id);
 int mtk_vdec_lock(struct mtk_vcodec_ctx *ctx, u32 hw_id);
 int mtk_vcodec_dec_queue_init(void *priv, struct vb2_queue *src_vq,
 	struct vb2_queue *dst_vq);
-void vdec_worker_probe(struct mtk_vcodec_dev *dev);
-void vdec_worker_remove(struct mtk_vcodec_dev *dev);
 void mtk_vcodec_dec_set_default_params(struct mtk_vcodec_ctx *ctx);
 void mtk_vcodec_dec_empty_queues(struct file *file, struct mtk_vcodec_ctx *ctx);
 void mtk_vcodec_dec_release(struct mtk_vcodec_ctx *ctx);

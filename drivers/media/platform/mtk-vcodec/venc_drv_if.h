@@ -38,8 +38,6 @@ struct venc_inst {
 	struct venc_vcu_inst vcu_inst;
 	struct venc_vsi *vsi;
 	struct mtk_vcodec_ctx *ctx;
-	struct ring_input_list list_free;
-	bool put_bs_async;
 };
 
 /*
@@ -66,6 +64,19 @@ struct venc_done_result {
 	unsigned long frm_va;
 	__u32 is_last_slc;
 	__u32 flags;
+};
+
+/*
+ * struct venc_resolution_change
+ * @width: width resolution change to
+ * @height: height resolution change to
+ * @resolutionchange : if resolution change
+ */
+struct venc_resolution_change {
+	__u32 width;
+	__u32 height;
+	__u32 framerate;
+	__u32 resolutionchange;
 };
 
 extern struct mtk_video_fmt

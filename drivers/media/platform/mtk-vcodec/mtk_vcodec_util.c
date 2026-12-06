@@ -7,6 +7,7 @@
 
 #include <linux/module.h>
 #include <linux/dma-resv.h>
+#include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>
 #include <linux/dma-heap.h>
 #include <linux/dma-direction.h>
@@ -14,7 +15,6 @@
 #include <mtk_heap.h>
 #include <linux/sched.h>
 #include <uapi/linux/sched/types.h>
-#include <linux/vmalloc.h>
 
 #include "mtk_vcodec_fence.h"
 #include "mtk_vcodec_drv.h"
@@ -24,13 +24,7 @@
 #include "mtk_vcodec_enc.h"
 #include "vdec_drv_if.h"
 #include "venc_drv_if.h"
-#ifdef MTK_SCHED_SUPPORT
-#include "eas/group.h"
-#endif
-#ifdef MTK_VIDEO_GO_SUPPORT
-#include "videogo_public.h"
-#endif
-#include "sugov/cpufreq.h"
+#include "group.h"
 
 #define LOG_PARAM_INFO_SIZE 64
 #define MAX_SUPPORTED_LOG_PARAMS_COUNT 12
@@ -41,10 +35,6 @@ char mtk_vdec_tmp_prop[LOG_PROPERTY_SIZE];
 char mtk_venc_tmp_prop[LOG_PROPERTY_SIZE];
 
 static struct mtk_vcodec_dev *dev_ptr[MTK_INST_MAX];
-static void (*vcodec_trace_puts_ptr)(char *);
-#ifdef MTK_VIDEO_GO_SUPPORT
-static void (*vcodec_to_vgo)(int, void *);
-#endif
 
 
 void mtk_vcodec_set_dev(struct mtk_vcodec_dev *dev, enum mtk_instance_type type)
@@ -84,7 +74,7 @@ static void mtk_vcodec_alive_checker_init(struct mtk_vcodec_ctx *ctx)
 	/* Only support vdec check alive now */
 	if (mtk_vcodec_is_vcp(MTK_INST_DECODER) && ctx->type == MTK_INST_DECODER) {
 		if (!dev->vdec_dvfs_params.has_timer) {
-			mtk_vcodec_dvfs_qos_log(false, "[%d][VDVFS][VDEC] init vdec alive checker...", ctx->id);
+			mtk_v4l2_debug(4, "[%d][VDVFS][VDEC] init vdec alive checker...", ctx->id);
 			timer_setup(&dev->vdec_dvfs_params.vdec_active_checker,
 				mtk_vcodec_check_alive, 0);
 			dev->vdec_dvfs_params.vdec_active_checker.expires =
@@ -109,7 +99,7 @@ static void mtk_vcodec_alive_checker_deinit(struct mtk_vcodec_ctx *ctx, bool is_
 			del_timer_sync(&dev->vdec_dvfs_params.vdec_active_checker);
 			flush_workqueue(dev->check_alive_workqueue);
 			dev->vdec_dvfs_params.has_timer = 0;
-			mtk_vcodec_dvfs_qos_log(false, "[%d][VDVFS][VDEC] deinit vdec alive checker...",
+			mtk_v4l2_debug(4, "[%d][VDVFS][VDEC] deinit vdec alive checker...",
 				ctx->id);
 		}
 	}
@@ -137,16 +127,12 @@ int mtk_vdec_lpw_level;
 EXPORT_SYMBOL_GPL(mtk_vdec_lpw_level);
 
 /* For vdec kernel driver trace enable */
-bool mtk_vcodec_trace_enable;
-EXPORT_SYMBOL_GPL(mtk_vcodec_trace_enable);
+bool mtk_vdec_trace_enable;
+EXPORT_SYMBOL_GPL(mtk_vdec_trace_enable);
 
 /* For vcodec vcp debug */
 int mtk_vcodec_vcp;
 EXPORT_SYMBOL_GPL(mtk_vcodec_vcp);
-
-/* For vdec & dvfs & qos log info */
-bool mtk_vcodec_dvfs_qos_log_en;
-EXPORT_SYMBOL_GPL(mtk_vcodec_dvfs_qos_log_en);
 
 /* For vdec set property */
 char *mtk_vdec_property = "";
@@ -354,13 +340,8 @@ EXPORT_SYMBOL_GPL(mtk_vcodec_set_state);
 int venc_disable_hw_break;
 EXPORT_SYMBOL_GPL(venc_disable_hw_break);
 
-void mtk_vcodec_register_trace(void *func)
-{
-	vcodec_trace_puts_ptr = func;
-}
-EXPORT_SYMBOL(mtk_vcodec_register_trace);
-
 /* VCODEC FTRACE */
+#if IS_ENABLED(CONFIG_MTK_VCODEC_DEBUG)
 void vcodec_trace(const char *fmt, ...)
 {
 	char buf[256] = {0};
@@ -376,36 +357,10 @@ void vcodec_trace(const char *fmt, ...)
 	else if (unlikely(len == 256))
 		buf[255] = '\0';
 
-#ifdef MTK_VCODEC_DEBUG_SUPPORT
 	trace_puts(buf);
-#else
-	if (vcodec_trace_puts_ptr)
-		vcodec_trace_puts_ptr(buf);
-#endif
 }
 EXPORT_SYMBOL(vcodec_trace);
-
-void mtk_vcodec_in_out_trace_count(struct mtk_vcodec_ctx *ctx, unsigned int buf_type, bool in_kernel, int add_diff)
-{
-	bool is_input = V4L2_TYPE_IS_OUTPUT(buf_type);
-	int trace_count;
-
-	if (in_kernel) {
-		trace_count = is_input ?
-			v4l2_m2m_num_src_bufs_ready(ctx->m2m_ctx) : v4l2_m2m_num_dst_bufs_ready(ctx->m2m_ctx);
-	} else {
-		if (is_input) {
-			mtk_v4l2_debug(8, "[WARNING][%d] not counting input bufs in driver", ctx->id);
-			return;
-		}
-		trace_count = atomic_add_return(add_diff, &ctx->output_cnt_in_driver);
-	}
-
-	vcodec_trace_tid_count(ctx->trace_count_tgid, trace_count,
-		"%s-%d-%s_buf-in_%s", ctx->type == MTK_INST_DECODER ? "VDEC" : "VENC", ctx->id,
-		is_input ? "in" : "out", in_kernel ? "kernel" : "driver");
-}
-EXPORT_SYMBOL_GPL(mtk_vcodec_in_out_trace_count);
+#endif
 
 void __iomem *mtk_vcodec_get_dec_reg_addr(struct mtk_vcodec_ctx *data,
 	unsigned int reg_idx)
@@ -440,8 +395,8 @@ void mtk_vcodec_set_curr_ctx(struct mtk_vcodec_dev *dev,
 	unsigned long flags;
 
 	if (dev == NULL || hw_id >= MTK_VDEC_HW_NUM) {
-		mtk_v4l2_err("Invalid arguments, dev=0x%p, ctx=0x%p, hw_id=%d",
-			dev, ctx, hw_id);
+		mtk_v4l2_err("Invalid arguments, dev=0x%lx, ctx=0x%lx, hw_id=%d",
+			(unsigned long)dev, (unsigned long)ctx, hw_id);
 		return;
 	}
 
@@ -458,7 +413,7 @@ struct mtk_vcodec_ctx *mtk_vcodec_get_curr_ctx(struct mtk_vcodec_dev *dev,
 	struct mtk_vcodec_ctx *ctx;
 
 	if (!dev || hw_id >= MTK_VDEC_HW_NUM) {
-		mtk_v4l2_err("Invalid arguments, dev=0x%p, hw_id=%d", dev, hw_id);
+		mtk_v4l2_err("Invalid arguments, dev=0x%lx, hw_id=%d", (unsigned long)dev, hw_id);
 		return NULL;
 	}
 
@@ -468,26 +423,6 @@ struct mtk_vcodec_ctx *mtk_vcodec_get_curr_ctx(struct mtk_vcodec_dev *dev,
 	return ctx;
 }
 EXPORT_SYMBOL_GPL(mtk_vcodec_get_curr_ctx);
-
-#ifdef MTK_VIDEO_GO_SUPPORT
-static struct mtk_vcodec_ctx *mtk_vcodec_get_ctx_by_id(struct mtk_vcodec_dev *dev, unsigned int ctx_id)
-{
-	struct mtk_vcodec_ctx *ctx = NULL;
-
-	if (dev == NULL)
-		return NULL;
-
-	mutex_lock(&dev->ctx_mutex);
-	list_for_each_entry(ctx, &dev->ctx_list, list) {
-		if (ctx != NULL && ctx != &dev->dev_ctx && ctx->id == ctx_id) {
-			mutex_unlock(&dev->ctx_mutex);
-			return ctx;
-		}
-	}
-	mutex_unlock(&dev->ctx_mutex);
-	return NULL;
-}
-#endif
 
 void mtk_vcodec_add_ctx_list(struct mtk_vcodec_ctx *ctx)
 {
@@ -543,9 +478,10 @@ void mtk_vcodec_dump_ctx_list(struct mtk_vcodec_dev *dev, unsigned int debug_lev
 		if (ctx == NULL)
 			mtk_v4l2_err("ctx null in ctx list");
 		else
-			mtk_v4l2_debug(debug_level, "[%d] %s ctx 0x%lx %p, drv_handle 0x%08lx %p, state %d",
+			mtk_v4l2_debug(debug_level, "[%d] %s ctx 0x%08lx, drv_handle 0x%08lx %p, state %d",
 				ctx->id, (ctx->type == MTK_INST_DECODER) ? "dec" : "enc",
-				(unsigned long)ctx, ctx, ctx->drv_handle, (void *)ctx->drv_handle,
+				(unsigned long)ctx,
+				ctx->drv_handle, (void *)ctx->drv_handle,
 				mtk_vcodec_get_state(ctx));
 	}
 }
@@ -582,7 +518,7 @@ int mtk_vcodec_get_op_by_pid(enum mtk_instance_type type, int pid)
 }
 EXPORT_SYMBOL_GPL(mtk_vcodec_get_op_by_pid);
 
-static void mtk_vcodec_set_uclamp(bool enable, int ctx_id, int pid)
+static void mtk_vcodec_set_uclamp(bool enable, int ctx_id, int pid, unsigned int util_val)
 {
 	struct task_struct *p, *task_child;
 	struct sched_attr attr = {};
@@ -597,7 +533,7 @@ static void mtk_vcodec_set_uclamp(bool enable, int ctx_id, int pid)
 	attr.sched_util_max = -1;
 
 	if(enable)
-		attr.sched_util_min = 370;
+		attr.sched_util_min = util_val;
 	else
 		attr.sched_util_min = -1;
 
@@ -609,21 +545,23 @@ static void mtk_vcodec_set_uclamp(bool enable, int ctx_id, int pid)
 		attr.sched_policy = p->policy;
 		if(p->policy == SCHED_FIFO || p->policy == SCHED_RR)
 			attr.sched_priority = p->rt_priority;
+		rcu_read_unlock();
 		ret = sched_setattr_nocheck(p, &attr);
 		for_each_thread(p, task_child) {
 			if(task_child) {
+				rcu_read_lock();
 				get_task_struct(task_child);
-				if(try_get_task_stack(task_child))
-					ret = sched_setattr_nocheck(task_child, &attr);
+				rcu_read_unlock();
+				ret = sched_setattr_nocheck(task_child, &attr);
 				put_task_struct(task_child);
 			}
 		}
 		put_task_struct(p);
 		if(ret != 0)
 			mtk_v4l2_err("[VDVFS][%d] set uclamp fail, pid: %d, ret: %d", ctx_id, pid, ret);
-	}
-	rcu_read_unlock();
-};
+	} else
+		rcu_read_unlock();
+}
 
 void mtk_vcodec_set_cpu_hint(struct mtk_vcodec_dev *dev, bool enable,
 	enum mtk_instance_type type, int ctx_id, int cpu_caller_pid, const char *debug_str)
@@ -634,12 +572,8 @@ void mtk_vcodec_set_cpu_hint(struct mtk_vcodec_dev *dev, bool enable,
 	if (enable) {
 		if (dev->cpu_hint_mode & (1 << MTK_GRP_AWARE_MODE)) { // cpu grp awr mode
 			if (dev->cpu_hint_ref_cnt == 0) {
-#ifdef MTK_SCHED_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
 				set_top_grp_aware(1, 0);
-				dev->grp_awr_min_op_margin0 = get_grp_awr_min_opp_margin(0, 0);
-				dev->grp_awr_min_op_margin1 = get_grp_awr_min_opp_margin(1, 0);
-				dev->grp_awr_thr0 = get_grp_awr_thr(0, 0);
-				dev->grp_awr_thr1 = get_grp_awr_thr(1, 0);
 				set_grp_awr_min_opp_margin(0, 0, 2560);
 				set_grp_awr_thr(0, 0, 1680000);
 				set_grp_awr_min_opp_margin(1, 0, 2560);
@@ -648,30 +582,25 @@ void mtk_vcodec_set_cpu_hint(struct mtk_vcodec_dev *dev, bool enable,
 			}
 		}
 		if (dev->cpu_hint_mode & (1 << MTK_UCLAMP_MODE)) // uclamp mode
-			mtk_vcodec_set_uclamp(enable, ctx_id, cpu_caller_pid);
+			mtk_vcodec_set_uclamp(enable, ctx_id, cpu_caller_pid, dev->uclamp_util_val);
 
 		dev->cpu_hint_ref_cnt++;
-		mtk_vcodec_dvfs_qos_log(true, "[VDVFS][%d][%s] enable CPU hint by %s (ref cnt %d, mode %d)",
+		mtk_v4l2_debug(0, " [VDVFS][%d][%s] enable CPU hint by %s (ref cnt %d, mode %d)",
 			ctx_id, (type == MTK_INST_DECODER) ? "VDEC" : "VENC",
 			debug_str, dev->cpu_hint_ref_cnt, dev->cpu_hint_mode);
 	} else {
 		dev->cpu_hint_ref_cnt--;
 		if (dev->cpu_hint_mode & (1 << MTK_GRP_AWARE_MODE)) {
 			if (dev->cpu_hint_ref_cnt == 0) {
-#ifdef MTK_SCHED_SUPPORT
-				set_grp_dvfs_ctrl(0);
-				set_grp_awr_min_opp_margin(0, 0, dev->grp_awr_min_op_margin0);
-				set_grp_awr_thr(0, 0, dev->grp_awr_thr0);
-				set_grp_awr_min_opp_margin(1, 0, dev->grp_awr_min_op_margin1);
-				set_grp_awr_thr(1, 0, dev->grp_awr_thr1);
+#if IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
 				set_top_grp_aware(0, 0);
 #endif
 			}
 		}
 		if (dev->cpu_hint_mode & (1 << MTK_UCLAMP_MODE))
-			mtk_vcodec_set_uclamp(enable, ctx_id, cpu_caller_pid);
+			mtk_vcodec_set_uclamp(enable, ctx_id, cpu_caller_pid, dev->uclamp_util_val);
 
-		mtk_vcodec_dvfs_qos_log(true, "[VDVFS][%d][%s] disable CPU hint by %s (ref cnt %d mode %d)",
+		mtk_v4l2_debug(0, "[VDVFS][%d][%s] disable CPU hint by %s (ref cnt %d mode %d)",
 			ctx_id, (type == MTK_INST_DECODER) ? "VDEC" : "VENC", debug_str,
 			dev->cpu_hint_ref_cnt, dev->cpu_hint_mode);
 	}
@@ -681,20 +610,58 @@ void mtk_vcodec_set_cpu_hint(struct mtk_vcodec_dev *dev, bool enable,
 }
 EXPORT_SYMBOL_GPL(mtk_vcodec_set_cpu_hint);
 
+void mtk_vcodec_set_cgrp(struct mtk_vcodec_ctx *ctx, bool enable, const char *debug_str)
+{
+	struct mtk_vcodec_dev *dev = ctx->dev;
+
+	vcodec_trace_begin("%s[%d](%d)(%s)", __func__, ctx->id, enable, debug_str);
+
+	mutex_lock(&dev->cgrp_mutex);
+	if (enable) {
+		if (!ctx->cgrp_enable) {
+			ctx->cgrp_enable = true;
+			dev->cgrp_ref_cnt++;
+#if IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
+			group_set_cgroup_colocate(1, 0); // enable
+			mtk_v4l2_debug(0, "[%s][%d] enable cgroup_colocate by %s (ref cnt %d)",
+				(ctx->type == MTK_INST_DECODER) ? "VDEC" : "VENC", ctx->id,
+				debug_str, dev->cgrp_ref_cnt);
+#endif
+		}
+	} else {
+		if (ctx->cgrp_enable) {
+			ctx->cgrp_enable = false;
+			dev->cgrp_ref_cnt--;
+#if IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
+			mtk_v4l2_debug(dev->cgrp_ref_cnt == 0 ? 0 : 2,
+				"[%s][%d] disable cgroup_colocate by %s (ref cnt %d)",
+				(ctx->type == MTK_INST_DECODER) ? "VDEC" : "VENC", ctx->id,
+				debug_str, dev->cgrp_ref_cnt);
+			if (dev->cgrp_ref_cnt == 0)
+				group_set_cgroup_colocate(1, -1); // disable, reset to default
+#endif
+		}
+	}
+	mutex_unlock(&dev->cgrp_mutex);
+
+	vcodec_trace_end();
+}
+EXPORT_SYMBOL_GPL(mtk_vcodec_set_cgrp);
+
 void mtk_vcodec_init_slice_info(struct mtk_vcodec_ctx *ctx, struct mtk_video_dec_buf *dst_buf_info)
 {
-	struct vb2_v4l2_buffer *dst_vb2_v4l2;
+	struct vb2_v4l2_buffer *dst_buf;
 	struct vdec_fb *pfb;
 	struct dma_buf *dbuf;
 	struct dma_fence *fence;
 
 	if (ctx == NULL || dst_buf_info == NULL) {
-		mtk_v4l2_err("Invalid arguments, ctx=0x%p, dst_buf_info=0x%p", ctx, dst_buf_info);
+		mtk_v4l2_err("Invalid arguments, ctx=0x%lx, dst_buf_info=0x%lx", (unsigned long)ctx, (unsigned long)dst_buf_info);
 		return;
 	}
-	dst_vb2_v4l2 = &dst_buf_info->vb;
+	dst_buf = &dst_buf_info->vb;
 	pfb = &dst_buf_info->frame_buffer;
-	dbuf = dst_vb2_v4l2->vb2_buf.planes[0].dbuf;
+	dbuf = dst_buf->vb2_buf.planes[0].dbuf;
 
 	pfb->slice_done_count = 0;
 	fence = mtk_vcodec_create_fence(ctx->dec_params.slice_count);
@@ -709,7 +676,7 @@ EXPORT_SYMBOL(mtk_vcodec_init_slice_info);
 
 struct vdec_fb *mtk_vcodec_get_fb(struct mtk_vcodec_ctx *ctx)
 {
-	struct vb2_buffer *dst_vb = NULL;
+	struct vb2_buffer *dst_buf = NULL;
 	struct vdec_fb *pfb;
 	struct mtk_video_dec_buf *dst_buf_info;
 	struct vb2_v4l2_buffer *dst_vb2_v4l2;
@@ -725,32 +692,33 @@ struct vdec_fb *mtk_vcodec_get_fb(struct mtk_vcodec_ctx *ctx)
 
 	mutex_lock(&ctx->buf_lock);
 	if (ctx->input_driven)
-		dst_vb2_v4l2 = v4l2_m2m_dst_buf_remove_check(ctx->m2m_ctx);
+		dst_vb2_v4l2 = v4l2_m2m_dst_buf_remove(ctx->m2m_ctx);
 	else
 		dst_vb2_v4l2 = v4l2_m2m_next_dst_buf(ctx->m2m_ctx);
 
-	if (dst_vb2_v4l2 != NULL) {
-		dst_vb = &dst_vb2_v4l2->vb2_buf;
-		dst_buf_info = to_video_dec_buf(dst_vb2_v4l2);
+	if (dst_vb2_v4l2 != NULL)
+		dst_buf = &dst_vb2_v4l2->vb2_buf;
+	if (dst_buf != NULL) {
+		dst_buf_info = container_of(dst_vb2_v4l2, struct mtk_video_dec_buf, vb);
 		pfb = &dst_buf_info->frame_buffer;
 
-		num_planes = dst_vb->num_planes;
+		num_planes = dst_vb2_v4l2->vb2_buf.num_planes;
 		pfb->num_planes = num_planes;
-		pfb->index = dst_vb->index;
+		pfb->index = dst_buf->index;
 
 		for (i = 0; i < num_planes; i++) {
 			if (mtk_v4l2_dbg_level > 0)
-				pfb->fb_base[i].va = vb2_plane_vaddr(dst_vb, i);
-			pfb->fb_base[i].dma_addr = vb2_dma_contig_plane_dma_addr(dst_vb, i);
+				pfb->fb_base[i].va = vb2_plane_vaddr(dst_buf, i);
+			pfb->fb_base[i].dma_addr = vb2_dma_contig_plane_dma_addr(dst_buf, i);
 			pfb->fb_base[i].size = ctx->picinfo.fb_sz[i];
-			pfb->fb_base[i].length = vb2_plane_size(dst_vb, i);
-			pfb->fb_base[i].dmabuf = dst_vb->planes[i].dbuf;
+			pfb->fb_base[i].length = dst_buf->planes[i].length;
+			pfb->fb_base[i].dmabuf = dst_buf->planes[i].dbuf;
 
 			if (dst_buf_info->used == false) {
 				if (pfb->fb_base[i].dmabuf)
 					get_dma_buf(pfb->fb_base[i].dmabuf);
-				mtk_v4l2_debug(4, "[%d][Ref cnt] id=%d Ref get dma %p",
-					ctx->id, pfb->index, pfb->fb_base[i].dmabuf);
+				mtk_v4l2_debug(4, "[Ref cnt] id=%d Ref get dma %p", pfb->index,
+					pfb->fb_base[i].dmabuf);
 			}
 		}
 		pfb->status = FB_ST_INIT;
@@ -758,11 +726,12 @@ struct vdec_fb *mtk_vcodec_get_fb(struct mtk_vcodec_ctx *ctx)
 		mtk_vcodec_init_slice_info(ctx, dst_buf_info);
 		ctx->fb_list[pfb->index + 1] = (uintptr_t)pfb;
 
-		mtk_v4l2_debug(1, "[%d][FB_BUF] id=%d pfb=0x%lx VA=%p dma_addr[0]=%pad dma_addr[1]=%pad Size=%zx fd:%x, dma_general_buf = %p, dma_general_addr = %pad, general_buf_fd = %d, num_rdy_bufs=%d",
-			ctx->id, dst_vb->index, (unsigned long)pfb, pfb->fb_base[0].va,
-			&pfb->fb_base[0].dma_addr, &pfb->fb_base[1].dma_addr,
-			pfb->fb_base[0].size, dst_vb->planes[0].m.fd,
-			pfb->dma_general_buf, &pfb->dma_general_addr, pfb->general_buf_fd,
+		mtk_v4l2_debug(1, "[%d] id=%d pfb=0x%p %llx VA=%p dma_addr[0]=%lx dma_addr[1]=%lx Size=%zx fd:%x, dma_general_buf = %p, dma_general_addr = 0x%lx, general_buf_fd = %d, num_rdy_bufs=%d",
+			ctx->id, dst_buf->index, pfb, (unsigned long long)pfb, pfb->fb_base[0].va,
+			(unsigned long)pfb->fb_base[0].dma_addr,
+			(unsigned long)pfb->fb_base[1].dma_addr,
+			pfb->fb_base[0].size, dst_buf->planes[0].m.fd,
+			pfb->dma_general_buf, (unsigned long)pfb->dma_general_addr, pfb->general_buf_fd,
 			v4l2_m2m_num_dst_bufs_ready(ctx->m2m_ctx));
 	} else {
 		mtk_v4l2_debug(8, "[%d] No free framebuffer in v4l2!!\n", ctx->id);
@@ -778,7 +747,7 @@ EXPORT_SYMBOL_GPL(mtk_vcodec_get_fb);
 
 struct mtk_vcodec_mem *mtk_vcodec_get_bs(struct mtk_vcodec_ctx *ctx)
 {
-	struct vb2_buffer *dst_vb;
+	struct vb2_buffer *dst_buf;
 	struct mtk_vcodec_mem *pbs_buf;
 	struct mtk_video_enc_buf *dst_buf_info;
 	struct vb2_v4l2_buffer *dst_vb2_v4l2;
@@ -789,26 +758,36 @@ struct mtk_vcodec_mem *mtk_vcodec_get_bs(struct mtk_vcodec_ctx *ctx)
 	}
 
 	mtk_v4l2_debug_enter();
-	dst_vb2_v4l2 = v4l2_m2m_dst_buf_remove(ctx->m2m_ctx);
+	dst_vb2_v4l2 = v4l2_m2m_next_dst_buf(ctx->m2m_ctx);
 	if (dst_vb2_v4l2 == NULL) {
-		mtk_v4l2_err("[%d] dst_buf empty!!", ctx->id);
+		mtk_v4l2_err("[%s][%d]dst_buf empty!!", __func__, ctx->id);
 		return NULL;
 	}
-	dst_vb = &dst_vb2_v4l2->vb2_buf;
-	dst_buf_info = to_video_enc_buf(dst_vb2_v4l2);
-	pbs_buf = &dst_buf_info->bs_buf;
+	dst_buf = &dst_vb2_v4l2->vb2_buf;
+	if (dst_buf != NULL) {
+		dst_buf_info = container_of(dst_vb2_v4l2, struct mtk_video_enc_buf, vb);
+		pbs_buf = &dst_buf_info->bs_buf;
 
-	if (!ctx->enc_params.svp_mode && mtk_v4l2_dbg_level > 0)
-		pbs_buf->va = vb2_plane_vaddr(dst_vb, 0);
-	pbs_buf->dma_addr = vb2_dma_contig_plane_dma_addr(dst_vb, 0);
-	pbs_buf->size = (size_t)vb2_plane_size(dst_vb, 0);
-	pbs_buf->dmabuf = dst_vb->planes[0].dbuf;
+		if (!ctx->enc_params.svp_mode && mtk_v4l2_dbg_level > 0)
+			pbs_buf->va = vb2_plane_vaddr(dst_buf, 0);
+		pbs_buf->dma_addr = vb2_dma_contig_plane_dma_addr(dst_buf, 0);
+		pbs_buf->size = (size_t)dst_buf->planes[0].length;
+		pbs_buf->dmabuf = dst_buf->planes[0].dbuf;
 
-	mtk_v4l2_debug(8, "[%d] index=%d, num_rdy_bufs=%d, dma_general_buf = %p, general_buf_fd = %d\n",
-		ctx->id, dst_vb->index,
-		v4l2_m2m_num_dst_bufs_ready(ctx->m2m_ctx),
-		pbs_buf->dma_general_buf,
-		pbs_buf->general_buf_fd);
+		dst_vb2_v4l2 = v4l2_m2m_dst_buf_remove(ctx->m2m_ctx);
+		dst_buf = &dst_vb2_v4l2->vb2_buf;
+		if (dst_buf != NULL) {
+			mtk_v4l2_debug(8, "[%d] index=%d, num_rdy_bufs=%d, dma_general_buf = %p, general_buf_fd = %d\n",
+				ctx->id, dst_buf->index,
+				v4l2_m2m_num_dst_bufs_ready(ctx->m2m_ctx),
+				pbs_buf->dma_general_buf,
+				pbs_buf->general_buf_fd);
+		}
+
+	} else {
+		mtk_v4l2_err("[%d] No free framebuffer in v4l2!!\n", ctx->id);
+		pbs_buf = NULL;
+	}
 	mtk_v4l2_debug_leave();
 
 	return pbs_buf;
@@ -816,60 +795,34 @@ struct mtk_vcodec_mem *mtk_vcodec_get_bs(struct mtk_vcodec_ctx *ctx)
 EXPORT_SYMBOL(mtk_vcodec_get_bs);
 
 int v4l2_m2m_buf_queue_check(struct v4l2_m2m_ctx *m2m_ctx,
-		struct vb2_v4l2_buffer *vb2_v4l2)
+		void *vbuf)
 {
 	struct v4l2_m2m_buffer *b;
-	struct mtk_vcodec_ctx *ctx = get_ctx_from_m2m(m2m_ctx);
 
-	if (vb2_v4l2 == NULL) {
-		mtk_v4l2_err("Invalid arguments, m2m_ctx=0x%p, vb2_v4l2=0x%p",
-			m2m_ctx, vb2_v4l2);
+	if (vbuf == NULL) {
+		mtk_v4l2_err("Invalid arguments, m2m_ctx=0x%lx, vbuf=0x%lx",
+			(unsigned long)m2m_ctx, (unsigned long)vbuf);
 		return -1;
 	}
-	b = container_of(vb2_v4l2, struct v4l2_m2m_buffer, vb);
-	mtk_v4l2_debug(8, "[Debug] b %lx b->list.next %lx prev %lx %lx %lx\n",
-		(unsigned long)b, (unsigned long)b->list.next, (unsigned long)b->list.prev,
-		(unsigned long)LIST_POISON1, (unsigned long)LIST_POISON2);
+	b = container_of(vbuf, struct v4l2_m2m_buffer, vb);
+	mtk_v4l2_debug(8, "[Debug] b %p b->list.next %p prev %p %p %p\n",
+		b, b->list.next, b->list.prev,
+		LIST_POISON1, LIST_POISON2);
 
 	if (WARN_ON(IS_ERR_OR_NULL(m2m_ctx) ||
 		(b->list.next != LIST_POISON1 && b->list.next) ||
 		(b->list.prev != LIST_POISON2 && b->list.prev))) {
-		v4l2_aee_print("b %lx next %lx prev %lx already in rdyq %lx %lx\n",
-			(unsigned long)b, (unsigned long)b->list.next, (unsigned long)b->list.prev,
-			(unsigned long)LIST_POISON1, (unsigned long)LIST_POISON2);
+		v4l2_aee_print("b %p next %p prev %p already in rdyq %p %p\n",
+			b, b->list.next, b->list.prev,
+			LIST_POISON1, LIST_POISON2);
 		return -1;
 	}
-	vcodec_trace_begin("%s(ts=%lld)", __func__, vb2_v4l2->vb2_buf.timestamp);
-	v4l2_m2m_buf_queue(m2m_ctx, vb2_v4l2);
+	vcodec_trace_begin_func();
+	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
 	vcodec_trace_end();
-	mtk_vcodec_in_out_trace_count(ctx, vb2_v4l2->vb2_buf.type, true, 1);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(v4l2_m2m_buf_queue_check);
-
-struct vb2_v4l2_buffer *v4l2_m2m_src_buf_remove_check(struct v4l2_m2m_ctx *m2m_ctx)
-{
-	struct mtk_vcodec_ctx *ctx = get_ctx_from_m2m(m2m_ctx);
-	struct vb2_v4l2_buffer *vb2_v4l2;
-
-	vb2_v4l2 = v4l2_m2m_src_buf_remove(m2m_ctx);
-	if (vb2_v4l2 != NULL)
-		mtk_vcodec_in_out_trace_count(ctx, vb2_v4l2->vb2_buf.type, true, -1);
-	return vb2_v4l2;
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_src_buf_remove_check);
-
-struct vb2_v4l2_buffer *v4l2_m2m_dst_buf_remove_check(struct v4l2_m2m_ctx *m2m_ctx)
-{
-	struct mtk_vcodec_ctx *ctx = get_ctx_from_m2m(m2m_ctx);
-	struct vb2_v4l2_buffer *vb2_v4l2;
-
-	vb2_v4l2 = v4l2_m2m_dst_buf_remove(m2m_ctx);
-	if (vb2_v4l2 != NULL)
-		mtk_vcodec_in_out_trace_count(ctx, vb2_v4l2->vb2_buf.type, true, -1);
-	return vb2_v4l2;
-}
-EXPORT_SYMBOL_GPL(v4l2_m2m_dst_buf_remove_check);
 
 int mtk_dma_sync_sg_range(const struct sg_table *sgt,
 	struct device *dev, unsigned int size,
@@ -907,11 +860,11 @@ int mtk_dma_sync_sg_range(const struct sg_table *sgt,
 		memcpy(d_sgl, s_sgl, sizeof(*s_sgl));
 		contig_size += s_sgl->length;
 		sgt_tmp->nents++;
-		mtk_v4l2_debug(8, "%d contig_size %d bytesused %d.\n",
+		mtk_v4l2_debug(4, "%d contig_size %d bytesused %d.\n",
 			i, contig_size, size);
 		if (contig_size >= size) {
 			sgl_len = PAGE_ALIGN(s_sgl->length - (contig_size - size));
-			mtk_v4l2_debug(8, "trunc len from %u to %u.\n", s_sgl->length, sgl_len);
+			mtk_v4l2_debug(4, "trunc len from %u to %u.\n", s_sgl->length, sgl_len);
 			sg_set_page(d_sgl, sg_page(s_sgl), sgl_len, s_sgl->offset);
 			break;
 		}
@@ -923,11 +876,9 @@ int mtk_dma_sync_sg_range(const struct sg_table *sgt,
 		dma_sync_sg_for_cpu(dev, sgt_tmp->sgl, sgt_tmp->nents, direction);
 	} else {
 		mtk_v4l2_debug(0, "direction %d not correct\n", direction);
-		sg_free_table(sgt_tmp);
-		kfree(sgt_tmp);
 		return -1;
 	}
-	mtk_v4l2_debug(8, "flush nents %d total nents %d\n",
+	mtk_v4l2_debug(4, "flush nents %d total nents %d\n",
 		sgt_tmp->nents, sgt->orig_nents);
 	sg_free_table(sgt_tmp);
 	kfree(sgt_tmp);
@@ -941,7 +892,7 @@ void v4l_fill_mtk_fmtdesc(struct v4l2_fmtdesc *fmt)
 	const char *descr = NULL;
 
 	if (fmt == NULL) {
-		mtk_v4l2_err("Invalid arguments, fmt=0x%p", fmt);
+		mtk_v4l2_err("Invalid arguments, fmt=0x%lx", (unsigned long)fmt);
 		return;
 	}
 
@@ -1045,8 +996,8 @@ long mtk_vcodec_dma_attach_map(struct device *dev, struct dma_buf *dmabuf,
 		*addr_ptr = 0;
 
 	if (dev == NULL || IS_ERR_OR_NULL(dmabuf) || direction >= DMA_NONE) {
-		mtk_v4l2_err("%s %d: invalid dev %p, dmabuf %ld, direction %d",
-			debug_str, debug_line, dev, PTR_ERR(dmabuf), direction);
+		mtk_v4l2_err("%s %d: invalid dev %lx, dmabuf %ld, direction %d",
+			debug_str, debug_line, (unsigned long)dev, PTR_ERR(dmabuf), direction);
 		return -EINVAL;
 	}
 
@@ -1115,8 +1066,8 @@ int mtk_vcodec_alloc_mem(struct vcodec_mem_obj *mem, struct device *dev,
 	long ret = 0;
 
 	if (mem == NULL || dev == NULL || attach == NULL || sgt == NULL) {
-		mtk_v4l2_err("Invalid arguments, mem=0x%p, dev=0x%p, attach=0x%p, sgt=0x%p",
-			mem, dev, attach, sgt);
+		mtk_v4l2_err("Invalid arguments, mem=0x%lx, dev=0x%lx, attach=0x%lx, sgt=0x%lx",
+			(unsigned long)mem, (unsigned long)dev, (unsigned long)attach, (unsigned long)sgt);
 		return -EINVAL;
 	}
 	alloc_len = mem->len;
@@ -1182,15 +1133,15 @@ int mtk_vcodec_alloc_mem(struct vcodec_mem_obj *mem, struct device *dev,
 
 	ret = mtk_vcodec_dma_attach_map(dev, dbuf, attach, sgt, &dma_addr, DMA_BIDIRECTIONAL, __func__, __LINE__);
 	if (ret || dma_addr == 0) {
-		mtk_v4l2_err("alloc failed, va 0x%p 0x%llx pa %pad iova %pad len %d type %u",
-			dbuf, (__u64)dbuf, &dma_addr, &dma_addr, mem->len, mem->type);
+		mtk_v4l2_err("alloc failed, va 0x%llx pa 0x%llx iova 0x%llx len %d type %u",
+			(__u64)dbuf, (__u64)dma_addr, (__u64)dma_addr, mem->len, mem->type);
 		goto alloc_mem_err_attach_map_fail;
 	}
 	mem->va = (__u64)dbuf;
 	mem->pa = (__u64)dma_addr;
 	mem->iova = mem->pa;
-	mtk_v4l2_debug(8, "va 0x%p 0x%llx pa 0x%llx iova 0x%llx len %d type %u",
-		dbuf, mem->va, mem->pa, mem->iova, mem->len, mem->type);
+	mtk_v4l2_debug(8, "va 0x%llx pa 0x%llx iova 0x%llx len %d type %u",
+		mem->va, mem->pa, mem->iova, mem->len, mem->type);
 
 	return 0;
 
@@ -1207,8 +1158,8 @@ int mtk_vcodec_free_mem(struct vcodec_mem_obj *mem, struct device *dev,
 	struct dma_buf_attachment *attach, struct sg_table *sgt)
 {
 	if (mem == NULL || IS_ERR_OR_NULL((void *)mem->va)) {
-		mtk_v4l2_err("Invalid arguments, mem=0x%p, dev=0x%p, attach=0x%p, sgt=0x%p",
-			mem, dev, attach, sgt);
+		mtk_v4l2_err("Invalid arguments, mem=0x%lx, dev=0x%lx, attach=0x%lx, sgt=0x%lx",
+			(unsigned long)mem, (unsigned long)dev, (unsigned long)attach, (unsigned long)sgt);
 		return -EINVAL;
 	}
 
@@ -1272,7 +1223,7 @@ int mtk_vcodec_vp_mode_buf_prepare(struct mtk_vcodec_dev *dev, int bitdepth)
 	int idx = (bitdepth == 8) ? 0 : 1;
 
 	if (dev == NULL || (bitdepth != 8 && bitdepth != 10)) {
-		mtk_v4l2_err("Invalid argument dev 0x%p, bitdepth %d", dev, bitdepth);
+		mtk_v4l2_err("Invalid argument dev 0x%lx, bitdepth %d", (unsigned long)dev, bitdepth);
 		return -1;
 	}
 	io_dev = dev->smmu_dev;
@@ -1314,7 +1265,7 @@ int mtk_vcodec_vp_mode_buf_prepare(struct mtk_vcodec_dev *dev, int bitdepth)
 		}
 
 		src_buf = &dev->vp_mode_buf[idx][i];
-		src_buf->mem.len = 192 * dev->vp_mode_buf_size_multi + 16;
+		src_buf->mem.len = 192 * 16 * 1024 + 16;
 		src_buf->mem.type = MEM_TYPE_FOR_HW_CACHE;
 
 		ret = mtk_vcodec_alloc_mem(&src_buf->mem, io_dev, &src_buf->attach, &src_buf->sgt, MTK_INST_DECODER);
@@ -1333,16 +1284,11 @@ int mtk_vcodec_vp_mode_buf_prepare(struct mtk_vcodec_dev *dev, int bitdepth)
 		va = map.vaddr;
 
 		/* fill working buffer */
-		ret = dma_buf_begin_cpu_access(dmabuf, DMA_TO_DEVICE);
-		if (ret)
-			mtk_v4l2_err("vp mode src_buf[%d][%d] dma_buf_begin_cpu_access failed %d", idx, i, ret);
 		copy_times = src_buf->mem.len / pattern_len;
 		for (j = 0; j < copy_times; j++)
 			memcpy((va + j * pattern_len), pattern, pattern_len);
-		ret = dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
-		if (ret)
-			mtk_v4l2_err("vp mode src_buf[%d][%d] dma_buf_end_cpu_access failed %d", idx, i, ret);
-
+		dma_sync_sg_for_device(io_dev, src_buf->sgt->sgl,
+			src_buf->sgt->nents, DMA_TO_DEVICE);
 		dma_buf_vunmap_unlocked(dmabuf, &map);
 	}
 	mutex_unlock(&dev->vp_mode_buf_mutex);
@@ -1575,11 +1521,6 @@ void mtk_vcodec_set_log(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_dev *dev,
 				mtk_v4l2_dbg_level = temp_val;
 				mtk_v4l2_debug(0, "mtk_v4l2_dbg_level: %d\n", mtk_v4l2_dbg_level);
 			}
-		} else if (strcmp("-mtk_vcodec_dvfs_qos_log_en", argv[i]) == 0) {
-			if (kstrtol(argv[i+1], 0, &temp_val) == 0) {
-				mtk_vcodec_dvfs_qos_log_en = temp_val;
-				mtk_v4l2_debug(0, "mtk_vcodec_dvfs_qos_log_en: %d\n", mtk_vcodec_dvfs_qos_log_en);
-			}
 		} else {
 			// uP path
 			if ((dev->vfd_dec && mtk_vcodec_is_vcp(MTK_INST_DECODER))
@@ -1624,7 +1565,8 @@ void mtk_vcodec_get_log(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_dev *dev,
 	int len = 0;
 
 	if (!dev || !val) {
-		mtk_v4l2_err("Invalid arguments, dev=0x%p, val=0x%p", dev, val);
+		mtk_v4l2_err("Invalid arguments, dev=0x%lx, val=0x%lx",
+			(unsigned long)dev, (unsigned long)val);
 		return;
 	}
 
@@ -1682,143 +1624,11 @@ void mtk_vcodec_get_log(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_dev *dev,
 		if (len < LOG_PROPERTY_SIZE)
 			SNPRINTF(val + len, LOG_PROPERTY_SIZE - len,
 				" %s %d", "-mtk_v4l2_dbg_level", mtk_v4l2_dbg_level);
-
-		len = strlen(val);
-		if (len < LOG_PROPERTY_SIZE)
-			SNPRINTF(val + len, LOG_PROPERTY_SIZE - len,
-				" %s %d", "-mtk_vcodec_dvfs_qos_log_en", mtk_vcodec_dvfs_qos_log_en);
 	}
 
 	mtk_v4l2_debug(0, "val: %s, log_index: %d", val, log_index);
 }
 EXPORT_SYMBOL_GPL(mtk_vcodec_get_log);
-
-/* utility functions for video go*/
-void mtk_vcodec_vgo_send(int type, void *data)
-{
-#ifdef MTK_VIDEO_GO_SUPPORT
-	struct mtk_vcodec_ctx *ctx;
-
-	switch (type) {
-	case VGO_SEND_UPDATE_FN:
-		vcodec_to_vgo = data;
-		mtk_v4l2_debug(0, "VGO_SEND_UPDATE_FN 0x%p (type %d)", data, type);
-		break;
-	case VGO_SEND_OPRATE: {
-		struct vgo_data *vgo_info = (struct vgo_data *)data;
-		struct oprate_data *op_data;
-		int i;
-
-		for (i = 0; i < vgo_info->count; i++) {
-			op_data = &vgo_info->data[i];
-			if (op_data->inst_type >= MTK_INST_MAX || op_data->inst_type < 0) {
-				mtk_v4l2_err("VGO_SEND_OPRATE data[%d] inst_type %d invalid (ctx_id %d, adaptive_oprate %d)",
-					i, op_data->inst_type, op_data->ctx_id, op_data->oprate);
-				continue;
-			}
-			ctx = mtk_vcodec_get_ctx_by_id(dev_ptr[op_data->inst_type], op_data->ctx_id);
-			if (!ctx) {
-				mtk_v4l2_err("VGO_SEND_OPRATE data[%d] inst_type %d ctx_id %d, but ctx not found (adaptive_oprate %d)",
-					i, op_data->inst_type, op_data->ctx_id, op_data->oprate);
-				continue;
-			}
-			ctx->vgo_op_rate = (unsigned int)op_data->oprate;
-			mtk_v4l2_debug(0, "[%d] %s VGO_SEND_OPRATE data[%d] %d",
-				ctx->id, INST_TYPE_STR(ctx->type), i, ctx->vgo_op_rate);
-		}
-		break;
-	}
-	default:
-		mtk_v4l2_err("type %d not support", type);
-	}
-#endif
-}
-EXPORT_SYMBOL_GPL(mtk_vcodec_vgo_send);
-
-void mtk_vcodec_send_info_to_vgo(struct mtk_vcodec_ctx *ctx, enum mtk_vcodec_send_vgo_type type)
-{
-#ifdef MTK_VIDEO_GO_SUPPORT
-	int vgo_type = -1;
-
-	if (!vcodec_to_vgo) {
-		mtk_v4l2_debug(1, "[%d] v4l2_to_vgo not exist (type %d)", ctx->id, type);
-		return;
-	}
-
-	switch (type) {
-	case MTK_VCODEC_VGO_OPEN: {
-		struct oprate_data data = {0};
-
-		vgo_type = VGO_RECV_STATE_OPEN;
-		data.inst_type = ctx->type;
-		data.ctx_id    = ctx->id;
-
-		mtk_v4l2_debug(2, "[%d] vgo open (type %d,%d): inst_type %s(%d)",
-			ctx->id, type, vgo_type, INST_TYPE_STR(data.inst_type), data.inst_type);
-		vcodec_to_vgo(vgo_type, &data);
-		break;
-	}
-	case MTK_VCODEC_VGO_ADD_INST:
-		vgo_type = VGO_RECV_INSTANCE_INC;
-		goto vgo_set_instance_data;
-	case MTK_VCODEC_VGO_DEL_INST:
-		vgo_type = VGO_RECV_INSTANCE_DEC;
-vgo_set_instance_data:
-	{
-		struct inst_init_data data = {0};
-
-		data.inst_type  = ctx->type;
-		data.ctx_id     = ctx->id;
-		data.caller_pid = ctx->cpu_caller_pid;
-		if (ctx->type == MTK_INST_DECODER) {
-			data.fourcc = ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc;
-			data.oprate = (int)ctx->dec_params.operating_rate;
-			data.width  = (int)ctx->last_decoded_picinfo.pic_w;
-			data.height = (int)ctx->last_decoded_picinfo.pic_h;
-		} else {
-			data.fourcc = ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc;
-			data.oprate = (int)ctx->enc_params.operationrate;
-			data.width  = (int)ctx->q_data[MTK_Q_DATA_SRC].visible_width;
-			data.height = (int)ctx->q_data[MTK_Q_DATA_SRC].visible_height;
-		}
-		mtk_v4l2_debug(2, "[%d] vgo %s inst (type %d,%d): inst_type %s(%d), caller_pid %d, fourcc %s(0x%x), oprate %d, w/h %d,%d",
-			ctx->id, (type == MTK_VCODEC_VGO_ADD_INST) ? "add" : "del", type, vgo_type,
-			INST_TYPE_STR(data.inst_type), data.inst_type, data.caller_pid,
-			FOURCC_STR(data.fourcc), data.fourcc, data.oprate, data.width, data.height);
-		vcodec_to_vgo(vgo_type, &data);
-		break;
-	}
-	case MTK_VCODEC_VGO_UPDATE: {
-		struct inst_data data = {0};
-		int i, hw_num = 0;
-
-		if (ctx->type == MTK_INST_DECODER) {
-			if (ctx->dev->vdec_hw_ipm == VCODEC_IPM_V1)
-				hw_num = 1; // core
-			else if (ctx->dev->vdec_hw_ipm == VCODEC_IPM_V2)
-				hw_num = 2; // lat + core
-		} else if (ctx->type == MTK_INST_ENCODER)
-			hw_num = (ctx->dev->hw_max_count <= 3) ? ctx->dev->hw_max_count : 3;
-
-		vgo_type = VGO_RECV_RUNNING_UPDATE;
-		data.inst_type = ctx->type;
-		data.ctx_id    = ctx->id;
-		data.oprate    = ctx->op_rate_adaptive;
-		for (i = 0; i < hw_num; i++)
-			data.hw_proc_time[i] = ctx->hw_proc_time[i];
-
-		mtk_v4l2_debug(2, "[%d] vgo update (type %d,%d): inst_type %s(%d), oprate %d,hw_proc_time %d,%d,%d",
-			ctx->id, type, vgo_type, INST_TYPE_STR(data.inst_type), data.inst_type, data.oprate,
-			data.hw_proc_time[0], data.hw_proc_time[1], data.hw_proc_time[2]);
-		vcodec_to_vgo(vgo_type, &data);
-		break;
-	}
-	default:
-		mtk_v4l2_err("[%d] type %d not support", ctx->id, type);
-	}
-#endif
-}
-EXPORT_SYMBOL_GPL(mtk_vcodec_send_info_to_vgo);
 
 MODULE_IMPORT_NS(DMA_BUF);
 MODULE_LICENSE("GPL v2");

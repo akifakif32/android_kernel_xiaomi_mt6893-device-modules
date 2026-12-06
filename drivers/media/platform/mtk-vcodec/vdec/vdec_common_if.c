@@ -76,7 +76,7 @@ static void get_dpb_size(struct vdec_inst *inst, unsigned int *dpb_sz)
 		return;
 
 	*dpb_sz = inst->vsi->dec.dpb_sz;
-	if (inst->vsi->low_pw_mode && inst->ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc != V4L2_PIX_FMT_HEIF)
+	if (inst->vsi->low_pw_mode)
 		*dpb_sz += mtk_vdec_lpw_limit;
 	mtk_vcodec_debug(inst, "sz=%d", *dpb_sz);
 }
@@ -87,7 +87,7 @@ static void check_error_code(struct vdec_inst *inst, unsigned int hw_id)
 		return;
 
 	mtk_vcodec_debug(inst, "hw_id %d get error_code %d", hw_id, inst->vsi->dec.error_code[hw_id]);
-	mtk_vdec_queue_error_code_event(inst->ctx, inst->vsi->dec.error_code[hw_id], hw_id);
+	mtk_vdec_queue_error_code_event(inst->ctx, inst->vsi->dec.error_code[hw_id]);
 }
 
 static int vdec_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
@@ -130,8 +130,11 @@ static int vdec_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
 	VCU_FPTR(vcu_set_v4l2_callback)(inst->vcu.dev, &cb);
 
 	inst->vsi = (struct vdec_vsi *)inst->vcu.vsi;
+	ctx->input_driven = inst->vsi->input_driven;
+	ctx->output_async = inst->vsi->output_async;
 	ctx->ipi_blocked = &inst->vsi->ipi_blocked;
 	*(ctx->ipi_blocked) = 0;
+	ctx->low_pw_mode = inst->vsi->low_pw_mode;
 
 	mtk_vcodec_debug(inst, "Decoder Instance >> %p", inst);
 
@@ -307,7 +310,6 @@ static int vdec_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 
 	inst->ctx->input_driven = inst->vsi->input_driven;
 	inst->ctx->output_async = inst->vsi->output_async;
-	inst->ctx->low_pw_mode  = inst->vsi->low_pw_mode > 0;
 	inst->num_nalu++;
 	return ret;
 
@@ -479,7 +481,7 @@ static void get_frame_sizes(struct vdec_inst *inst,
 
 }
 
-static void get_color_desc(struct vdec_inst *inst, struct v4l2_mtk_color_desc *color_desc)
+static void get_color_desc(struct vdec_inst *inst, struct mtk_color_desc *color_desc)
 {
 	inst->vcu.ctx = inst->ctx;
 	memcpy(color_desc, &inst->vsi->color_desc, sizeof(*color_desc));
@@ -551,14 +553,14 @@ static void get_res_info(struct vdec_inst *inst,
 }
 
 static void get_bandwidth_info(struct vdec_inst *inst,
-			struct v4l2_vdec_bandwidth_info *bandwidth_info)
+			struct vdec_bandwidth_info *bandwidth_info)
 {
 	if (inst->vsi != NULL)
-		memcpy(bandwidth_info, &inst->vsi->bandwidth_info, sizeof(struct v4l2_vdec_bandwidth_info));
+		memcpy(bandwidth_info, &inst->vsi->bandwidth_info, sizeof(struct vdec_bandwidth_info));
 }
 
 static void get_max_buf_sizes(struct vdec_inst *inst,
-	struct v4l2_vdec_max_buf_info *max_buf_info)
+	struct vdec_max_buf_info *max_buf_info)
 {
 	inst->vcu.ctx = inst->ctx;
 	vcu_dec_query_cap(&inst->vcu, GET_PARAM_VDEC_CAP_MAX_BUF_INFO, max_buf_info);
@@ -720,7 +722,7 @@ static int vdec_set_param(unsigned long h_vdec,
 	case SET_PARAM_WAIT_KEY_FRAME:
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		inst->vsi->dec_params.wait_key_frame = (__u8)(*param_ptr);
+		inst->vsi->dec_params.wait_key_frame = (__u32)(*param_ptr);
 		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_WAIT_KEY_FRAME;
 		break;
 	case SET_PARAM_DECODE_ERROR_HANDLE_MODE:
@@ -736,9 +738,6 @@ static int vdec_set_param(unsigned long h_vdec,
 		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_OPERATING_RATE;
 		break;
 	case SET_PARAM_DEC_PARAMS:
-		if (inst->vsi->dec_params.dec_param_change)
-			vcu_dec_set_param(&inst->vcu, (unsigned int)type, in, 0);
-		break;
 	case SET_PARAM_PUT_FB:
 		vcu_dec_set_param(&inst->vcu, (unsigned int)type, in, 0);
 		break;

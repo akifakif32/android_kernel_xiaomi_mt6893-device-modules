@@ -17,6 +17,13 @@
 #define BW_FACTOR_10BIT 125
 #define BW_FACTOR_NONAFBC 114
 
+#if IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
+extern void set_top_grp_aware(int val, int force_ctrl);
+extern void set_grp_awr_min_opp_margin(int gear_id, int group_id, int val);
+extern void set_grp_awr_thr(int gear_id, int group_id, int opp);
+#endif
+extern int enforce_ct_to_vip(int val, int caller_id);
+
 struct mtk_vcodec_dev;
 struct mtk_vcodec_ctx;
 
@@ -74,7 +81,6 @@ struct vcodec_inst {
 
 /* dvfs policies  */
 struct dvfs_params {
-	u8 version;		/* DVFS & QoS Version */
 	u8 codec_type;
 	u8 allow_oc;		/* allow oc freq */
 	u8 per_frame_adjust;	/* do per frame adjust dvfs / pmqos */
@@ -109,8 +115,4 @@ bool mtk_dvfs_check_op_diff(int op1, int op2, int threshold, int compare);
 void mtk_vcodec_cpu_adaptive_ctrl(struct mtk_vcodec_ctx *ctx, int enable);
 void mtk_vcodec_alive_checker_suspend(struct mtk_vcodec_dev *dev);
 void mtk_vcodec_alive_checker_resume(struct mtk_vcodec_dev *dev);
-void mtk_vcodec_cpu_pf_ctrl(struct mtk_vcodec_ctx *ctx, int enable);
-void mtk_vcodec_slc_wce_ctrl(struct mtk_vcodec_ctx *ctx, int off);
-void mtk_vcodec_cpu_margin_ctrl(struct mtk_vcodec_ctx *ctx);
-void mtk_vcodec_cpu_runnable_boost_ctrl(struct mtk_vcodec_ctx *ctx);
 #endif

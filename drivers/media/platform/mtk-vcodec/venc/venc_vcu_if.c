@@ -605,16 +605,12 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 		out.data[0] = enc_param->highquality;
 		break;
 	case VENC_SET_PARAM_ADJUST_MAX_QP:
-		out.data_item = 3;
-		out.data[0] = enc_param->i_max_qp;
-		out.data[1] = enc_param->p_max_qp;
-		out.data[2] = enc_param->b_max_qp;
+		out.data_item = 1;
+		out.data[0] = enc_param->max_qp;
 		break;
 	case VENC_SET_PARAM_ADJUST_MIN_QP:
-		out.data_item = 3;
-		out.data[0] = enc_param->i_min_qp;
-		out.data[1] = enc_param->p_min_qp;
-		out.data[2] = enc_param->b_min_qp;
+		out.data_item = 1;
+		out.data[0] = enc_param->min_qp;
 		break;
 	case VENC_SET_PARAM_ADJUST_I_P_QP_DELTA:
 		out.data_item = 1;
@@ -654,14 +650,7 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 		out.data[0] = enc_param->temporal_layer_pcount;
 		out.data[1] = enc_param->temporal_layer_bcount;
 		break;
-	case VENC_SET_PARAM_COMPATIBILITY_OPTION:
-		out.data_item = 1;
-		out.data[0] = enc_param->compatibility_option;
-		break;
-	case VENC_SET_PARAM_TIMING_INFO:
-		out.data_item = 1;
-		out.data[0] = enc_param->timing_info;
-		break;
+
 	default:
 		mtk_vcodec_err(vcu, "id %d not supported", id);
 		return -EINVAL;
@@ -726,31 +715,12 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 		if (frm_buf->has_qpmap) {
 			vsi->qpmap_addr = frm_buf->qpmap_dma_addr;
 			vsi->qpmap_size = frm_buf->qpmap_dma->size;
-			vsi->is_aosp_qpmap = frm_buf->is_aosp_qpmap;
 		} else {
 			vsi->qpmap_addr = 0;
 			vsi->qpmap_size = 0;
 		}
 
-		if (frm_buf->has_adab) {
-			vsi->adab_addr = frm_buf->adab_dma_addr;
-			vsi->adab_size = frm_buf->adab_dma->size;
-		} else {
-			vsi->adab_addr = 0;
-			vsi->adab_size = 0;
-		}
-
-		if (frm_buf->has_qprects) {
-			vsi->qprects_addr = frm_buf->qprects_dma_addr;
-			vsi->qprects_size = frm_buf->qprects_dma->size;
-			vsi->qprects_meta_size = frm_buf->qprects_meta_size;
-		} else {
-			vsi->qprects_addr = 0;
-			vsi->qprects_size = 0;
-			vsi->qprects_meta_size = 0;
-		}
-
-		if (frm_buf->dyparams_dma_addr) {
+		if (frm_buf->dyparams_dma) {
 			vsi->dynamicparams_addr = frm_buf->dyparams_dma_addr;
 			vsi->dynamicparams_size = sizeof(struct inputqueue_dynamic_info);
 			vsi->dynamicparams_offset = frm_buf->dyparams_offset;
@@ -764,8 +734,8 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 			(unsigned long)frm_buf->fb_addr[0].dmabuf,
 			vsi->meta_size,
 			vsi->meta_addr);
-		mtk_vcodec_debug(vcu, "vsi qpmap addr %llx size %d, qprects addr %llx size %d meta_size %d",
-			vsi->meta_addr, vsi->qpmap_size, vsi->qprects_addr, vsi->qprects_size, vsi->qprects_meta_size);
+		mtk_vcodec_debug(vcu, "vsi qpmap addr %llx size%d",
+			vsi->meta_addr, vsi->qpmap_size);
 	} else {
 		mtk_vcodec_debug(vcu, "frm_buf is null");
 	}
@@ -822,7 +792,7 @@ int vcu_enc_encode(struct venc_vcu_inst *vcu, unsigned int bs_mode,
 			atomic_read(&mtk_venc_slb_cb.later_cnt),
 			vcu->ctx->later_cnt_once);
 	} else if (!vcu->ctx->use_slbc && atomic_read(&mtk_venc_slb_cb.request_slbc) &&
-		!vcu->ctx->slbc_cpu_used_performance) {
+		!vcu->ctx->enc_params.slbc_cpu_used_performance) {
 		if (slbc_request(&vcu->ctx->sram_data) >= 0) {
 			vcu->ctx->use_slbc = 1;
 			vcu->ctx->slbc_addr = (unsigned int)(unsigned long)

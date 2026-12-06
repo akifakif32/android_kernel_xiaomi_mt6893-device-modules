@@ -52,8 +52,8 @@ int vdec_if_dev_ctx_init(struct mtk_vcodec_dev *dev)
 	if (inst == NULL)
 		return -ENOMEM;
 	dev->id_counter++;
-	if (dev->id_counter <= 0)
-		dev->id_counter = 1;
+	if (dev->id_counter == 0)
+		dev->id_counter++;
 	ctx->id = dev->id_counter;
 	inst->ctx = ctx;
 	inst->vcu.ctx = ctx;
@@ -135,6 +135,7 @@ int vdec_if_decode(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_mem *bs,
 {
 	int ret = 0;
 	unsigned int i = 0;
+	struct vdec_inst *inst = NULL;
 
 	vcodec_trace_begin_func();
 
@@ -160,7 +161,16 @@ int vdec_if_decode(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_mem *bs,
 		vcodec_trace_end();
 		return -EIO;
 	}
-
+	inst = (struct vdec_inst *)ctx->drv_handle;
+	if (ctx->dec_params.dec_param_change & MTK_DEC_PARAM_DECODE_MODE) {
+	/* sw lib needs decode mode to choose sw lib, so need set decode mode before init sw lib */
+		if (inst->vsi != NULL) {
+			inst->vsi->dec_params.decode_mode = ctx->dec_params.decode_mode;
+			inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_DECODE_MODE;
+		} else {
+			mtk_v4l2_err("vsi is NULL, can't set decode mode!!");
+		}
+	}
 	ret = ctx->dec_if->decode(ctx->drv_handle, bs, fb, src_chg);
 
 	vcodec_trace_end();
@@ -258,7 +268,7 @@ void vdec_decode_prepare(void *ctx_prepare,
 	struct mtk_vcodec_ctx *ctx = (struct mtk_vcodec_ctx *)ctx_prepare;
 	int ret;
 
-	if (ctx == NULL || hw_id >= MTK_VDEC_HW_NUM || ctx->dev->power_in_vcp)
+	if (ctx == NULL || hw_id >= MTK_VDEC_HW_NUM)
 		return;
 
 	mutex_lock(&ctx->hw_status);
@@ -267,14 +277,10 @@ void vdec_decode_prepare(void *ctx_prepare,
 
 	mtk_vcodec_dec_clock_on(&ctx->dev->pm, hw_id);
 
-	if (ret == 0 && !mtk_vcodec_is_vcp(MTK_INST_DECODER) && ctx->dev->dec_irq[hw_id] > 0)
+	if (ret == 0 && !mtk_vcodec_is_vcp(MTK_INST_DECODER))
 		enable_irq(ctx->dev->dec_irq[hw_id]);
-
-	mutex_lock(&ctx->dev->dec_dvfs_mutex);
 	mtk_vdec_dvfs_begin_frame(ctx, hw_id);
 	mtk_vdec_pmqos_begin_frame(ctx);
-	mutex_unlock(&ctx->dev->dec_dvfs_mutex);
-
 	if (hw_id == MTK_VDEC_CORE)
 		vcodec_trace_count("VDEC_HW_CORE", 1);
 	else
@@ -287,29 +293,25 @@ void vdec_decode_unprepare(void *ctx_unprepare,
 {
 	struct mtk_vcodec_ctx *ctx = (struct mtk_vcodec_ctx *)ctx_unprepare;
 
-	if (ctx == NULL || hw_id >= MTK_VDEC_HW_NUM || ctx->dev->power_in_vcp)
+	if (ctx == NULL || hw_id >= MTK_VDEC_HW_NUM)
 		return;
 
 	mutex_lock(&ctx->hw_status);
+	if (ctx->dev->vdec_reg) // per frame mmdvfs in AP
+		mtk_vdec_dvfs_end_frame(ctx, hw_id);
+	mtk_vdec_pmqos_end_frame(ctx);
 	if (ctx->dev->dec_sem[hw_id].count != 0) {
 		mtk_v4l2_debug(0, "HW not prepared, dec_sem[%d].count = %d",
 			hw_id, ctx->dev->dec_sem[hw_id].count);
 		mutex_unlock(&ctx->hw_status);
 		return;
 	}
-
-	mutex_lock(&ctx->dev->dec_dvfs_mutex);
-	if (ctx->dev->vdec_reg) // per frame mmdvfs in AP
-		mtk_vdec_dvfs_end_frame(ctx, hw_id);
-	mtk_vdec_pmqos_end_frame(ctx);
-	mutex_unlock(&ctx->dev->dec_dvfs_mutex);
-
 	if (hw_id == MTK_VDEC_CORE)
 		vcodec_trace_count("VDEC_HW_CORE", 0);
 	else
 		vcodec_trace_count("VDEC_HW_LAT", 0);
 
-	if (!mtk_vcodec_is_vcp(MTK_INST_DECODER) && ctx->dev->dec_irq[hw_id] > 0)
+	if (!mtk_vcodec_is_vcp(MTK_INST_DECODER))
 		disable_irq(ctx->dev->dec_irq[hw_id]);
 
 	mtk_vcodec_dec_clock_off(&ctx->dev->pm, hw_id);
@@ -317,6 +319,7 @@ void vdec_decode_unprepare(void *ctx_unprepare,
 	mtk_vcodec_set_curr_ctx(ctx->dev, NULL, hw_id);
 	mtk_vdec_unlock(ctx, hw_id);
 	mutex_unlock(&ctx->hw_status);
+
 }
 
 void vdec_check_release_lock(void *ctx_check)
@@ -333,9 +336,9 @@ void vdec_check_release_lock(void *ctx_check)
 	}
 	if (ctx->dev->dec_cnt == 1) {
 		for (i = 0; i < MTK_VDEC_HW_NUM; i++)
-			if (atomic_read(&ctx->dev->clk_ref_cnt[i]))
-				mtk_v4l2_err("[%d] hw_id %d: clk_ref_cnt %d",
-					ctx->id, i, atomic_read(&ctx->dev->clk_ref_cnt[i]));
+			if (atomic_read(&ctx->dev->dec_clk_ref_cnt[i]))
+				mtk_v4l2_err("[%d] hw_id %d: dec_clk_ref_cnt %d",
+					ctx->id, i, atomic_read(&ctx->dev->dec_clk_ref_cnt[i]));
 		if (atomic_read(&ctx->dev->larb_ref_cnt))
 			mtk_v4l2_err("[%d] larb_ref_cnt %d",
 				ctx->id, atomic_read(&ctx->dev->larb_ref_cnt));

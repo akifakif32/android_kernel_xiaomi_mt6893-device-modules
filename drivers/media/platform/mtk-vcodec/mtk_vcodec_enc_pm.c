@@ -11,15 +11,17 @@
 #include <linux/pm_runtime.h>
 #include <linux/delay.h>
 #include <linux/jiffies.h>
+#include <soc/mediatek/smi.h>
 
 #include "mtk_vcodec_enc_pm.h"
 #include "mtk_vcodec_enc_pm_plat.h"
 #include "mtk_vcodec_util.h"
 #include "mtk_vcu.h"
 #include "venc_drv_if.h"
-
-#include <soc/mediatek/smi.h>
+//#include "smi_public.h"
 #include "mtk-smi-dbg.h"
+
+#include <mtk_iommu.h>
 
 #ifdef CONFIG_MTK_PSEUDO_M4U
 #include <mach/mt_iommu.h>
@@ -88,7 +90,7 @@ int mtk_slb_user_deactivate_request(struct slbc_data *d)
 
 void mtk_venc_init_ctx_pm(struct mtk_vcodec_ctx *ctx)
 {
-	struct slbc_ops slbc_ops = {0};
+	struct slbc_ops slbc_ops;
 
 	ctx->sram_data.uid = UID_MM_VENC;
 	ctx->sram_data.type = TP_BUFFER;
@@ -135,7 +137,8 @@ int mtk_vcodec_init_enc_pm(struct mtk_vcodec_dev *mtkdev)
 	int ret = 0;
 #ifndef FPGA_PWRCLK_API_DISABLE
 	struct device_node *node;
-	struct platform_device *pdev, *larb_pdev;
+	struct platform_device *pdev;
+	struct device *dev;
 	struct mtk_vcodec_pm *pm;
 	int larb_index;
 	unsigned int clk_id = 0;
@@ -148,40 +151,40 @@ int mtk_vcodec_init_enc_pm(struct mtk_vcodec_dev *mtkdev)
 	pm->mtkdev = mtkdev;
 	pm->dev = &pdev->dev;
 	clks_data = &pm->venc_clks_data;
+	dev = &pdev->dev;
 
-	node = of_parse_phandle(pdev->dev.of_node, "mediatek,larbs", 0);
+	node = of_parse_phandle(dev->of_node, "mediatek,larbs", 0);
 	if (!node)
-		mtk_v4l2_debug(0, "no mediatek,larb found");
-	else {
-		for (larb_index = 0; larb_index < MTK_VENC_MAX_LARB_COUNT; larb_index++) {
-			node = of_parse_phandle(pdev->dev.of_node, "mediatek,larbs", larb_index);
-			if (!node)
-				break;
+		mtk_v4l2_err("no mediatek,larb found");
+	for (larb_index = 0; larb_index < MTK_VENC_MAX_LARB_COUNT; larb_index++) {
+		node = of_parse_phandle(pdev->dev.of_node, "mediatek,larbs", larb_index);
+		if (!node)
+			break;
 
-			larb_pdev = of_find_device_by_node(node);
-			if (WARN_ON(!larb_pdev)) {
-				of_node_put(node);
-				mtk_v4l2_err("get larb(%d) device by node fail", larb_index);
-				return -1;
-			}
-			pm->larbvencs[larb_index] = &larb_pdev->dev;
-			mtkdev->power_in_kernel = true;
-			mtk_v4l2_debug(8, "larbvencs[%d] = %p", larb_index, pm->larbvencs[larb_index]);
+		pdev = of_find_device_by_node(node);
+		if (WARN_ON(!pdev)) {
+			of_node_put(node);
+			return -1;
+		}
+		pm->larbvencs[larb_index] = &pdev->dev;
+		mtk_v4l2_debug(8, "larbvencs[%d] = %p", larb_index, pm->larbvencs[larb_index]);
+		pdev = mtkdev->plat_dev;
 
-			if (!device_link_add(&pdev->dev, pm->larbvencs[larb_index],
-						DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS)) {
-				mtk_v4l2_err("larb(%d) device link fail", larb_index);
-				return -1;
-			}
+		if (!device_link_add(&pdev->dev, pm->larbvencs[larb_index],
+					DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS)) {
+			mtk_v4l2_err("%s larb(%d) device link fail\n", __func__, larb_index);
+			return -1;
 		}
 	}
 
 	memset(clks_data, 0x00, sizeof(struct mtk_venc_clks_data));
-	while (!of_property_read_string_index(pdev->dev.of_node, "clock-names", clk_id, &clk_name)) {
-		mtk_v4l2_debug(0, "init clock, id: %d, name: %s", clk_id, clk_name);
+	while (!of_property_read_string_index(
+			pdev->dev.of_node, "clock-names", clk_id, &clk_name)) {
+		mtk_v4l2_debug(8, "init clock, id: %d, name: %s", clk_id, clk_name);
 		pm->venc_clks[clk_id] = devm_clk_get(&pdev->dev, clk_name);
 		if (IS_ERR(pm->venc_clks[clk_id])) {
-			mtk_v4l2_err("[VCODEC][ERROR] Unable to devm_clk_get id: %d, name: %s",
+			mtk_v4l2_err(
+				"[VCODEC][ERROR] Unable to devm_clk_get id: %d, name: %s\n",
 				clk_id, clk_name);
 			return PTR_ERR(pm->venc_clks[clk_id]);
 		}
@@ -189,11 +192,9 @@ int mtk_vcodec_init_enc_pm(struct mtk_vcodec_dev *mtkdev)
 		clks_data->core_clks[clks_data->core_clks_len].clk_name = clk_name;
 		clks_data->core_clks_len++;
 		clk_id++;
-		mtkdev->power_in_kernel = true;
 	}
 
-	if (pm->larbvencs[0])
-		pm_runtime_enable(&pdev->dev);
+	pm_runtime_enable(&pdev->dev);
 #endif
 	return ret;
 }
@@ -204,8 +205,7 @@ void mtk_vcodec_release_enc_pm(struct mtk_vcodec_dev *mtkdev)
 	/* do nothing */
 #endif
 #ifndef FPGA_PWRCLK_API_DISABLE
-	if (mtkdev->pm.larbvencs[0])
-		pm_runtime_disable(mtkdev->pm.dev);
+	pm_runtime_disable(mtkdev->pm.dev);
 #endif
 }
 
@@ -246,14 +246,11 @@ void mtk_venc_deinit_ctx_pm(struct mtk_vcodec_ctx *ctx)
 
 }
 
-static void mtk_vcodec_enc_larb_on(struct mtk_vcodec_pm *pm)
+void mtk_vcodec_enc_pw_on(struct mtk_vcodec_pm *pm)
 {
 	struct mtk_vcodec_dev *dev = container_of(pm, struct mtk_vcodec_dev, pm);
 	int larb_index;
 	int ret;
-
-	if (!pm->larbvencs[0])
-		return;
 
 	atomic_inc(&dev->larb_ref_cnt);
 	for (larb_index = 0; larb_index < MTK_VENC_MAX_LARB_COUNT; larb_index++) {
@@ -266,13 +263,10 @@ static void mtk_vcodec_enc_larb_on(struct mtk_vcodec_pm *pm)
 	}
 }
 
-static void mtk_vcodec_enc_larb_off(struct mtk_vcodec_pm *pm)
+void mtk_vcodec_enc_pw_off(struct mtk_vcodec_pm *pm)
 {
 	struct mtk_vcodec_dev *dev = container_of(pm, struct mtk_vcodec_dev, pm);
 	int larb_index;
-
-	if (!pm->larbvencs[0])
-		return;
 
 	for (larb_index = 0; larb_index < MTK_VENC_MAX_LARB_COUNT; larb_index++) {
 		if (pm->larbvencs[larb_index])
@@ -281,57 +275,62 @@ static void mtk_vcodec_enc_larb_off(struct mtk_vcodec_pm *pm)
 	atomic_dec(&dev->larb_ref_cnt);
 }
 
-void mtk_vcodec_enc_clock_on(struct mtk_vcodec_ctx *ctx, int core_id, bool power_only)
+void mtk_vcodec_enc_clock_on(struct mtk_vcodec_ctx *ctx, int core_id)
 {
+	struct mtk_vcodec_pm *pm = &ctx->dev->pm;
+	int ret;
+	int i, larb_port_num, larb_id;
 #ifdef CONFIG_MTK_PSEUDO_M4U
 	struct M4U_PORT_STRUCT port;
-	int idx, m4u_larb_port_num, m4u_larb_id;
 #endif
-#ifndef FPGA_PWRCLK_API_DISABLE
-	struct mtk_vcodec_dev *dev = ctx->dev;
-	struct mtk_vcodec_pm *pm = &dev->pm;
-	int ret;
-	int larb_port_num, larb_id;
-	int i, j;
-	struct mtk_venc_clks_data *clks_data = &pm->venc_clks_data;
-	unsigned int clk_id = 0;
-	unsigned long start_jiffies;
-	unsigned int smi_time = 0, ccf_time = 0, slbc_time = 0;
+	int j;
+	struct mtk_venc_clks_data *clks_data;
+	struct mtk_vcodec_dev *dev = NULL;
 	unsigned long flags;
+	unsigned int clk_id = 0;
+	unsigned int smi_start_time, smi_end_time;
+	unsigned int ccf_start_time, ccf_end_time;
+	unsigned int slbc_start_time, slbc_end_time;
 
-	if (core_id < 0 || core_id >= MTK_VENC_HW_NUM) {
-		mtk_v4l2_err("invalid core_id %d", core_id);
-		return;
-	}
+	dev = ctx->dev;
 
+#ifndef FPGA_PWRCLK_API_DISABLE
 	time_check_start(MTK_FMT_ENC, core_id);
 
-	start_jiffies = jiffies;
-	mtk_vcodec_enc_larb_on(&ctx->dev->pm);
-	smi_time = jiffies_to_msecs(jiffies - start_jiffies);
-
-	start_jiffies = jiffies;
-	// enable core clocks
-	for (j = 0; j < clks_data->core_clks_len; j++) {
-		clk_id = clks_data->core_clks[j].clk_id;
-		ret = clk_prepare_enable(pm->venc_clks[clk_id]);
-		if (ret) {
-			mtk_v4l2_err("clk_prepare_enable id: %d, name: %s fail %d",
-				clk_id, clks_data->core_clks[j].clk_name, ret);
+	clks_data = &pm->venc_clks_data;
+	smi_start_time = jiffies_to_msecs(jiffies);
+	mtk_vcodec_enc_pw_on(&ctx->dev->pm);
+	smi_end_time = jiffies_to_msecs(jiffies);
+	ccf_start_time = jiffies_to_msecs(jiffies);
+	if (core_id == MTK_VENC_CORE_0 ||
+		core_id == MTK_VENC_CORE_1 ||
+		core_id == MTK_VENC_CORE_2) {
+			// enable core clocks
+		for (j = 0; j < clks_data->core_clks_len; j++) {
+			clk_id = clks_data->core_clks[j].clk_id;
+			ret = clk_prepare_enable(pm->venc_clks[clk_id]);
+			if (ret) {
+				mtk_v4l2_err("clk_prepare_enable id: %d, name: %s fail %d",
+					clk_id, clks_data->core_clks[j].clk_name, ret);
+			}
 		}
+	} else {
+		mtk_v4l2_err("invalid core_id %d", core_id);
+		time_check_end(MTK_FMT_ENC, core_id, 5);
+		return;
 	}
-	ccf_time = jiffies_to_msecs(jiffies - start_jiffies);
+	ccf_end_time  = jiffies_to_msecs(jiffies);
 	time_check_end(MTK_FMT_ENC, core_id, 5);
 
-	atomic_inc(&dev->clk_ref_cnt[core_id]);
-	spin_lock_irqsave(&dev->power_check_lock[core_id], flags);
+
+
+#endif
+
+	slbc_start_time = jiffies_to_msecs(jiffies);
+	spin_lock_irqsave(&dev->enc_power_lock[core_id], flags);
 	dev->enc_is_power_on[core_id] = true;
-	spin_unlock_irqrestore(&dev->power_check_lock[core_id], flags);
+	spin_unlock_irqrestore(&dev->enc_power_lock[core_id], flags);
 
-	if (power_only)
-		goto skip_slbc_setting;
-
-	start_jiffies = jiffies;
 	if (ctx->sysram_enable == 1) {
 		time_check_start(MTK_FMT_ENC, core_id);
 		ret = slbc_power_on(&ctx->sram_data);
@@ -366,7 +365,7 @@ void mtk_vcodec_enc_clock_on(struct mtk_vcodec_ctx *ctx, int core_id, bool power
 			} else if (dev->venc_ports[core_id].ram_type[i] > 1) {
 				ret =  mtk_smi_sysram_set(pm->larbvencs[core_id],
 					MTK_M4U_ID(larb_id, i),
-					(unsigned int)(dev->venc_ports[core_id].ram_type[i] & 0xf) << 16,
+					(dev->venc_ports[core_id].ram_type[i] & 0xf) << 16,
 					"LARB_VENC");
 				if (ret) {
 					mtk_v4l2_err("%#x mtk_smi_sysram_set err: %#x\n",
@@ -376,27 +375,25 @@ void mtk_vcodec_enc_clock_on(struct mtk_vcodec_ctx *ctx, int core_id, bool power
 			}
 		}
 	}
+	slbc_end_time = jiffies_to_msecs(jiffies);
 	time_check_end(MTK_FMT_ENC, core_id, 50);
-	slbc_time = jiffies_to_msecs(jiffies - start_jiffies);
-
-skip_slbc_setting:
-	if (smi_time + ccf_time + slbc_time > 2)
-		mtk_v4l2_debug(0, "[%d] smi time %u  ccf time %u slbc time %u\n",
-			ctx->id, smi_time, ccf_time, slbc_time);
-#endif
+	if ((slbc_end_time - smi_start_time) > 2) {
+		pr_info("%s %d smi time %u  ccf time %u slbc time %u\n",
+		__func__, __LINE__,
+		(smi_end_time - smi_start_time),
+		(ccf_end_time - ccf_start_time),
+		(slbc_end_time - slbc_start_time));
+	}
 #ifdef CONFIG_MTK_PSEUDO_M4U
-	if (power_only)
-		return;
-
 	time_check_start(MTK_FMT_ENC, core_id);
 	if (core_id == MTK_VENC_CORE_0) {
-		m4u_larb_port_num = SMI_LARB7_PORT_NUM;
-		m4u_larb_id = 7;
+		larb_port_num = SMI_LARB7_PORT_NUM;
+		larb_id = 7;
 	}
 
 	//enable 34bits port configs
-	for (idx = 0; idx < m4u_larb_port_num; idx++) {
-		port.ePortID = MTK_M4U_ID(m4u_larb_id, idx);
+	for (i = 0; i < larb_port_num; i++) {
+		port.ePortID = MTK_M4U_ID(larb_id, i);
 		port.Direction = 0;
 		port.Distance = 1;
 		port.domain = 0;
@@ -411,15 +408,10 @@ skip_slbc_setting:
 static int mtk_venc_smi_pwr_ctrl(struct mtk_vcodec_dev *dev,
 	enum mtk_smi_pwr_ctrl_type type, enum mtk_venc_hw_id hw_id)
 {
-	int ret;
+	if (dev->power_in_vcp && mtk_vcodec_is_vcp(MTK_INST_ENCODER)) {
+		struct mtk_smi_pwr_ctrl_info info;
+		int ret;
 
-	if (type >= MTK_SMI_CTRL_TYPE_MAX)
-		return -1;
-
-	mtk_v4l2_debug(0, "type %d, hw_id %d (power_in_vcp %d, power_in_kernel %d)",
-		type, hw_id, dev->power_in_vcp, dev->power_in_kernel);
-
-	if (dev->power_in_vcp) {
 		if (type == MTK_SMI_GET_IF_IN_USE) {
 			if (atomic_read(&dev->smi_dump_ref_cnt)) {
 				atomic_inc(&dev->smi_ctrl_get_ref_cnt[hw_id]);
@@ -428,15 +420,6 @@ static int mtk_venc_smi_pwr_ctrl(struct mtk_vcodec_dev *dev,
 			return 0;
 		} else if (type == MTK_SMI_PUT && atomic_add_unless(&dev->smi_ctrl_get_ref_cnt[hw_id], -1, 0))
 			return 0;
-	}
-
-	if (dev->power_in_vcp && !dev->power_in_kernel) {
-		struct mtk_smi_pwr_ctrl_info info;
-
-		if (!mtk_vcodec_is_vcp(MTK_INST_ENCODER)) {
-			mtk_v4l2_err("power ipi invalid !! (ctrl type %d, hw_id %d)", type, hw_id);
-			return -1;
-		}
 
 		info.type = type;
 		info.hw_id = hw_id;
@@ -446,13 +429,15 @@ static int mtk_venc_smi_pwr_ctrl(struct mtk_vcodec_dev *dev,
 	}
 
 	// else => not vcp
-	if (type == MTK_SMI_GET)
-		mtk_vcodec_enc_clock_on(&dev->dev_ctx, hw_id, true);
+	if (type >= MTK_SMI_CTRL_TYPE_MAX)
+		return -1;
+	else if (type == MTK_SMI_GET)
+		mtk_vcodec_enc_pw_on(&dev->pm);
 	else if (type == MTK_SMI_PUT)
-		mtk_vcodec_enc_clock_off(&dev->dev_ctx, hw_id, true);
+		mtk_vcodec_enc_pw_off(&dev->pm);
 	else if (type == MTK_SMI_GET_IF_IN_USE) {
-		if (atomic_read(&dev->clk_ref_cnt[hw_id]) > 0) {
-			mtk_vcodec_enc_clock_on(&dev->dev_ctx, hw_id, true);
+		if (atomic_read(&dev->larb_ref_cnt) > 0) {
+			mtk_vcodec_enc_pw_on(&dev->pm);
 			return 1;
 		}
 	}
@@ -538,7 +523,6 @@ void mtk_vcodec_enc_smi_pwr_ctrl_register(struct mtk_vcodec_dev *dev)
 	for (hw_id = 0; hw_id < dev->hw_max_count; hw_id++) {
 		venc_pwr_ctrl[hw_id].data = (void *)dev;
 		mtk_smi_dbg_register_pwr_ctrl_cb(&venc_pwr_ctrl[hw_id]);
-		mtk_v4l2_debug(2, "register core %d power control", hw_id);
 	}
 }
 
@@ -549,10 +533,8 @@ void mtk_vcodec_enc_smi_pwr_ctrl_unregister(struct mtk_vcodec_dev *dev)
 	if (!dev->power_in_vcp)
 		return;
 
-	for (hw_id = 0; hw_id < dev->hw_max_count; hw_id++) {
+	for (hw_id = 0; hw_id < dev->hw_max_count; hw_id++)
 		mtk_smi_dbg_unregister_pwr_ctrl_cb(&venc_pwr_ctrl[hw_id]);
-		mtk_v4l2_debug(2, "unregister core %d power control", hw_id);
-	}
 }
 
 #ifndef FPGA_PWRCLK_API_DISABLE
@@ -571,7 +553,7 @@ static void mtk_venc_hw_break(struct mtk_vcodec_dev *dev)
 
 	for (i = 0; i < MTK_VENC_HW_NUM; i++) {
 		reg_base = dev->enc_reg_base[i];
-		spin_lock_irqsave(&dev->power_check_lock[i], flags);
+		spin_lock_irqsave(&dev->enc_power_lock[i], flags);
 		if (reg_base != NULL && dev->enc_is_power_on[i] == 1) {
 			reg_val = readl(reg_base + 0x1398);
 			if ((reg_val & 0x1f) != 0) {
@@ -585,7 +567,7 @@ static void mtk_venc_hw_break(struct mtk_vcodec_dev *dev)
 			else
 				break_mode = MTK_VENC_HW_BREAK_PAUSE_MODE;
 		}
-		spin_unlock_irqrestore(&dev->power_check_lock[i], flags);
+		spin_unlock_irqrestore(&dev->enc_power_lock[i], flags);
 	}
 
 
@@ -594,12 +576,12 @@ static void mtk_venc_hw_break(struct mtk_vcodec_dev *dev)
 		for (i = 0; i < MTK_VENC_HW_NUM; i++) {
 			reg_base = dev->enc_reg_base[i];
 
-			spin_lock_irqsave(&dev->power_check_lock[i], flags);
+			spin_lock_irqsave(&dev->enc_power_lock[i], flags);
 			if (reg_base == NULL || dev->enc_is_power_on[i] == 0) {
-				spin_unlock_irqrestore(&dev->power_check_lock[i], flags);
+				spin_unlock_irqrestore(&dev->enc_power_lock[i], flags);
 				continue;
 			}
-			spin_unlock_irqrestore(&dev->power_check_lock[i], flags);
+			spin_unlock_irqrestore(&dev->enc_power_lock[i], flags);
 			if (break_mode == MTK_VENC_HW_BREAK_SMI_LOCK_MODE) {
 				writel(1, (reg_base + 0x13B8));
 			} else {
@@ -614,12 +596,12 @@ static void mtk_venc_hw_break(struct mtk_vcodec_dev *dev)
 			timeout_fg = false;
 			reg_base = dev->enc_reg_base[i];
 
-			spin_lock_irqsave(&dev->power_check_lock[i], flags);
+			spin_lock_irqsave(&dev->enc_power_lock[i], flags);
 			if (reg_base == NULL || dev->enc_is_power_on[i] == 0) {
-				spin_unlock_irqrestore(&dev->power_check_lock[i], flags);
+				spin_unlock_irqrestore(&dev->enc_power_lock[i], flags);
 				continue;
 			}
-			spin_unlock_irqrestore(&dev->power_check_lock[i], flags);
+			spin_unlock_irqrestore(&dev->enc_power_lock[i], flags);
 
 			if (break_mode == MTK_VENC_HW_BREAK_SMI_LOCK_MODE) {
 				mtk_venc_do_gettimeofday(&tv_start);
@@ -714,44 +696,45 @@ static void mtk_venc_hw_break(struct mtk_vcodec_dev *dev)
 }
 #endif
 
-void mtk_vcodec_enc_clock_off(struct mtk_vcodec_ctx *ctx, int core_id, bool power_only)
+void mtk_vcodec_enc_clock_off(struct mtk_vcodec_ctx *ctx, int core_id)
 {
 #ifndef FPGA_PWRCLK_API_DISABLE
 	struct mtk_vcodec_pm *pm = &ctx->dev->pm;
 	int i;
-	struct mtk_venc_clks_data *clks_data = &pm->venc_clks_data;
-	struct mtk_vcodec_dev *dev = ctx->dev;
+	struct mtk_venc_clks_data *clks_data;
+	struct mtk_vcodec_dev *dev = NULL;
 	unsigned long flags;
 	unsigned int clk_id = 0;
 
-	if (core_id >= MTK_VENC_HW_NUM) {
-		mtk_v4l2_err("invalid core_id %d", core_id);
-		return;
-	}
+	dev = ctx->dev;
 
-	if (!power_only) {
-		if (core_id == MTK_VENC_CORE_0 && !venc_disable_hw_break)
-			mtk_venc_hw_break(dev);
+	if (core_id == MTK_VENC_CORE_0 && !venc_disable_hw_break)
+		mtk_venc_hw_break(dev);
 
-		if (ctx->sysram_enable == 1)
-			slbc_power_off(&ctx->sram_data);
-	}
+	if (ctx->sysram_enable == 1)
+		slbc_power_off(&ctx->sram_data);
 
-	atomic_dec(&dev->clk_ref_cnt[core_id]);
+
 	/* avoid translation fault callback dump reg not done */
-	spin_lock_irqsave(&dev->power_check_lock[core_id], flags);
-	if (atomic_read(&dev->clk_ref_cnt[core_id]) <= 0)
-		dev->enc_is_power_on[core_id] = false;
-	spin_unlock_irqrestore(&dev->power_check_lock[core_id], flags);
+	spin_lock_irqsave(&dev->enc_power_lock[core_id], flags);
+	dev->enc_is_power_on[core_id] = false;
+	spin_unlock_irqrestore(&dev->enc_power_lock[core_id], flags);
 
-	if (clks_data->core_clks_len > 0) {
-		for (i = clks_data->core_clks_len - 1; i >= 0; i--) {
-			clk_id = clks_data->core_clks[i].clk_id;
-			clk_disable_unprepare(pm->venc_clks[clk_id]);
+	clks_data = &pm->venc_clks_data;
+
+	if (core_id == MTK_VENC_CORE_0 ||
+		core_id == MTK_VENC_CORE_1 ||
+		core_id == MTK_VENC_CORE_2) {
+		if (clks_data->core_clks_len > 0) {
+			for (i = clks_data->core_clks_len - 1; i >= 0; i--) {
+				clk_id = clks_data->core_clks[i].clk_id;
+				clk_disable_unprepare(pm->venc_clks[clk_id]);
+			}
 		}
-	}
+	} else
+		mtk_v4l2_err("invalid core_id %d", core_id);
 
-	mtk_vcodec_enc_larb_off(pm);
+	mtk_vcodec_enc_pw_off(pm);
 #endif
 }
 
@@ -760,33 +743,22 @@ static int mtk_venc_translation_fault_callback(
 	int port, dma_addr_t mva, void *data)
 {
 	struct mtk_vcodec_dev *dev = (struct mtk_vcodec_dev *)data;
-	int larb_id = MTK_M4U_TO_LARB(port);
+	int larb_id = port >> 5;
 	void __iomem *reg_base = NULL;
-	int hw_id = -1;
+	int hw_id = 0;
 	unsigned long flags;
-	unsigned int hw_idx, port_idx;
 
-	mtk_v4l2_err("larb port %d of m4u port %d", larb_id, MTK_M4U_TO_PORT(port));
+	mtk_v4l2_err("larb port %d of m4u port %d", larb_id, port & 0x1F);
 
-	for (hw_idx = 0; hw_idx < MTK_VENC_MAX_HW_NUM; hw_idx++) {
-		for (port_idx = 0; port_idx < dev->venc_ports[hw_idx].total_port_num; port_idx++) {
-			if (port == dev->venc_ports[hw_idx].port_id[port_idx]) {
-				hw_id = hw_idx;
-				break;
-			}
-		}
-		if (hw_id >= 0)
-			break;
-	}
-	if (hw_id < 0) { // hw_id not found from port table
-		if (larb_id == 7)
-			hw_id = MTK_VENC_CORE_0;
-		else if (larb_id == 8)
-			hw_id = MTK_VENC_CORE_1;
-		else {
-			mtk_v4l2_err("larb %d not found hw_id", larb_id);
-			return -1;
-		}
+	if (larb_id == 7) {
+		reg_base = dev->enc_reg_base[VENC_SYS];
+		hw_id = MTK_VENC_CORE_0;
+	} else if (larb_id == 8) {
+		reg_base = dev->enc_reg_base[VENC_C1_SYS];
+		hw_id = MTK_VENC_CORE_1;
+	} else if ((larb_id == 37) || (larb_id == 24)) {
+		reg_base = dev->enc_reg_base[VENC_C2_SYS];
+		hw_id = MTK_VENC_CORE_2;
 	}
 
 	if (dev->tf_info != NULL) {
@@ -796,29 +768,15 @@ static int mtk_venc_translation_fault_callback(
 		dev->tf_info->has_tf = 1;
 		mtk_v4l2_err("TF set tf_info 0x%lx hw_id %d port %d mva 0x%llx",
 			(unsigned long)dev->tf_info, dev->tf_info->hw_id,
-			MTK_M4U_TO_PORT(dev->tf_info->port), dev->tf_info->tf_mva);
+			dev->tf_info->port & 0x1F, dev->tf_info->tf_mva);
 	}
 
-	if (dev->power_in_vcp)
-		return 0;
-
-	if (hw_id >= MTK_VENC_HW_NUM) {
-		mtk_v4l2_err("larb %d hw_id %d not support dump", larb_id, hw_id);
-		return -1;
-	}
-	spin_lock_irqsave(&dev->power_check_lock[hw_id], flags);
+	spin_lock_irqsave(&dev->enc_power_lock[hw_id], flags);
 	if (dev->enc_is_power_on[hw_id] == false) {
 		mtk_v4l2_err("hw %d power is off !!", hw_id);
-		spin_unlock_irqrestore(&dev->power_check_lock[hw_id], flags);
+		spin_unlock_irqrestore(&dev->enc_power_lock[hw_id], flags);
 		return -1;
 	}
-
-	if (hw_id == MTK_VENC_CORE_0)
-		reg_base = dev->enc_reg_base[VENC_SYS];
-	else if (hw_id == MTK_VENC_CORE_1)
-		reg_base = dev->enc_reg_base[VENC_C1_SYS];
-	else if (hw_id == MTK_VENC_CORE_2)
-		reg_base = dev->enc_reg_base[VENC_C2_SYS];
 
 	if (reg_base != NULL) {
 		mtk_v4l2_err("venc tf callback =>");
@@ -859,18 +817,18 @@ static int mtk_venc_translation_fault_callback(
 			readl(reg_base + 0x13c), readl(reg_base + 0x484), readl(reg_base + 0x568));
 
 		//soc base address as VENC_SYS
-		if (hw_id == MTK_VENC_CORE_0) {
+		if (larb_id == 7) {
 			mtk_v4l2_err("0x4064: 0x%x, 0x406c : 0x%x, 0x4074: 0x%x, 0x52c0: 0x%x",
 				readl(reg_base + 0x4064), readl(reg_base + 0x406c),
 				readl(reg_base + 0x4074), readl(reg_base + 0x52c0));
-		} else { // core 1 or core 2
+		} else if (larb_id == 8 || larb_id == 37) {
 			reg_base = dev->enc_reg_base[VENC_SYS];
-			spin_lock_irqsave(&dev->power_check_lock[MTK_VENC_CORE_0], flags);
+			spin_lock_irqsave(&dev->enc_power_lock[MTK_VENC_CORE_0], flags);
 			if (dev->enc_is_power_on[MTK_VENC_CORE_0] == false) {
 				mtk_v4l2_err("hw %d power is off !!", MTK_VENC_CORE_0);
-				spin_unlock_irqrestore(&dev->power_check_lock[MTK_VENC_CORE_0],
+				spin_unlock_irqrestore(&dev->enc_power_lock[MTK_VENC_CORE_0],
 					flags);
-				spin_unlock_irqrestore(&dev->power_check_lock[hw_id], flags);
+				spin_unlock_irqrestore(&dev->enc_power_lock[hw_id], flags);
 				return -1;
 			}
 			if (reg_base != NULL) {
@@ -878,11 +836,11 @@ static int mtk_venc_translation_fault_callback(
 					readl(reg_base + 0x4064), readl(reg_base + 0x406c),
 					readl(reg_base + 0x4074), readl(reg_base + 0x52c0));
 			}
-			spin_unlock_irqrestore(&dev->power_check_lock[MTK_VENC_CORE_0], flags);
+			spin_unlock_irqrestore(&dev->enc_power_lock[MTK_VENC_CORE_0], flags);
 		}
 	}
 
-	spin_unlock_irqrestore(&dev->power_check_lock[hw_id], flags);
+	spin_unlock_irqrestore(&dev->enc_power_lock[hw_id], flags);
 
 	return 0;
 }
@@ -909,7 +867,7 @@ void mtk_venc_translation_fault_callback_setting(
 #if IS_ENABLED(CONFIG_MTK_IOMMU_MISC_DBG)
 	int core_id, i;
 
-	for (core_id = 0; core_id < MTK_VENC_MAX_HW_NUM; core_id++) {
+	for (core_id = 0; core_id < MTK_VENC_HW_NUM; core_id++) {
 		for (i = 0; i < dev->venc_ports[core_id].total_port_num; i++) {
 			mtk_iommu_register_fault_callback(dev->venc_ports[core_id].port_id[i],
 				mtk_venc_translation_fault_callback, (void *)dev, false);

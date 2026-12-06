@@ -12,36 +12,15 @@
 #include <linux/types.h>
 #include <linux/dma-direction.h>
 #include <linux/math64.h>
-#include <linux/trace_events.h>
-#include <linux/jiffies.h>
-#include <linux/bitmap.h>
-#include <media/videobuf2-v4l2.h>
-#include <media/v4l2-mem2mem.h>
-
 #include <linux/mtk_vcu_controls.h>
 #include "vcodec_ipi_msg.h"
 #if IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU)
 #include "mtk_vcu.h"
 #endif
-
+#include <linux/trace_events.h>
+#include <linux/jiffies.h>
 /* #define FPGA_PWRCLK_API_DISABLE */
 /* #define FPGA_INTERRUPT_API_DISABLE */
-
-#if IS_ENABLED(CONFIG_MTK_VCODEC_DEBUG) // only support eng & userdebug
-#define MTK_VCODEC_DEBUG_SUPPORT
-#endif
-#if IS_ENABLED(CONFIG_MTK_SCHED_GROUP_AWARE)
-#define MTK_SCHED_SUPPORT
-#endif
-#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
-#define MTK_VIP_SUPPORT
-#endif
-#if IS_ENABLED(CONFIG_MTK_VIDEOGO)
-#define MTK_VIDEO_GO_SUPPORT
-#endif
-#if IS_ENABLED(CONFIG_MTK_THERMAL_INTERFACE)
-#define MTK_THERMAL_THROTTLE
-#endif
 
 #define mem_slot_range (100*1024ULL) //100KB
 
@@ -51,13 +30,18 @@
 #define LOG_PROPERTY_SIZE 1024
 #define ROUND_N(X, N)   (((X) + ((N)-1)) & (~((N)-1)))    //only for N is exponential of 2
 #define CEIL_DIV(x, y) ((y) ? (((x) + (y) - 1) / (y)) : 0)
+#ifndef MIN
+#define MIN(X, Y) (((X) < (Y)) ? (X) : (Y))
+#endif
+#ifndef MAX
+#define MAX(X, Y) (((X) > (Y)) ? (X) : (Y))
+#endif
 #define ABS(x) (((x) >= 0) ? (x) : -(x))
-#define NS_TO_MS(X) (div_u64(X, NSEC_PER_MSEC))
-#define NS_MOD_MS(X) ({u64 __X = (X); do_div(__X, NSEC_PER_MSEC);})
-#define MS_TO_NS(X) ((X) * NSEC_PER_MSEC)
+#define NS_TO_MS(X) (div_u64(X, 1000000))
+#define NS_MOD_MS(X) ({u64 __X = (X); do_div(__X, 1000000);})
+#define MS_TO_NS(X) ((X) * 1000000)
 // FOURCC_STR: fourcc to string
 #define FOURCC_STR(x) ((const char[]){(x) & 0xFF, ((x) >> 8) & 0xFF, ((x) >> 16) & 0xFF, ((x) >> 24) & 0xFF, 0})
-#define INST_TYPE_STR(x) (((x) == MTK_INST_DECODER) ? "dec" : "enc")
 
 #define isENCODE_PERFORMANCE_USAGE(w, h, fr, opr) \
 		((((w) >= 3840 && (h) >= 2160 && (fr) >= 30) || \
@@ -66,9 +50,9 @@
 		((h) >= 1920 && (w) >= 1080 && (opr) >= 120) || \
 		((w) >= 1280 && (h) >= 720 && (opr) >= 240) || \
 		((h) >= 1280 && (w) >= 720 && (opr) >= 240)) ? (1) : (0))
-
-#define isENCODE_REQUEST_SLB_EXTRA(w, h, thresh) \
-		(((thresh) <= 0) ? (0) : (((w) * (h) >= (thresh)) ? (1) : (0)))
+#define isENCODE_REQUEST_SLB_EXTRA(w, h) \
+		((((w) >= 7680 && (h) >= 4320) || \
+		((h) >= 7680 && (w) >= 4320)) ? (1) : (0))
 
 #define SNPRINTF(args...)							\
 	do {											\
@@ -80,12 +64,6 @@
 		if (sprintf(args) < 0)						\
 			pr_notice("[ERROR] %s(),%d: sprintf error\n", __func__, __LINE__);	\
 	} while (0)
-
-#define for_each_vb_in_q(vq, index) \
-	if (vb2_get_num_buffers(vq)) for_each_set_bit(index, (vq)->bufs_bitmap, (vq)->max_num_buffers)
-#define get_ctx_from_m2m(m2m_ctx) ((struct mtk_vcodec_ctx *)((m2m_ctx)->priv))
-#define to_video_dec_buf(vb2_v4l2) container_of(vb2_v4l2, struct mtk_video_dec_buf, vb)
-#define to_video_enc_buf(vb2_v4l2) container_of(vb2_v4l2, struct mtk_video_enc_buf, vb)
 
 struct mtk_chipid {
 	__u32 size;
@@ -156,24 +134,17 @@ enum vdec_fb_status {
 
 /**
  * enum flags  - decoder different operation types
- * @NO_CACHE_CLEAN	: no need to proceed cache clean
- * @NO_CACHE_INVALIDATE	: no need to proceed cache invalidate
+ * @NO_CAHCE_FLUSH	: no need to proceed cache flush
+ * @NO_CAHCE_INVALIDATE	: no need to proceed cache invalidate
  * @CROP_CHANGED	: frame buffer crop changed
  * @REF_FREED	: frame buffer is reference freed
  */
 enum mtk_vcodec_flags {
-	NO_CACHE_CLEAN = 1,
-	NO_CACHE_INVALIDATE = 1 << 1,
+	NO_CAHCE_CLEAN = 1,
+	NO_CAHCE_INVALIDATE = 1 << 1,
 	CROP_CHANGED = 1 << 2,
 	REF_FREED = 1 << 3,
 	COLOR_ASPECT_CHANGED = 1 << 4
-};
-
-enum mtk_vcodec_send_vgo_type {
-	MTK_VCODEC_VGO_OPEN,
-	MTK_VCODEC_VGO_ADD_INST,
-	MTK_VCODEC_VGO_DEL_INST,
-	MTK_VCODEC_VGO_UPDATE
 };
 
 struct mtk_vcodec_msgq {
@@ -208,8 +179,7 @@ extern int mtk_v4l2_dbg_level;
 extern int mtk_vdec_lpw_level;
 extern bool mtk_vcodec_dbg;
 extern bool mtk_vcodec_perf;
-extern bool mtk_vcodec_trace_enable;
-extern bool mtk_vcodec_dvfs_qos_log_en;
+extern bool mtk_vdec_trace_enable;
 extern int mtk_vcodec_vcp;
 extern char *mtk_vdec_property;
 extern char *mtk_venc_property;
@@ -252,38 +222,34 @@ enum mtk_vcodec_debug_level {
 	VCODEC_DBG_L8 = 8,
 };
 
+#if IS_ENABLED(CONFIG_MTK_VCODEC_DEBUG) // only support eng & userdebug
 #define vcodec_trace_begin(fmt, args...) do { \
-		if (mtk_vcodec_trace_enable) { \
-			vcodec_trace("B|%d|"fmt"\n", current->tgid, ##args); \
-		} \
-	} while (0)
+			if (mtk_vdec_trace_enable) { \
+				vcodec_trace("B|%d|"fmt"\n", current->tgid, ##args); \
+			} \
+		} while (0)
 
 #define vcodec_trace_begin_func() vcodec_trace_begin("%s", __func__)
 
 #define vcodec_trace_end() do { \
-		if (mtk_vcodec_trace_enable) { \
-			vcodec_trace("E\n"); \
-		} \
-	} while (0)
+			if (mtk_vdec_trace_enable) { \
+				vcodec_trace("E\n"); \
+			} \
+		} while (0)
 
 #define vcodec_trace_count(name, count) do { \
-		if (mtk_vcodec_trace_enable) { \
-			vcodec_trace("C|%d|%s|%d\n", current->tgid, name, count); \
-		} \
-	} while (0)
+			if (mtk_vdec_trace_enable) { \
+				vcodec_trace("C|%d|%s|%d\n", current->tgid, name, count); \
+			} \
+		} while (0)
 
-#define vcodec_trace_count_fmt(count, fmt, args...) do { \
-		if (mtk_vcodec_trace_enable) { \
-			vcodec_trace("C|%d|"fmt"|%d\n", current->tgid, ##args, count); \
-		} \
-	} while (0)
-
-#define vcodec_trace_tid_count(tid, count, fmt, args...) do { \
-		if (mtk_vcodec_trace_enable) { \
-			vcodec_trace("C|%d|"fmt"|%d\n", tid, ##args, count); \
-		} \
-	} while (0)
-
+void vcodec_trace(const char *fmt, ...);
+#else
+#define vcodec_trace_begin(fmt, args...)
+#define vcodec_trace_begin_func()
+#define vcodec_trace_end()
+#define vcodec_trace_count(name, count)
+#endif
 
 #if defined(DEBUG)
 
@@ -318,20 +284,6 @@ enum mtk_vcodec_debug_level {
 		if (mtk_vcodec_perf)                          \
 			pr_info("[MTK_PERF] " fmt "\n", ##args);        \
 	} while (0)
-
-#define mtk_vcodec_dvfs_qos_log(def_en, fmt, args...)				\
-	do {															\
-		if (mtk_vcodec_dvfs_qos_log_en || def_en) {					\
-			vcodec_trace_begin("mtk_v4l2_dvfs_qos");				\
-			pr_notice("[MTK_V4L2_DVFS_QOS] %s(),%d: " fmt "\n",		\
-				__func__, __LINE__, ##args);						\
-			vcodec_trace_end();										\
-		}															\
-	} while (0)
-
-#define mtk_vcodec_dvfs_qos_err(fmt, args...)						\
-	pr_notice("[MTK_V4L2_DVFS_QOS][err] %s(),%d: " fmt "\n",				\
-				__func__, __LINE__, ##args);
 
 
 #define mtk_vcodec_err(h, fmt, args...)                                 \
@@ -420,16 +372,14 @@ int mtk_vcodec_set_state_from(struct mtk_vcodec_ctx *ctx, int target, int from);
 int mtk_vcodec_set_state(struct mtk_vcodec_ctx *ctx, int target);
 int mtk_vcodec_set_state_except(struct mtk_vcodec_ctx *ctx, int target, int except_state);
 
-void vcodec_trace(const char *fmt, ...);
-void mtk_vcodec_register_trace(void *func);
-void mtk_vcodec_in_out_trace_count(struct mtk_vcodec_ctx *ctx, unsigned int buf_type, bool in_kernel, int add_diff);
-
 void __iomem *mtk_vcodec_get_dec_reg_addr(struct mtk_vcodec_ctx *data,
 	unsigned int reg_idx);
 void __iomem *mtk_vcodec_get_enc_reg_addr(struct mtk_vcodec_ctx *data,
 	unsigned int reg_idx);
-void mtk_vcodec_set_curr_ctx(struct mtk_vcodec_dev *dev, struct mtk_vcodec_ctx *ctx, unsigned int hw_id);
-struct mtk_vcodec_ctx *mtk_vcodec_get_curr_ctx(struct mtk_vcodec_dev *dev, unsigned int hw_id);
+void mtk_vcodec_set_curr_ctx(struct mtk_vcodec_dev *dev,
+	struct mtk_vcodec_ctx *ctx, unsigned int hw_id);
+struct mtk_vcodec_ctx *mtk_vcodec_get_curr_ctx(struct mtk_vcodec_dev *dev,
+	unsigned int hw_id);
 void mtk_vcodec_add_ctx_list(struct mtk_vcodec_ctx *ctx);
 void mtk_vcodec_del_ctx_list(struct mtk_vcodec_ctx *ctx);
 bool mtk_vcodec_ctx_list_empty(struct mtk_vcodec_dev *dev);
@@ -439,9 +389,8 @@ struct vdec_fb *mtk_vcodec_get_fb(struct mtk_vcodec_ctx *ctx);
 struct mtk_vcodec_mem *mtk_vcodec_get_bs(struct mtk_vcodec_ctx *ctx);
 int mtk_vdec_put_fb(struct mtk_vcodec_ctx *ctx, enum mtk_put_buffer_type type, bool no_need_put);
 void mtk_enc_put_buf(struct mtk_vcodec_ctx *ctx);
-int v4l2_m2m_buf_queue_check(struct v4l2_m2m_ctx *m2m_ctx, struct vb2_v4l2_buffer *vbuf);
-struct vb2_v4l2_buffer *v4l2_m2m_src_buf_remove_check(struct v4l2_m2m_ctx *m2m_ctx);
-struct vb2_v4l2_buffer *v4l2_m2m_dst_buf_remove_check(struct v4l2_m2m_ctx *m2m_ctx);
+int v4l2_m2m_buf_queue_check(struct v4l2_m2m_ctx *m2m_ctx,
+		void *vbuf);
 int mtk_dma_sync_sg_range(const struct sg_table *sgt,
 	struct device *dev, unsigned int size,
 	enum dma_data_direction direction);
@@ -470,41 +419,14 @@ void mtk_vcodec_get_log(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_dev *dev,
 void mtk_vcodec_init_slice_info(struct mtk_vcodec_ctx *ctx, struct mtk_video_dec_buf *dst_buf_info);
 void mtk_vcodec_check_alive(struct timer_list *t);
 
-void mtk_vcodec_vgo_send(int type, void *data);
-void mtk_vcodec_send_info_to_vgo(struct mtk_vcodec_ctx *ctx, enum mtk_vcodec_send_vgo_type type);
-
 void mtk_vcodec_set_cpu_hint(struct mtk_vcodec_dev *dev, bool enable,
 	enum mtk_instance_type type, int ctx_id, int caller_pid, const char *debug_str);
+void mtk_vcodec_set_cgrp(struct mtk_vcodec_ctx *ctx, bool enable, const char *debug_str);
 
-#ifdef MTK_SCHED_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
 extern void set_top_grp_aware(int val, int force_ctrl);
-extern void set_grp_dvfs_ctrl(int set);
-extern int get_grp_awr_min_opp_margin(int gear_id, int group_id);
 extern void set_grp_awr_min_opp_margin(int gear_id, int group_id, int val);
-extern int get_grp_awr_thr(int gear_id, int group_id);
 extern void set_grp_awr_thr(int gear_id, int group_id, int opp);
 #endif
-#ifdef MTK_VIP_SUPPORT
-extern int set_task_priority(struct task_struct *task, int prio);
-#endif
-
-static inline u64 bitmap_to_u64(unsigned long *bitmap, unsigned int nbits)
-{
-	u64 arr = 0;
-
-	if (bitmap)
-		bitmap_to_arr64(&arr, bitmap, MIN(nbits, 64));
-
-	return arr;
-}
-
-static inline unsigned int vb2_get_max_num_bufs(struct vb2_queue *q)
-{
-	return q->max_num_buffers;
-}
-static inline u64 vb2_get_bufmap_u64(struct vb2_queue *q)
-{
-	return bitmap_to_u64(q->bufs_bitmap, q->max_num_buffers);
-}
 
 #endif /* _MTK_VCODEC_UTIL_H_ */

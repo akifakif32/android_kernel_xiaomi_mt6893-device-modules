@@ -9,32 +9,30 @@
 #include <linux/soc/mediatek/mtk_tinysys_ipi.h>
 #include <linux/mtk_vcu_controls.h>
 #include <linux/delay.h>
+#include <soc/mediatek/smi.h>
 #include <linux/sched.h>
-#include <linux/vmalloc.h>
 #include <uapi/linux/sched/types.h>
 
 #include "vdec_drv_base.h"
 #include "mtk_vcodec_dec.h"
 #include "mtk_vcodec_drv.h"
 #include "vdec_drv_if.h"
-#include "mtk_vcodec_dec_pm.h"
-// TODO: need remove ISR ipis
-#include "mtk_vcodec_intr.h"
-
-#include <soc/mediatek/smi.h>
+#include "vcp_ipi_pin.h"
 #if IS_ENABLED(CONFIG_MTK_EMI)
 #include <soc/mediatek/emi.h>
 #endif
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 #include "vcp_status.h"
 #endif
-#include "mtk-mmdvfs-debug.h"
-#include "mtk_irq_mon.h"
+// TODO: need remove ISR ipis
+#include "mtk_vcodec_intr.h"
+#include "mtk_vcodec_dec_pm.h"
+#include "../../../misc/mediatek/mmdvfs/mtk-mmdvfs-debug.h"
 
 #if IS_ENABLED(CONFIG_MTK_ENG_BUILD)
 #define IPI_TIMEOUT_MS          (10000U)
 #else
-#define IPI_TIMEOUT_MS          (5000U + ((mtk_vcodec_dbg | mtk_v4l2_dbg_level | mtk_vcodec_dvfs_qos_log_en) ? 5000U : 0U))
+#define IPI_TIMEOUT_MS          (5000U + ((mtk_vcodec_dbg | mtk_v4l2_dbg_level) ? 5000U : 0U))
 #endif
 #define IPI_SEND_TIMEOUT_MS	1000U
 #define IPI_FIRST_DEC_START_TIMEOUT_MS     (60000U)
@@ -63,8 +61,8 @@ static void put_fb_to_free(struct vdec_inst *inst, struct vdec_fb *fb)
 		if (list->count >= DEC_MAX_FB_NUM)
 			mtk_vcodec_err(inst, "[FB] put fb free_list full");
 		else {
-			mtk_vcodec_debug(inst,"[FB] put fb into free_list @(%lx, %pad)",
-				(unsigned long)fb, &fb->fb_base[1].dma_addr);
+			mtk_vcodec_debug(inst,"[FB] put fb into free_list @(%p, %llx)",
+				fb->fb_base[0].va, (u64)fb->fb_base[1].dma_addr);
 
 			list->fb_list[list->write_idx].vdec_fb_va = (u64)(uintptr_t)fb;
 			list->write_idx = (list->write_idx == DEC_MAX_FB_NUM - 1U) ? 0U : list->write_idx + 1U;
@@ -114,7 +112,7 @@ static void get_dpb_size(struct vdec_inst *inst, unsigned int *dpb_sz)
 		return;
 
 	*dpb_sz = inst->vsi->dec.dpb_sz;
-	if (inst->vsi->low_pw_mode && inst->ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc != V4L2_PIX_FMT_HEIF)
+	if (inst->vsi->low_pw_mode)
 		*dpb_sz += mtk_vdec_lpw_limit;
 	mtk_vcodec_debug(inst, "sz=%d", *dpb_sz);
 }
@@ -130,7 +128,7 @@ static void check_error_code(struct vdec_inst *inst, unsigned int hw_id)
 		return;
 
 	mtk_vcodec_debug(inst, "hw_id %d get error_code %d", hw_id, inst->vsi->dec.error_code[hw_id]);
-	mtk_vdec_queue_error_code_event(inst->ctx, inst->vsi->dec.error_code[hw_id], hw_id);
+	mtk_vdec_queue_error_code_event(inst->ctx, inst->vsi->dec.error_code[hw_id]);
 }
 
 static void vdec_get_fb_list(struct vdec_inst *inst,
@@ -318,7 +316,7 @@ wait_ack:
 		mtk_vcodec_err(inst, "wait vcp ipi %X ack time out! %d %d",
 			msg_cmd->msg_id, ret, inst->vcu.failure);
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
-		dump_vcp_irq_status_ex();
+		dump_vcp_irq_status();
 #endif
 		goto ipi_err_wait_and_unlock;
 	} else if (-ERESTARTSYS == ret) {
@@ -416,7 +414,7 @@ static void handle_query_cap_ack_msg(struct vdec_vcu_ipi_query_cap_ack *msg)
 			size * MTK_MAX_DEC_CODECS_SUPPORT);
 		break;
 	case GET_PARAM_VDEC_CAP_MAX_BUF_INFO:
-		size = sizeof(struct v4l2_vdec_max_buf_info);
+		size = sizeof(struct vdec_max_buf_info);
 		memcpy((void *)msg->ap_data_addr, data,
 			size);
 		break;
@@ -586,7 +584,7 @@ static void handle_vdec_vp_mode_prepare(struct mtk_vcodec_dev *dev, struct vdec_
 	int idx = (inst->vsi->pic.bitdepth == 8) ? 0 : 1;
 	int i, ret_val = 0;
 
-	if (dev->smmu_enabled && dev->vp_mode_buf_size_multi > 0 && !info->alloc_src_buf[idx]) {
+	if (dev->smmu_enabled && !info->alloc_src_buf[idx]) {
 		ret_val = mtk_vcodec_vp_mode_buf_prepare(dev, inst->vsi->pic.bitdepth);
 		if (ret_val >= 0) {
 			for (i = 0; i < 3; i++)
@@ -780,12 +778,15 @@ int vcp_dec_ipi_handler(void *arg)
 			}
 		}
 		if (!msg_valid) {
-			if (vcu)
+			if (vcu) {
 				inst = container_of(vcu, struct vdec_inst, vcu);
-			else
+				ctx = vcu->ctx;
+			} else {
 				inst = NULL;
-			mtk_v4l2_err(" msg msg_id %X vcu not exist 0x%lx (inst 0x%lx)\n", msg->msg_id,
-				(unsigned long)vcu, (unsigned long)inst);
+				ctx = NULL;
+			}
+			mtk_v4l2_err(" msg msg_id %X vcu not exist 0x%lx (ctx 0x%lx, inst 0x%lx)\n", msg->msg_id,
+				(unsigned long)vcu, (unsigned long)ctx, (unsigned long)inst);
 			mtk_vcodec_dump_ctx_list(dev, 0);
 			mutex_unlock(&dev->ctx_mutex);
 			continue;
@@ -852,7 +853,7 @@ return_vdec_ipi_ack:
 				break;
 			case VCU_IPIMSG_DEC_PUT_FRAME_BUFFER:
 				inst->put_frame_async = false;
-				vcodec_trace_begin("vdec_ipi-%d(PUT_FRAME_BUFFER)", ctx->id);
+				vcodec_trace_begin("vdec_ipi(PUT_FRAME_BUFFER)");
 				check_error_code(inst, MTK_VDEC_CORE);
 				mtk_vdec_put_fb(vcu->ctx, PUT_BUFFER_CALLBACK, msg->data != 0);
 				msg->msg_id = AP_IPIMSG_DEC_PUT_FRAME_BUFFER_DONE;
@@ -861,8 +862,7 @@ return_vdec_ipi_ack:
 				break;
 			case VCU_ASYNCIPIMSG_DEC_PUT_FRAME_BUFFER:
 				inst->put_frame_async = true;
-				inst->vsi->output_async_handling = 0;
-				vcodec_trace_begin("vdec_ipi-%d(ASYNC_PUT_FRAME_BUFFER)", ctx->id);
+				vcodec_trace_begin("vdec_ipi(ASYNC_PUT_FRAME_BUFFER)");
 				check_error_code(inst, MTK_VDEC_CORE);
 				vdec_get_fb_list(inst,
 					&inst->vsi->list_disp, &inst->list_disp_fb, &inst->list_disp_fb_lock);
@@ -873,7 +873,7 @@ return_vdec_ipi_ack:
 				vcodec_trace_end();
 				break;
 			case VCU_IPIMSG_DEC_MEM_ALLOC:
-				vcodec_trace_begin("vdec_ipi-%d(MEM_ALLOC)", ctx->id);
+				vcodec_trace_begin("vdec_ipi(MEM_ALLOC)");
 				handle_vdec_mem_alloc((void *)obj->share_buf);
 				msg->msg_id = AP_IPIMSG_DEC_MEM_ALLOC_DONE;
 				vdec_vcp_ipi_send(inst, msg,
@@ -881,7 +881,7 @@ return_vdec_ipi_ack:
 				vcodec_trace_end();
 				break;
 			case VCU_IPIMSG_DEC_MEM_FREE:
-				vcodec_trace_begin("vdec_ipi-%d(MEM_FREE)", ctx->id);
+				vcodec_trace_begin("vdec_ipi(MEM_FREE)");
 				handle_vdec_mem_free((void *)obj->share_buf);
 				msg->msg_id = AP_IPIMSG_DEC_MEM_FREE_DONE;
 				vdec_vcp_ipi_send(inst, msg,
@@ -905,7 +905,7 @@ return_vdec_ipi_ack:
 				break;
 			case VCU_IPIMSG_DEC_LOCK_CORE:
 				if (msg->payload) {
-					mtk_vcodec_dec_clock_on(&vcu->ctx->dev->pm, MTK_VDEC_CORE);
+					mtk_vcodec_dec_pw_on(&vcu->ctx->dev->pm);
 					dev->dec_ao_pw_cnt++;
 				} else {
 					get_dvfs_data(vcu->ctx->dev, msg->data);
@@ -918,7 +918,7 @@ return_vdec_ipi_ack:
 			case VCU_IPIMSG_DEC_UNLOCK_CORE:
 				if (msg->payload) {
 					dev->dec_ao_pw_cnt--;
-					mtk_vcodec_dec_clock_off(&vcu->ctx->dev->pm, MTK_VDEC_CORE);
+					mtk_vcodec_dec_pw_off(&vcu->ctx->dev->pm);
 				} else {
 					get_dvfs_data(vcu->ctx->dev, msg->data);
 					atomic_set(&dev->dec_hw_active[MTK_VDEC_CORE], 0);
@@ -1018,40 +1018,24 @@ static int vdec_vcp_ipi_isr(unsigned int id, void *prdata, void *data, unsigned 
 	struct mtk_vcodec_msg_node *mq_node;
 	unsigned long flags;
 
-	irq_log_store();
 	msg = (struct vdec_vcu_ipi_ack *)obj->share_buf;
 
 	// add to ipi msg list
 	spin_lock_irqsave(&dev->mq.lock, flags);
-	irq_log_store();
 	if (!list_empty(&dev->mq.nodes)) {
 		mq_node = list_entry(dev->mq.nodes.next, struct mtk_vcodec_msg_node, list);
 		memcpy(&mq_node->ipi_data, obj, sizeof(struct share_obj));
 		list_move_tail(&mq_node->list, &dev->mq.head);
 		atomic_inc(&dev->mq.cnt);
 		spin_unlock_irqrestore(&dev->mq.lock, flags);
-		irq_log_store();
 		mtk_v4l2_debug(8, "push ipi_id %x msg_id %x, ml_cnt %d",
 			obj->id, msg->msg_id, atomic_read(&dev->mq.cnt));
 		wake_up(&dev->mq.wq);
 	} else {
-		struct share_obj *obj;
-		struct vdec_vcu_ipi_ack *msg;
-		int i = 0;
-
-		mtk_v4l2_err("mq no free nodes, ml_cnt %d", atomic_read(&dev->mq.cnt));
-		list_for_each_entry(mq_node, &dev->mq.head, list) {
-			obj = &mq_node->ipi_data;
-			msg = (struct vdec_vcu_ipi_ack *)obj->share_buf;
-			mtk_v4l2_err("msg q idx %d [%d] msg_id %X, vcu %lx, status %d",
-				i, msg->ctx_id, msg->msg_id, (unsigned long)msg->ap_inst_addr, msg->status);
-			i++;
-		}
-		irq_log_store();
 		spin_unlock_irqrestore(&dev->mq.lock, flags);
+		mtk_v4l2_err("mq no free nodes\n");
 	}
 
-	irq_log_store();
 	return 0;
 }
 
@@ -1154,9 +1138,9 @@ static int vcp_vdec_notify_callback(struct notifier_block *this,
 		core_ctx = mtk_vcodec_get_curr_ctx(dev, MTK_VDEC_CORE);
 		mtk_v4l2_debug(0, "dec power before VCP_EVENT_STOP: LAT %d (ctx %d)(clk ref %d), CORE %d (ctx %d)(clk red %d), ao %d, ref %d\n",
 			dev->dec_is_power_on[MTK_VDEC_LAT], lat_ctx ? lat_ctx->id : -1,
-			atomic_read(&dev->clk_ref_cnt[MTK_VDEC_LAT]),
+			atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_LAT]),
 			dev->dec_is_power_on[MTK_VDEC_CORE], core_ctx ? core_ctx->id : -1,
-			atomic_read(&dev->clk_ref_cnt[MTK_VDEC_CORE]),
+			atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_CORE]),
 			dev->dec_ao_pw_cnt, atomic_read(&dev->larb_ref_cnt));
 
 		mutex_lock(&dev->ctx_mutex);
@@ -1186,16 +1170,16 @@ static int vcp_vdec_notify_callback(struct notifier_block *this,
 		mutex_unlock(&dev->ctx_mutex);
 		while (dev->dec_ao_pw_cnt > 0) {
 			dev->dec_ao_pw_cnt--;
-			mtk_vcodec_dec_clock_off(&dev->pm, MTK_VDEC_CORE);
+			mtk_vcodec_dec_pw_off(&dev->pm);
 		}
 		if (atomic_read(&dev->larb_ref_cnt) != 0) {
 			lat_ctx = mtk_vcodec_get_curr_ctx(dev, MTK_VDEC_LAT);
 			core_ctx = mtk_vcodec_get_curr_ctx(dev, MTK_VDEC_CORE);
 			mtk_v4l2_err("dec power after VCP_EVENT_STOP: LAT %d (ctx %d)(clk ref %d), CORE %d (ctx %d)(clk red %d), ao %d, ref %d\n",
 				dev->dec_is_power_on[MTK_VDEC_LAT], lat_ctx ? lat_ctx->id : -1,
-				atomic_read(&dev->clk_ref_cnt[MTK_VDEC_LAT]),
+				atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_LAT]),
 				dev->dec_is_power_on[MTK_VDEC_CORE], core_ctx ? core_ctx->id : -1,
-				atomic_read(&dev->clk_ref_cnt[MTK_VDEC_CORE]),
+				atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_CORE]),
 				dev->dec_ao_pw_cnt, atomic_read(&dev->larb_ref_cnt));
 		}
 		dev->codec_stop_done = true;
@@ -1221,8 +1205,8 @@ static int vcp_vdec_notify_callback(struct notifier_block *this,
 			need_backup ? "" : "no need ",
 			dev->vdec_dvfs_params.target_freq,
 			atomic_read(&dev->larb_ref_cnt),
-			atomic_read(&dev->clk_ref_cnt[MTK_VDEC_LAT]),
-			atomic_read(&dev->clk_ref_cnt[MTK_VDEC_CORE]),
+			atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_LAT]),
+			atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_CORE]),
 			atomic_read(&dev->dec_hw_active[MTK_VDEC_LAT]),
 			atomic_read(&dev->dec_hw_active[MTK_VDEC_CORE]));
 
@@ -1263,8 +1247,8 @@ static int vcp_vdec_notify_callback(struct notifier_block *this,
 			mtk_v4l2_debug(0, "restore (dvfs freq %d)(pw ref %d, %d %d)(hw active %d %d)",
 				dev->vdec_dvfs_params.target_freq,
 				atomic_read(&dev->larb_ref_cnt),
-				atomic_read(&dev->clk_ref_cnt[MTK_VDEC_LAT]),
-				atomic_read(&dev->clk_ref_cnt[MTK_VDEC_CORE]),
+				atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_LAT]),
+				atomic_read(&dev->dec_clk_ref_cnt[MTK_VDEC_CORE]),
 				atomic_read(&dev->dec_hw_active[MTK_VDEC_LAT]),
 				atomic_read(&dev->dec_hw_active[MTK_VDEC_CORE]));
 			vdec_vcp_resume((struct vdec_inst *)dev->dev_ctx.drv_handle);
@@ -1291,11 +1275,8 @@ void vdec_vcp_probe(struct mtk_vcodec_dev *dev)
 
 	INIT_LIST_HEAD(&dev->mq.nodes);
 	for (i = 0; i < MTK_VCODEC_MAX_MQ_NODE_CNT; i++) {
-		mq_node = vzalloc(sizeof(struct mtk_vcodec_msg_node));
-		if (mq_node)
-			list_add(&mq_node->list, &dev->mq.nodes);
-		else
-			mtk_v4l2_err("mq_node %d vzalloc fail", i);
+		mq_node = kmalloc(sizeof(struct mtk_vcodec_msg_node), GFP_DMA | GFP_ATOMIC);
+		list_add(&mq_node->list, &dev->mq.nodes);
 	}
 
 	if (!VCU_FPTR(vcu_load_firmware))
@@ -1381,14 +1362,14 @@ static int vdec_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
 	mutex_init(inst->vcu.ctx_ipi_lock);
 	INIT_LIST_HEAD(&inst->vcu.bufs);
 
-	mtk_vcodec_debug(inst, "inst=%lx vdec_inst=%lx svp_mode=%d",
-		(unsigned long)inst, (unsigned long)&inst->vcu, ctx->dec_params.svp_mode);
+	mtk_vcodec_debug(inst, "vdec_inst=%p svp_mode=%d",
+		&inst->vcu, ctx->dec_params.svp_mode);
 	*h_vdec = (unsigned long)inst;
 	vdec_vcp_set_vcu(&inst->vcu);
 
 	mtk_vcodec_add_ctx_list(ctx);
 
-	vcodec_trace_begin("%s-%d(ipi)", __func__, ctx->id);
+	vcodec_trace_begin("%s(ipi)", __func__);
 	err = vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
 	vcodec_trace_end();
 
@@ -1401,8 +1382,11 @@ static int vdec_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
 	inst->vcu.signaled = false;
 	inst->vcu.signaled_res = false;
 	inst->put_frame_async = false;
+	ctx->input_driven = inst->vsi->input_driven;
+	ctx->output_async = inst->vsi->output_async;
 	ctx->ipi_blocked = &inst->vsi->ipi_blocked;
 	*(ctx->ipi_blocked) = 0;
+	ctx->low_pw_mode = inst->vsi->low_pw_mode;
 
 	mtk_v4l2_debug(0, "[%d] %s(%d) Decoder Instance >> %p, ap_inst_addr %llx",
 		ctx->id, FOURCC_STR(fourcc),
@@ -1413,27 +1397,6 @@ static int vdec_vcp_init(struct mtk_vcodec_ctx *ctx, unsigned long *h_vdec)
 
 error_free_inst_and_list:
 	mtk_vcodec_del_ctx_list(ctx);
-
-	/* Clean up any buffers allocated during failed init */
-	if (inst->vcu.ctx_ipi_lock) {
-		struct vcp_dec_mem_list *tmp = NULL;
-		struct list_head *p, *q;
-		struct device *dev = NULL;
-
-		mutex_lock(inst->vcu.ctx_ipi_lock);
-		list_for_each_safe(p, q, &inst->vcu.bufs) {
-			tmp = list_entry(p, struct vcp_dec_mem_list, list);
-			dev = get_dev_by_mem_type(inst, &tmp->mem);
-			mtk_vcodec_free_mem(&tmp->mem, dev, tmp->attach, tmp->sgt);
-			mtk_v4l2_debug(0, "[%d] init error cleanup: free va 0x%llx pa 0x%llx iova 0x%llx len %d type %d",
-				inst->ctx->id, tmp->mem.va, tmp->mem.pa,
-				tmp->mem.iova, tmp->mem.len, tmp->mem.type);
-			list_del(p);
-			kfree(tmp);
-		}
-		mutex_unlock(inst->vcu.ctx_ipi_lock);
-	}
-
 error_free_inst:
 	kfree(inst->vcu.ctx_ipi_lock);
 	kfree(inst);
@@ -1458,7 +1421,7 @@ static void vdec_vcp_deinit(unsigned long h_vdec)
 	msg.ctx_id = inst->ctx->id;
 	msg.vcu_inst_addr = inst->vcu.inst_addr;
 
-	vcodec_trace_begin("%s-%d(ipi)", __func__, inst->ctx->id);
+	vcodec_trace_begin("%s(ipi)", __func__);
 	err = vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
 	vcodec_trace_end();
 	mtk_vcodec_debug(inst, "- ret=%d", err);
@@ -1506,7 +1469,7 @@ int vdec_vcp_reset(struct vdec_inst *inst, enum vdec_reset_type drain_type)
 	msg.vcu_inst_addr = inst->vcu.inst_addr;
 	msg.drain_type = drain_type;
 
-	vcodec_trace_begin("%s-%d(drain_type %d)", __func__, inst->ctx->id, drain_type);
+	vcodec_trace_begin("%s(drain_type %d)", __func__, drain_type);
 	err = vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
 	vcodec_trace_end();
 	mtk_vcodec_debug(inst, "- ret=%d", err);
@@ -1526,13 +1489,23 @@ static int vdec_vcp_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 	struct vdec_inst *inst = (struct vdec_inst *)h_vdec;
 	struct vdec_vcu_inst *vcu = &inst->vcu;
 	struct vdec_ap_ipi_dec_start msg;
+	uint64_t vdec_fb_va;
+	uint64_t fb_dma[VIDEO_MAX_PLANES] = { 0 };
 	uint32_t num_planes;
 	unsigned int i = 0;
 	unsigned int bs_fourcc = inst->ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc;
 	unsigned int fm_fourcc = inst->ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc;
 	unsigned int *errormap_info = &inst->ctx->errormap_info[0];
-	bool not_support = false, need_seq = false;
-	char debug_str[128] = {0};
+
+	num_planes = fb ? inst->vsi->dec.fb_num_planes : 0U;
+
+	for (i = 0; i < num_planes; i++)
+		fb_dma[i] = (u64)fb->fb_base[i].dma_addr;
+
+	vdec_fb_va = (u64)(uintptr_t)fb;
+
+	mtk_vcodec_debug(inst, "+ [%d] FB y_dma=%llx c_dma=%llx va=%p num_planes %d",
+		inst->num_nalu, fb_dma[0], fb_dma[1], fb, num_planes);
 
 	/* bs == NULL means reset decoder */
 	if (bs == NULL) {
@@ -1544,46 +1517,45 @@ static int vdec_vcp_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 			return vdec_vcp_reset(inst, VDEC_DRAIN_EOS); // drain & return EOS frame (2)
 	}
 
-	mtk_vcodec_debug(inst, "+ [BS_BUF][%d] BS id=%d dma=%pad dmabuf=%p format=%s",
-		inst->num_nalu, bs->index, &bs->dma_addr, bs->dmabuf, FOURCC_STR(bs_fourcc));
+	mtk_vcodec_debug(inst, "+ BS dma=0x%llx dmabuf=%p format=%s",
+		(uint64_t)bs->dma_addr, bs->dmabuf, FOURCC_STR(bs_fourcc));
 
 	inst->vsi->dec.vdec_bs_va = (u64)(uintptr_t)bs;
 	inst->vsi->dec.bs_dma = (uint64_t)bs->dma_addr;
 	inst->vsi->dec.bs_non_acp_dma = bs->non_acp_iova;
+
+	for (i = 0; i < num_planes; i++)
+		inst->vsi->dec.fb_dma[i] = fb_dma[i];
 
 	if (inst->vsi->input_driven == NON_INPUT_DRIVEN) {
 		inst->vsi->dec.vdec_fb_va = (u64)(uintptr_t)NULL;
 		inst->vsi->dec.index = 0xFF;
 	}
 	if (fb != NULL) {
-		num_planes = inst->vsi->dec.fb_num_planes;
-		for (i = 0; i < num_planes; i++)
-			inst->vsi->dec.fb_dma[i] = (u64)fb->fb_base[i].dma_addr;
-
-		inst->vsi->dec.vdec_fb_va = (u64)(uintptr_t)fb;
+		inst->vsi->dec.vdec_fb_va = vdec_fb_va;
 		inst->vsi->dec.index = fb->index;
 		if (fb->dma_general_buf != 0) {
 			inst->vsi->general_buf_fd = fb->general_buf_fd;
 			inst->vsi->general_buf_size = fb->dma_general_buf->size;
 			inst->vsi->general_buf_dma = fb->dma_general_addr;
-			SNPRINTF(debug_str, sizeof(debug_str), "dma_general_buf dma_buf=%p fd=%d dma=%llx size=%lu",
-				fb->dma_general_buf, inst->vsi->general_buf_fd,
-				inst->vsi->general_buf_dma, fb->dma_general_buf->size);
+			mtk_vcodec_debug(inst, "dma_general_buf dma_buf=%p fd=%d dma=%llx size=%lu",
+			    fb->dma_general_buf, inst->vsi->general_buf_fd,
+			    inst->vsi->general_buf_dma,
+			    fb->dma_general_buf->size);
 		} else {
 			fb->general_buf_fd = -1;
 			inst->vsi->general_buf_fd = -1;
 			inst->vsi->general_buf_size = 0;
-			SNPRINTF(debug_str, sizeof(debug_str), "no general buf dmabuf");
+			mtk_vcodec_debug(inst, "no general buf dmabuf");
 		}
-		mtk_vcodec_debug(inst, "+ [FB_BUF] FB id=%d y_dma=%llx c_dma=%llx va=%p num_planes %d format=%s, %s",
-			fb->index, inst->vsi->dec.fb_dma[0], inst->vsi->dec.fb_dma[1],
-			fb, num_planes, FOURCC_STR(fm_fourcc), debug_str);
-
-		mtk_vcodec_in_out_trace_count(inst->ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, false, 1);
 	}
 
 	inst->vsi->dec.timestamp = inst->ctx->timestamp;
-	inst->vsi->dynamic_low_latency = inst->ctx->dynamic_low_latency;
+
+	mtk_vcodec_debug(inst, "+ FB y_fd=%llx c_fd=%llx BS fd=%llx format=%s",
+		inst->vsi->dec.fb_fd[0], inst->vsi->dec.fb_fd[1],
+		inst->vsi->dec.bs_fd, FOURCC_STR(fm_fourcc));
+
 
 	memset(&msg, 0, sizeof(msg));
 	msg.msg_id = AP_IPIMSG_DEC_START;
@@ -1592,8 +1564,7 @@ static int vdec_vcp_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 	msg.data[0] = (unsigned int)bs->size;
 	msg.data[1] = (unsigned int)bs->length;
 	msg.data[2] = (unsigned int)bs->flags;
-	vcodec_trace_begin("%s-%d(ipi)(ts=%lld)(%d)",
-		__func__, inst->ctx->id, inst->ctx->timestamp, (fb != NULL) ? fb->index : 0);
+	vcodec_trace_begin("%s(ipi)", __func__);
 	ret = vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
 	vcodec_trace_end();
 
@@ -1606,23 +1577,20 @@ static int vdec_vcp_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 	if (!inst->vsi->output_async)
 		check_error_code(inst, MTK_VDEC_CORE);
 
-	if ((*src_chg & VDEC_NEED_SEQ_HEADER) != 0U) {
+	if ((*src_chg & VDEC_NEED_SEQ_HEADER) != 0U)
 		mtk_vcodec_debug(inst, "- need first seq header -");
-		need_seq = true;
-	} else if ((*src_chg & VDEC_RES_CHANGE) != 0U)
+	else if ((*src_chg & VDEC_RES_CHANGE) != 0U)
 		mtk_vcodec_debug(inst, "- resolution changed -");
-	else if ((*src_chg & VDEC_HW_NOT_SUPPORT) != 0U) {
-		mtk_vcodec_err(inst, "- unsupported (%d,%d) -", ret, inst->vcu.failure);
-		not_support = true;
-	}
+	else if ((*src_chg & VDEC_HW_NOT_SUPPORT) != 0U)
+		mtk_vcodec_err(inst, "- unsupported -");
 	/*ack timeout means vpud has crashed*/
-	if (ret != IPI_ACTION_DONE && !not_support) {
-		mtk_vcodec_err(inst, "- IPI msg ack fail %d (failure %d) -", ret, inst->vcu.failure);
+	if (ret != IPI_ACTION_DONE) {
+		mtk_vcodec_err(inst, "- IPI msg ack fail %d -", ret);
 		*src_chg = *src_chg | VDEC_HW_NOT_SUPPORT;
-		not_support = true;
 	}
 
-	if (ret < 0 || not_support || need_seq)
+	if (ret < 0 || ((*src_chg & VDEC_HW_NOT_SUPPORT) != 0U)
+		|| ((*src_chg & VDEC_NEED_SEQ_HEADER) != 0U))
 		goto err_free_fb_out;
 
 	inst->ctx->input_driven = inst->vsi->input_driven;
@@ -1713,36 +1681,31 @@ static int set_frame_buffer(struct vdec_inst *inst, void *fb)
 			if (pfb->dma_general_buf != 0) {
 				ipi_fb.dma_general_addr = pfb->dma_general_addr;
 				ipi_fb.general_size = pfb->dma_general_buf->size;
-				mtk_vcodec_debug(inst, "[FB_BUF] FB id=%d dma_addr (%llx,%llx) dma_general_buf %p size %lu dma %pad",
+				mtk_vcodec_debug(inst, "FB id=%d dma_addr (%llx,%llx) dma_general_buf %p size %lu dma %pad",
 					pfb->index, ipi_fb.y_fb_dma, ipi_fb.c_fb_dma,
 					pfb->dma_general_buf, pfb->dma_general_buf->size,
 					&pfb->dma_general_addr);
 			} else {
 				ipi_fb.dma_general_addr = -1;
-				mtk_vcodec_debug(inst, "[FB_BUF] FB id=%d dma_addr (%llx,%llx) dma_general_buf %p no general buf dmabuf",
+				mtk_vcodec_debug(inst, "FB id=%d dma_addr (%llx,%llx) dma_general_buf %p no general buf dmabuf",
 					pfb->index, ipi_fb.y_fb_dma, ipi_fb.c_fb_dma,
 					pfb->dma_general_buf);
 			}
 		}
 
 		if (pfb != NULL || fb == NULL) {
-			if (pfb != NULL) {
-				mtk_vcodec_in_out_trace_count(inst->ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, false, 1);
-				vcodec_trace_begin("%s-%d(ipi)(%d)", __func__, inst->ctx->id, pfb->index);
-			}
 			memcpy(msg.data, &ipi_fb, sizeof(struct vdec_ipi_fb));
 			err = vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
-			if (pfb != NULL)
-				vcodec_trace_end();
 			if (err < 0)
 				break;
 		}
 	} while (pfb != NULL);
 
 	if (fb != NULL && dst_not_get) {
-		mtk_vcodec_debug(inst, "warning: dst_buf_info->frame_buffer id=%d %lx not get",
+		mtk_vcodec_debug(inst, "warning: dst_buf_info->frame_buffer id=%d %p %llx not get",
 			dst_buf_info->frame_buffer.index,
-			(unsigned long)&dst_buf_info->frame_buffer);
+			&dst_buf_info->frame_buffer,
+			(u64)&dst_buf_info->frame_buffer);
 	}
 	if (err < 0)
 		mtk_vcodec_err(inst, "- id=%X ret=%d", AP_IPIMSG_DEC_FRAME_BUFFER, err);
@@ -1791,14 +1754,8 @@ static int vdec_vcp_set_param(unsigned long h_vdec,
 	case SET_PARAM_WAIT_KEY_FRAME:
 		if (inst->vsi == NULL)
 			return -EINVAL;
-		inst->vsi->dec_params.wait_key_frame = (__u8)(*param_ptr);
+		inst->vsi->dec_params.wait_key_frame = (__u32)(*param_ptr);
 		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_WAIT_KEY_FRAME;
-		break;
-	case SET_PARAM_VDEC_CUSTOM_HDR_MODE:
-		if (inst->vsi == NULL)
-			return -EINVAL;
-		inst->vsi->dec_params.custom_hdr_mode = (__u8)(*param_ptr);
-		inst->vsi->dec_params.dec_param_change |= MTK_DEC_PARAM_CUSTOM_HDR_MODE;
 		break;
 	case SET_PARAM_DECODE_ERROR_HANDLE_MODE:
 		if (inst->vsi == NULL)
@@ -1823,8 +1780,7 @@ static int vdec_vcp_set_param(unsigned long h_vdec,
 			inst->vsi->dec_params.wait_key_frame,
 			inst->vsi->dec_params.operating_rate,
 			inst->vsi->dec_params.decode_error_handle_mode);
-		if (inst->vsi->dec_params.dec_param_change)
-			vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
+		vdec_vcp_ipi_send(inst, &msg, sizeof(msg), false, true, false);
 		break;
 	case SET_PARAM_COMPRESSED_MODE:
 		msg.data[0] = (__u32)(*param_ptr);
@@ -2018,7 +1974,7 @@ get_bs:
 	}
 
 	*out_bs = bs;
-	mtk_vcodec_debug(inst, "[BS_BUF] get free bs id=%d %lx", bs->index, vdec_bs_va);
+	mtk_vcodec_debug(inst, "[BS] get free bs %lx", vdec_bs_va);
 
 	list->read_idx = (list->read_idx == DEC_MAX_BS_NUM - 1) ? 0 : list->read_idx + 1;
 	list->count--;
@@ -2074,7 +2030,7 @@ get_fb:
 	}
 
 	*out_fb = fb;
-	mtk_vcodec_debug(inst, "[FB_BUF] get %s fb (read_idx %d write_idx %d count %d) st=0x%x id=%d type 0x%x ts=%llu %lx gbuf fd %d dma %p",
+	mtk_vcodec_debug(inst, "[FB] get %s fb (read_idx %d write_idx %d count %d) st=0x%x id=%d type 0x%x ts=%llu %lx gbuf fd %d dma %p",
 		disp_list ? "disp" : "free", list->read_idx, list->write_idx, list->count,
 		fb->status, fb->index, fb->frame_type, fb->timestamp, vdec_fb_va,
 		fb->general_buf_fd, fb->dma_general_buf);
@@ -2083,7 +2039,7 @@ get_fb:
 	list->count--;
 }
 
-static void get_color_desc(struct vdec_inst *inst, struct v4l2_mtk_color_desc *color_desc)
+static void get_color_desc(struct vdec_inst *inst, struct mtk_color_desc *color_desc)
 {
 	inst->vcu.ctx = inst->ctx;
 	memcpy(color_desc, &inst->vsi->color_desc, sizeof(*color_desc));
@@ -2133,25 +2089,6 @@ static void get_low_pw_mode(struct vdec_inst *inst, unsigned int *low_pw_mode)
 		*low_pw_mode = inst->vsi->low_pw_mode;
 }
 
-static void get_hw_time(struct vdec_inst *inst, unsigned int *avg_hw_time)
-{
-	int i;
-
-	for (i = 0; i < MTK_VDEC_HW_NUM; i++)
-		avg_hw_time[i] = 0;
-
-	if (inst->vsi == NULL)
-		return;
-
-	for (i = 0; i < MTK_VDEC_HW_NUM; i++) {
-		if (inst->vsi->hw_proc_cnt[i] > 0)
-			avg_hw_time[i] = inst->vsi->hw_proc_time[i] / inst->vsi->hw_proc_cnt[i];
-
-		inst->vsi->hw_proc_cnt[i] = 0;
-		inst->vsi->hw_proc_time[i] = 0;
-	}
-}
-
 static void get_frame_interval(struct vdec_inst *inst, struct v4l2_fract *time_per_frame)
 {
 	inst->vcu.ctx = inst->ctx;
@@ -2167,15 +2104,15 @@ static void get_res_info(struct vdec_inst *inst,
 }
 
 static void get_bandwidth_info(struct vdec_inst *inst,
-			  struct v4l2_vdec_bandwidth_info *bandwidth_info)
+			  struct vdec_bandwidth_info *bandwidth_info)
 {
 	if (inst->vsi != NULL)
 		memcpy(bandwidth_info, &inst->vsi->bandwidth_info,
-			 sizeof(struct v4l2_vdec_bandwidth_info));
+			 sizeof(struct vdec_bandwidth_info));
 }
 
 static void get_max_buf_sizes(struct vdec_inst *inst,
-	 struct v4l2_vdec_max_buf_info *max_buf_info)
+	 struct vdec_max_buf_info *max_buf_info)
 {
 	vdec_vcp_query_cap(inst, GET_PARAM_VDEC_CAP_MAX_BUF_INFO, (uintptr_t)max_buf_info);
 }
@@ -2310,10 +2247,6 @@ static int vdec_vcp_get_param(unsigned long h_vdec,
 
 	case GET_PARAM_LOW_POWER_MODE:
 		get_low_pw_mode(inst, out);
-		break;
-
-	case GET_PARAM_VDEC_HW_TIME:
-		get_hw_time(inst, out);
 		break;
 
 	case GET_PARAM_RES_INFO:

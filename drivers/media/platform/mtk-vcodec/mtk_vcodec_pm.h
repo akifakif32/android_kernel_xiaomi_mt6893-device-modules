@@ -98,7 +98,7 @@ struct mtk_vcodec_pm {
 
 	atomic_t dec_active_cnt;
 	__u32 vdec_racing_info[MTK_VDEC_RACING_INFO_SIZE];
-	spinlock_t dec_racing_info_lock;
+	struct mutex dec_racing_info_mutex;
 };
 
 enum mtk_dec_dump_addr_type {
@@ -134,7 +134,6 @@ enum mtk_dec_dump_addr_type {
 #define MTK_VDEC_M4U_PORT_NAME_LAT0_UFO_ENC_C	"M4U_PORT_VDEC_LAT0_UFO_ENC_C"
 #define MTK_VDEC_M4U_PORT_NAME_LAT0_UNIWRAP	"M4U_PORT_VDEC_LAT0_UNIWRAP"
 #define MTK_VDEC_M4U_PORT_NAME_UNIWRAP		"M4U_PORT_VDEC_UNIWRAP"
-#define MTK_VDEC_M4U_PORT_NAME_MC_PORT2		"M4U_PORT_VDEC_MC_PORT2"
 #define MTK_VDEC_M4U_PORT_NAME_VIDEO_UP_SEC	"M4U_PORT_VDEC_VIDEO_UP_SEC"
 #define MTK_VDEC_M4U_PORT_NAME_VIDEO_UP_NOR	"M4U_PORT_VDEC_VIDEO_UP_NOR"
 #define MTK_VDEC_M4U_PORT_NAME_UP_1		"M4U_PORT_VIDEO_UP_1"
