@@ -28,13 +28,12 @@ ccflags-y += -DMTK_SCMI
 $(info *GPU BM QoS 2.0 SCMI defined)
 endif
 
-# MT6893's SSPM speaks the v2 IPI, and the 6.12 QoS framework that mtk_gpu_qos
-# needs (mtk_qos) only builds for the SSPM v3 SCMI path: mtk_qos_common.c calls
-# qos_ipi_to_sspm_scmi_command(). Use the bring-up provider of the same API
-# (BUILD.bazel builds both), which needs no QoS backend.
-#obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpu_qos.o
-#mtk_gpu_qos-y := gpu_bm.o
-
-obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpu_qos_bringup.o
-mtk_gpu_qos_bringup-y := gpu_bm_bringup.o
+# 4.14 gpu_bm (CONFIG_MTK_GPU_BM_2) gave the SSPM the GPU job status buffer
+# that kbase fills (QOS_IPI_SETUP_GPU_INFO), so the SSPM QoS sees GPU load.
+# The bring-up provider of the same API drops it, and the SSPM never got the
+# GPU info. mtk_qos now builds for the MT6893 v2 IPI and exports
+# qos_ipi_to_sspm_command(), so build the real mtk_gpu_qos (BUILD.bazel builds
+# both; lyriq loads mtk_gpu_qos).
+obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpu_qos.o
+mtk_gpu_qos-y := gpu_bm.o
 
