@@ -6,6 +6,8 @@ obj-$(CONFIG_MTK_CM_MGR_LEGACY_V0) += cm_mgr_legacy_v0/
 # Only in BUILD.bazel before: the CM manager of MT6893 (cm_mgr_legacy_v1)
 obj-$(CONFIG_MTK_CM_MGR_LEGACY_V1) += cm_mgr_legacy_v1/
 obj-$(CONFIG_MTK_QOS_FRAMEWORK) += qos/
+# Only in BUILD.bazel before: DCM (4.14 built base/power/dcm_v1 for MT6893)
+obj-$(CONFIG_MTK_DCM_COMMON) += dcm/
 obj-$(CONFIG_NFC_CHIP_SUPPORT) += nfc/
 obj-$(CONFIG_MTK_ECCCI_DRIVER) +=  eccci/
 # Only in BUILD.bazel before (ccci_util_lib, ccmni); their Makefiles gate themselves on these symbols
