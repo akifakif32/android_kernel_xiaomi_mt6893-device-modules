@@ -1,0 +1,312 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Kbuild for the APU drivers (CONFIG_MTK_APUSYS_MT6893). BUILD.bazel defines
+# them as the apusys and apu_top modules and the Kbuild rules of these
+# directories were left commented out, so nothing was built. Same sources,
+# include paths and defines as BUILD.bazel (midware 3.0); the MT6893 init
+# table in include/apusys_core.h starts only the parts its device tree has.
+
+APU := $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/apusys
+
+ccflags-y += -I$(APU)/include/
+ccflags-y += -I$(APU)/debug/
+ccflags-y += -I$(APU)/midware/3.0/
+ccflags-y += -I$(APU)/midware/3.0/plat/
+ccflags-y += -I$(APU)/midware/3.0/plat/ap/
+ccflags-y += -I$(APU)/midware/3.0/plat/ap/sample/
+ccflags-y += -I$(APU)/midware/3.0/plat/cmd_history/
+ccflags-y += -I$(APU)/midware/3.0/plat/dvfs_policy/
+ccflags-y += -I$(APU)/midware/3.0/plat/ext/
+ccflags-y += -I$(APU)/midware/3.0/plat/power_budget/
+ccflags-y += -I$(APU)/midware/3.0/plat/rv/
+ccflags-y += -I$(APU)/midware/3.0/plat/sanity/
+ccflags-y += -I$(APU)/apu_mem/
+ccflags-y += -I$(APU)/apu_mem/reviser/2.0/common/
+ccflags-y += -I$(APU)/apu_mem/reviser/2.0/platform/
+ccflags-y += -I$(APU)/apu_mem/reviser/2.0/platform/v_1_0/
+ccflags-y += -I$(APU)/apu_mem/reviser/2.0/platform/v_rv/
+ccflags-y += -I$(APU)/apu_mem/apummu/common/
+ccflags-y += -I$(APU)/apu_mem/apummu/platform/
+ccflags-y += -I$(APU)/edma/
+ccflags-y += -I$(APU)/mnoc/1.5/common/
+ccflags-y += -I$(APU)/mnoc/1.5/platform/
+ccflags-y += -I$(APU)/mnoc/1.5/platform/v1_50/
+ccflags-y += -I$(APU)/mnoc/1.5/platform/v1_51/
+ccflags-y += -I$(APU)/mnoc/1.5/platform/v1_52/
+ccflags-y += -I$(APU)/mnoc/1.5/utilities/
+ccflags-y += -I$(APU)/mnoc/1.5/interface/
+ccflags-y += -I$(APU)/debug/1.0/common/
+ccflags-y += -I$(APU)/debug/1.0/platform/
+ccflags-y += -I$(APU)/debug/1.0/interface/
+ccflags-y += -I$(APU)/power/2.5/inc/
+ccflags-y += -I$(APU)/power/3.0/inc/
+ccflags-y += -I$(APU)/power/3.0/inc/platform/
+ccflags-y += -I$(APU)/pbm/
+ccflags-y += -I$(APU)/mdla/
+ccflags-y += -I$(APU)/devapc/
+ccflags-y += -I$(APU)/aiste/
+ccflags-y += -I$(APU)/vpu/4.5/
+ccflags-y += -I$(APU)/apusys_rv/
+ccflags-y += -I$(APU)/apusys_rv/4.0/
+ccflags-y += -I$(APU)/apusys_ce/
+ccflags-y += -I$(APU)/apusys_ce/1.0/
+ccflags-y += -I$(APU)/apusys_ce/2.0/
+ccflags-y += -I$(APU)/ipi/
+ccflags-y += -I$(APU)/sw_logger/
+ccflags-y += -I$(APU)/hw_logger/
+ccflags-y += -I$(APU)/hw_logger/1.0/
+ccflags-y += -I$(APU)/hw_logger/2.0/
+ccflags-y += -I$(APU)/mvpu/common/
+ccflags-y += -I$(APU)/mvpu/platform/v2/
+ccflags-y += -I$(APU)/mvpu/platform/v2/2.0/
+ccflags-y += -I$(APU)/mvpu/platform/v2/2.5/
+ccflags-y += -I$(APU)/mvpu/platform/v3/
+ccflags-y += -I$(APU)/mvpu/platform/v3/3.0/
+ccflags-y += -I$(APU)/aps/
+ccflags-y += -I$(APU)/hds/
+ccflags-y += -I$(APU)/hds/platform/
+ccflags-y += -I$(APU)/hds/platform/1.0/
+ccflags-y += -I$(APU)/util/
+ccflags-y += -I$(DEVICE_MODULES_PATH)/include/linux/soc/mediatek
+ccflags-y += -I$(DEVICE_MODULES_PATH)/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/staging/android/ion
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/tinysys_scmi/
+ccflags-y += -I$(srctree)/drivers/rpmsg
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/iommu/arm/arm-smmu-v3
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/pbm
+# headers of the modules bazel lists in ko_deps
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/qos -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/slbc
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/dma-buf/heaps -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/iommu
+ccflags-y += -DMT6893_APUSYS_RV_PLAT_DATA
+ccflags-y += -DMT6895_APUSYS_RV_PLAT_DATA
+ccflags-y += -DMT6991_APUSYS_RV_PLAT_DATA
+ccflags-y += -DMT6993_APUSYS_RV_PLAT_DATA
+ccflags-y += -DLOGGER_V1_PLAT_DATA
+ccflags-y += -DLOGGER_V2_PLAT_DATA
+ccflags-y += -DMVPU_V20_PLAT_DATA
+ccflags-y += -DMVPU_V25_PLAT_DATA
+ccflags-y += -DMVPU_V30_PLAT_DATA
+
+obj-$(CONFIG_MTK_APUSYS_SUPPORT) += power/
+obj-$(CONFIG_MTK_APUSYS_SUPPORT) += apusys.o
+
+apusys-y := core/apusys_core.o util/apusys_trace.o util/apu_bmap.o secure_mem/smmu_device.o
+# apu_mdw_srcs_list
+apusys-y += midware/3.0/mdw_cb_appendix.o
+apusys-y += midware/3.0/mdw_cmd.o
+apusys-y += midware/3.0/mdw_cmn.o
+apusys-y += midware/3.0/mdw_dbg.o
+apusys-y += midware/3.0/mdw_dev.o
+apusys-y += midware/3.0/mdw_drv.o
+apusys-y += midware/3.0/mdw_fence.o
+apusys-y += midware/3.0/mdw_hs.o
+apusys-y += midware/3.0/mdw_import.o
+apusys-y += midware/3.0/mdw_ioctl.o
+apusys-y += midware/3.0/mdw_mem.o
+apusys-y += midware/3.0/mdw_mem_pool.o
+apusys-y += midware/3.0/mdw_sysfs.o
+apusys-y += midware/3.0/mdw_util.o
+apusys-y += midware/3.0/plat/mdw_plat_v2.o
+apusys-y += midware/3.0/plat/mdw_plat_v6.o
+apusys-y += midware/3.0/plat/ap/mdw_ap.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_cmd.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_dispr.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_queue.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_queue_deadline.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_queue_norm.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_rsc.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_sched.o
+apusys-y += midware/3.0/plat/ap/mdw_ap_tag.o
+apusys-y += midware/3.0/plat/cmd_history/mdw_ch.o
+apusys-y += midware/3.0/plat/dvfs_policy/mdw_dplcy.o
+apusys-y += midware/3.0/plat/ext/mdw_ext_cmd.o
+apusys-y += midware/3.0/plat/ext/mdw_ext_drv.o
+apusys-y += midware/3.0/plat/ext/mdw_ext_hs.o
+apusys-y += midware/3.0/plat/ext/mdw_ext_ioctl.o
+apusys-y += midware/3.0/plat/power_budget/mdw_pb.o
+apusys-y += midware/3.0/plat/rv/mdw_rv.o
+apusys-y += midware/3.0/plat/rv/mdw_rv_dev.o
+apusys-y += midware/3.0/plat/rv/mdw_rv_tag.o
+apusys-y += midware/3.0/plat/sanity/mdw_sanity.o
+apusys-y += midware/3.0/plat/ap/sample/mdw_sample.o
+# apu_mem_srcs_list
+apusys-y += apu_mem/apu_mem_export.o
+apusys-y += apu_mem/apu_sysmem_aram.o
+apusys-y += apu_mem/apu_sysmem_dbg.o
+apusys-y += apu_mem/apu_sysmem_dmaheap.o
+apusys-y += apu_mem/apu_sysmem_drv.o
+apusys-y += apu_mem/apu_sysmem_pages.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_dbg.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_drv.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_export.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_hw_mgt.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_import.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_mem.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_power.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_remote.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_remote_cmd.o
+apusys-y += apu_mem/reviser/2.0/common/reviser_table_mgt.o
+apusys-y += apu_mem/reviser/2.0/platform/reviser_device.o
+apusys-y += apu_mem/reviser/2.0/platform/reviser_plat.o
+apusys-y += apu_mem/reviser/2.0/platform/v_1_0/reviser_hw_v1_0.o
+apusys-y += apu_mem/reviser/2.0/platform/v_1_0/reviser_plat_v1_0.o
+apusys-y += apu_mem/reviser/2.0/platform/v_1_0/reviser_reg_v1_0.o
+apusys-y += apu_mem/reviser/2.0/platform/v_rv/reviser_hw_vrv.o
+apusys-y += apu_mem/reviser/2.0/platform/v_rv/reviser_plat_vrv.o
+apusys-y += apu_mem/apummu/common/apummu_boot.o
+apusys-y += apu_mem/apummu/common/apummu_dbg.o
+apusys-y += apu_mem/apummu/common/apummu_drv.o
+apusys-y += apu_mem/apummu/common/apummu_export.o
+apusys-y += apu_mem/apummu/common/apummu_import.o
+apusys-y += apu_mem/apummu/common/apummu_mem.o
+apusys-y += apu_mem/apummu/common/apummu_mgt.o
+apusys-y += apu_mem/apummu/common/apummu_remote.o
+apusys-y += apu_mem/apummu/common/apummu_remote_cmd.o
+apusys-y += apu_mem/apummu/common/smmu00_boot.o
+apusys-y += apu_mem/apummu/platform/apummu_device.o
+apusys-y += apu_mem/apummu/platform/apummu_plat.o
+# edma_srcs_list
+apusys-y += edma/edma_driver.o
+apusys-y += edma/edma_dbgfs.o
+apusys-y += edma/edma_cmd_hnd.o
+apusys-y += edma/edma_plat_device.o
+apusys-y += edma/edma_v20.o
+apusys-y += edma/edma_v30.o
+apusys-y += edma/edma_rv.o
+# noc_srcs_list
+apusys-y += mnoc/1.5/common/mnoc_drv.o
+apusys-y += mnoc/1.5/common/mnoc_pmu.o
+apusys-y += mnoc/1.5/common/mnoc_tag.o
+apusys-y += mnoc/1.5/common/mnoc_rv.o
+apusys-y += mnoc/1.5/platform/mnoc_plat_device.o
+apusys-y += mnoc/1.5/platform/v1_50/mnoc_hw_v1_50.o
+apusys-y += mnoc/1.5/platform/v1_51/mnoc_hw_v1_51.o
+apusys-y += mnoc/1.5/platform/v1_52/mnoc_hw_v1_52.o
+apusys-y += mnoc/1.5/utilities/mnoc_util.o
+# power_tag_srcs_list
+apusys-y += power/2.5/common/apu-tag.o
+# pbm_srcs_list
+apusys-y += pbm/apu_power_budget.o
+# mdla_srcs_list
+apusys-y += mdla/common/mdla_cmd_proc.o
+apusys-y += mdla/common/mdla_driver.o
+apusys-y += mdla/common/mdla_ioctl.o
+apusys-y += mdla/common/mdla_main.o
+apusys-y += mdla/common/mdla_power_ctrl.o
+apusys-y += mdla/common/mdla_scheduler.o
+apusys-y += mdla/interface/mdla_cmd_proc_v1_0.o
+apusys-y += mdla/interface/mdla_cmd_proc_v1_x.o
+apusys-y += mdla/interface/mdla_cmd_proc_v1_x_sched.o
+apusys-y += mdla/interface/mdla_cmd_proc_v2_0.o
+apusys-y += mdla/interface/mdla_cmd_proc_v2_0_hw_sched.o
+apusys-y += mdla/interface/mdla_cmd_proc_v2_0_sw_sched.o
+apusys-y += mdla/interface/mdla_power_ctrl_v1_0.o
+apusys-y += mdla/interface/mdla_power_ctrl_v1_x.o
+apusys-y += mdla/interface/mdla_power_ctrl_v2_0.o
+apusys-y += mdla/platform/mdla_plat_device.o
+apusys-y += mdla/platform/mdla_plat_driver.o
+apusys-y += mdla/utilities/mdla_debug.o
+apusys-y += mdla/utilities/mdla_ipi.o
+apusys-y += mdla/utilities/mdla_profile.o
+apusys-y += mdla/utilities/mdla_trace.o
+apusys-y += mdla/utilities/mdla_util.o
+apusys-y += mdla/platform/rv/mdla_data.o
+apusys-y += mdla/platform/rv/mdla_rv.o
+apusys-y += mdla/platform/v1_0/mdla_irq_v1_0.o
+apusys-y += mdla/platform/v1_0/mdla_pmu_v1_0.o
+apusys-y += mdla/platform/v1_0/mdla_v1_0.o
+apusys-y += mdla/platform/v1_x/mdla_irq_v1_x.o
+apusys-y += mdla/platform/v1_x/mdla_pmu_v1_x.o
+apusys-y += mdla/platform/v1_x/mdla_sched_v1_x.o
+apusys-y += mdla/platform/v1_x/mdla_v1_x.o
+apusys-y += mdla/platform/v2_0/mdla_irq_v2_0.o
+apusys-y += mdla/platform/v2_0/mdla_pmu_v2_0.o
+apusys-y += mdla/platform/v2_0/mdla_sched_v2_0.o
+apusys-y += mdla/platform/v2_0/mdla_v2_0.o
+# dapc_srcs_list
+apusys-y += devapc/dapc.o
+apusys-y += devapc/dapc_cfg.o
+# aiste_srcs_list
+apusys-y += aiste/aiste_debug.o
+apusys-y += aiste/aiste_drv.o
+apusys-y += aiste/aiste_ioctl.o
+apusys-y += aiste/aiste_qos.o
+apusys-y += aiste/aiste_scmi.o
+apusys-y += aiste/aiste_thread.o
+# apusys_rv_common_srcs_list
+apusys-y += apusys_rv/aov_recovery.o
+apusys-y += apusys_rv/apu_config.o
+apusys-y += apusys_rv/apu_coredump.o
+apusys-y += apusys_rv/apu_debug.o
+apusys-y += apusys_rv/apu_deepidle.o
+apusys-y += apusys_rv/apu_excep.o
+apusys-y += apusys_rv/apu_ipi.o
+apusys-y += apusys_rv/apu_mbox.o
+apusys-y += apusys_rv/apu_mem.o
+apusys-y += apusys_rv/apu_procfs.o
+apusys-y += apusys_rv/apu_regdump.o
+apusys-y += apusys_rv/apu_rproc.o
+apusys-y += apusys_rv/apu_timesync.o
+apusys-y += apusys_rv/apusys_rv_tag.o
+# apusys_rv_plat_srcs_list
+apusys-y += apusys_rv/1.0/mt6893_plat.o
+apusys-y += apusys_rv/2.0/mt6895_plat.o
+apusys-y += apusys_rv/3.0/mt6991_plat.o
+apusys-y += apusys_rv/4.0/mt6993_plat.o
+# apusys_ce_srcs_list
+apusys-y += apusys_ce/apu_ce_excep.o
+apusys-y += apusys_ce/1.0/apu_ce_excep_v1.o
+apusys-y += apusys_ce/2.0/apu_ce_excep_v2.o
+# apusys_ipi_srcs_list
+apusys-y += ipi/mtk_apu_rpmsg.o
+# apu_logger_srcs_list
+apusys-y += sw_logger/sw_logger.o
+apusys-y += hw_logger/hw_logger.o
+apusys-y += hw_logger/1.0/logger_v1.o
+apusys-y += hw_logger/2.0/logger_v2.o
+apusys-y += hw_logger/2.0/logger_v2_ipi.o
+apusys-y += hw_logger/2.0/logger_v2_procfs.o
+# mvpu_srcs_list
+apusys-y += mvpu/common/mvpu_config.o
+apusys-y += mvpu/common/mvpu_driver.o
+apusys-y += mvpu/common/mvpu_plat.o
+apusys-y += mvpu/common/mvpu_sysfs.o
+apusys-y += mvpu/platform/v2/mvpu2_preempt.o
+apusys-y += mvpu/platform/v2/2.0/mvpu20_handler.o
+apusys-y += mvpu/platform/v2/2.0/mvpu20_ipi.o
+apusys-y += mvpu/platform/v2/2.0/mvpu20_platdata.o
+apusys-y += mvpu/platform/v2/2.0/mvpu20_sec.o
+apusys-y += mvpu/platform/v2/2.0/mvpu20_valid.o
+apusys-y += mvpu/platform/v2/2.5/mvpu25_handler.o
+apusys-y += mvpu/platform/v2/2.5/mvpu25_ipi.o
+apusys-y += mvpu/platform/v2/2.5/mvpu25_platdata.o
+apusys-y += mvpu/platform/v2/2.5/mvpu25_sec.o
+apusys-y += mvpu/platform/v2/2.5/mvpu25_valid.o
+apusys-y += mvpu/platform/v3/mvpu3_preempt.o
+apusys-y += mvpu/platform/v3/3.0/mvpu30_handler.o
+apusys-y += mvpu/platform/v3/3.0/mvpu30_ipi.o
+apusys-y += mvpu/platform/v3/3.0/mvpu30_platdata.o
+apusys-y += mvpu/platform/v3/3.0/mvpu30_sec.o
+apusys-y += mvpu/platform/v3/3.0/mvpu30_valid.o
+# aps_srcs_list
+apusys-y += aps/aps_driver.o
+apusys-y += aps/aps_ipi.o
+apusys-y += aps/aps_sysfs.o
+# hds_srcs_list
+apusys-y += hds/hds_cmd.o
+apusys-y += hds/hds_dev.o
+apusys-y += hds/hds_drv.o
+apusys-y += hds/hds_sysfs.o
+apusys-y += hds/platform/hds_plat.o
+apusys-y += hds/platform/1.0/hds_plat_1_0.o
+apusys-y += hds/platform/1.0/hds_plat_1_0_tag.o
+
+apusys-$(CONFIG_MTK_APUSYS_DEBUG) += debug/apu_tags.o debug/apu_tp.o debug/1.0/common/debug_drv.o
+apusys-$(CONFIG_MTK_APUSYS_DEBUG) += debug/1.0/platform/debug_plat_device.o debug/1.0/platform/debug_platform.o
+apusys-$(CONFIG_MTK_APUSYS_VPU_DEBUG) += vpu/4.5/vpu_tag.o vpu/4.5/vpu_met.o
+apusys-$(CONFIG_MTK_APUSYS_VPU) += vpu/4.5/vpu_main.o vpu/4.5/vpu_algo.o vpu/4.5/vpu_cmd.o vpu/4.5/vpu_hw.o
+apusys-$(CONFIG_MTK_APUSYS_VPU) += vpu/4.5/vpu_mem.o vpu/4.5/vpu_power.o vpu/4.5/vpu_cfg.o vpu/4.5/vpu_debug.o vpu/4.5/vpu_dump.o
+apusys-$(CONFIG_MTK_QOS_FRAMEWORK) += mnoc/1.5/common/mnoc_dbg.o mnoc/1.5/common/mnoc_qos.o mnoc/1.5/common/mnoc_qos_sys.o

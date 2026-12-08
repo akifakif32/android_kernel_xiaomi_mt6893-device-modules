@@ -85,4 +85,15 @@ config MTK_APUSYS_IVI
 	  different settings IVI owned itself.
 	  Disable, if you don't need them or not ivi.
 
+config MTK_APUSYS_MT6893
+	bool "APU of the MT6885/MT6893 family"
+	depends on MTK_APUSYS_SUPPORT
+	help
+	  Build the APU drivers with Kbuild for the MT6885/MT6893 family:
+	  three VPU 4.5 cores, two MDLA v1.x and two EDMA, scheduled by the
+	  AP side of midware 3.0, with the power 2.5 framework, mnoc 1.5 and
+	  reviser 2.0, the drivers the mt6893 device tree nodes match. The
+	  sources are those BUILD.bazel builds; the core only starts the
+	  parts this SoC has.
+
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/apusys/power/Kconfig"

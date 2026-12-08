@@ -137,7 +137,15 @@ static int soc_pbm_request(int budget)
 	uint32_t curr_us = 0;
 #endif
 	soc_apu_budget = budget;
+	/*
+	 * The MT6885/MT6893 APU runs on the AP scheduler, which never asks for a
+	 * power budget (its platform functions have no pb_get), and that SoC has
+	 * no peak power budget kicker: mtk_peak_power_budget needs the MCUPM v3
+	 * and GPUEB of later chips.
+	 */
+#if !IS_ENABLED(CONFIG_MTK_APUSYS_MT6893)
 	kicker_ppb_request_power(KR_APU, budget);
+#endif
 
 #if UPDATE_APU_MBOX
 	t = sched_clock();

@@ -55,6 +55,48 @@ void aiste_exit(void);
  * init function at other modulses
  * call init function in order at apusys.ko init stage
  */
+#if IS_ENABLED(CONFIG_MTK_APUSYS_MT6893)
+/*
+ * MT6885/MT6893: power 2.5, devapc, mnoc 1.5, reviser 2.0, the APU memory
+ * allocator midware 3.0 maps through (apu_sysmem, on the apu_mem_* nodes; the
+ * apummu it calls only registers its drivers here), the AP-scheduled
+ * midware, EDMA, MDLA v1.x and VPU 4.5. The RISC-V only parts are not started.
+ * Each exit sits at the index of its init: apusys_init() unwinds a failed
+ * init through apusys_exit_func[i - 1..0], which then undoes the completed
+ * inits in reverse order.
+ */
+static int (*apusys_init_func[])(struct apusys_core_info *) = {
+	apu_power_drv_init,
+	devapc_init,
+	mnoc_init,
+	reviser_init,
+	apummu_init,
+	apu_sysmem_init,
+	mdw_init,
+	edma_init,
+	mdla_init,
+	vpu_init,
+#if IS_ENABLED(CONFIG_MTK_APUSYS_DEBUG)
+	debug_init,
+#endif
+};
+
+static void (*apusys_exit_func[])(void) = {
+	apu_power_drv_exit,
+	devapc_exit,
+	mnoc_exit,
+	reviser_exit,
+	apummu_exit,
+	apu_sysmem_exit,
+	mdw_exit,
+	edma_exit,
+	mdla_exit,
+	vpu_exit,
+#if IS_ENABLED(CONFIG_MTK_APUSYS_DEBUG)
+	debug_exit,
+#endif
+};
+#else
 static int (*apusys_init_func[])(struct apusys_core_info *) = {
 	sw_logger_init,
 	hw_logger_init,
@@ -114,4 +156,5 @@ static void (*apusys_exit_func[])(void) = {
 	sw_logger_exit,
 	aiste_exit,
 };
+#endif /* CONFIG_MTK_APUSYS_MT6893 */
 #endif

@@ -110,3 +110,34 @@
 
 # obj-$(CONFIG_MTK_APUSYS_SUPPORT) += apu_top.o
 # apu_top-objs = $(SRC)
+
+ifeq ($(CONFIG_MTK_APUSYS_MT6893),y)
+# apu_top.ko for the MT6885/MT6893 APU (power 2.5, "mtk688x,apu*" nodes), from
+# BUILD.bazel: the 2.5 framework (without apu-tag.c, as there) and the 3.0
+# common code apu_top_entry.c calls; no 3.0 platform is built.
+PWR := $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/apusys/power
+
+ccflags-y += -I$(srctree)/drivers/devfreq
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/soc/mediatek
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/apusys/debug
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/apusys/include/
+ccflags-y += -I$(DEVICE_MODULES_PATH)/include/linux/soc/mediatek
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/power_throttling/
+ccflags-y += -I$(PWR)/2.5/common -I$(PWR)/2.5/inc -I$(PWR)/2.5/inc/events
+ccflags-y += -I$(PWR)/3.0/inc -I$(PWR)/3.0/inc/platform -I$(PWR)
+
+obj-$(CONFIG_MTK_APUSYS_SUPPORT) += apu_top.o
+apu_top-y := apu_top_entry.o
+apu_top-y += 2.5/backward_compatible/apu_power_table.o
+apu_top-y += 2.5/common/apu-clk.o 2.5/common/apu-common.o 2.5/common/apu-regulator.o
+apu_top-y += 2.5/common/apu-rpc.o 2.5/common/apu-of.o 2.5/common/apu-plat.o
+apu_top-y += 2.5/common/apu-driver.o 2.5/common/apu-dbg.o 2.5/common/apu-trace.o
+apu_top-y += 2.5/devices/dev-cb.o 2.5/devices/dev-freq-conn.o 2.5/devices/dev-freq-core.o
+apu_top-y += 2.5/devices/dev-freq-iommu.o 2.5/devices/dev-freq-mdla.o
+apu_top-y += 2.5/devices/dev-freq-vpu.o 2.5/devices/dev-vb.o
+apu_top-y += 2.5/governor/common.o 2.5/governor/gov-apusys.o 2.5/governor/gov-apusys-pe.o
+apu_top-y += 2.5/governor/gov-constrain.o 2.5/governor/gov-user.o
+apu_top-y += 3.0/aputop_cdev.o 3.0/aputop_drv.o 3.0/aputop_rpmsg.o
+endif

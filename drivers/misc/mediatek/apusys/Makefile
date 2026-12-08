@@ -12,6 +12,10 @@
 #
 
 # assign value
+ifeq ($(CONFIG_MTK_APUSYS_MT6893),y)
+# MT6885/MT6893 APU: see Makefile.mt6893
+include $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/apusys/Makefile.mt6893
+else
 UTIL_DIR = util
 
 # declare apusys version
@@ -439,3 +443,4 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/apusys/hds/platform/
 # apusys-objs += hds/platform/hds_plat.o
 # apusys-objs += hds/platform/1.0/hds_plat_1_0.o
 # apusys-objs += hds/platform/1.0/hds_plat_1_0_tag.o
+endif
