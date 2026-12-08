@@ -28,6 +28,7 @@
 #include <linux/sched.h>
 #include <linux/sched/clock.h>
 #include <linux/slab.h>
+#include <linux/dma-buf.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
@@ -489,6 +490,126 @@ static unsigned int pre_magic_num;
 
 static int RUNTIME_ISP_CAMSV_START_ST = 0;
 static int RUNTIME_ISP_CAMSV_START_IDX = 0;
+
+/*
+ * ISP_ION_IMPORT/FREE/FREE_BY_HWMODULE of the 4.14 driver
+ * (ENABLE_KEEP_ION_HANDLE): the 4.14 camera HAL hands the driver each buffer
+ * it queues to a CAM write DMA, and the driver holds a reference until the
+ * buffer is freed, or the module or the last user lets go, so a buffer the
+ * hardware may still write is not given back to the heap. 6.12 dropped the
+ * commands and the HAL logged "_set_ion_free error" on every frame. Same
+ * table per CAM node and DMA port, keyed by fd as on 4.14, holding a dma-buf
+ * reference in place of the ION handle.
+ */
+#define ISP_KEEP_BUF_MAX	128	/* _ion_keep_max_ of 4.14 */
+struct isp_keep_buf {
+	int fd;
+	int cnt;
+	struct dma_buf *dbuf;
+};
+static struct isp_keep_buf
+	isp_keep_tbl[ISP_CAM_C_IDX - ISP_CAM_A_IDX + 1][_dma_max_wr_][ISP_KEEP_BUF_MAX];
+static DEFINE_MUTEX(isp_keep_mtx);
+
+static struct isp_keep_buf *isp_keep_slots(unsigned int node, int port)
+{
+	if (node < ISP_CAM_A_IDX || node > ISP_CAM_C_IDX ||
+		port < 0 || port >= _dma_max_wr_)
+		return NULL;
+
+	return isp_keep_tbl[node - ISP_CAM_A_IDX][port];
+}
+
+static int isp_keep_import(const struct ISP_DEV_ION_NODE_STRUCT *n)
+{
+	struct isp_keep_buf *k = isp_keep_slots(n->devNode, n->dmaPort);
+	struct dma_buf *dbuf;
+	int i, slot = -1;
+
+	if (!k || n->memID <= 0)
+		return -EFAULT;
+
+	mutex_lock(&isp_keep_mtx);
+	for (i = 0; i < ISP_KEEP_BUF_MAX; i++) {
+		if (k[i].fd == n->memID) {
+			/* one allocation may back several buffers, as on 4.14 */
+			k[i].cnt++;
+			mutex_unlock(&isp_keep_mtx);
+			return 0;
+		}
+		if (!k[i].fd && slot < 0)
+			slot = i;
+	}
+	if (slot < 0) {
+		mutex_unlock(&isp_keep_mtx);
+		LOG_NOTICE("ion_import: dma(%d) no empty space in list(%d_%d)\n",
+			n->dmaPort, n->memID, ISP_KEEP_BUF_MAX);
+		return -EFAULT;
+	}
+	dbuf = dma_buf_get(n->memID);
+	if (IS_ERR(dbuf)) {
+		mutex_unlock(&isp_keep_mtx);
+		return -EFAULT;
+	}
+	k[slot].fd = n->memID;
+	k[slot].cnt = 1;
+	k[slot].dbuf = dbuf;
+	mutex_unlock(&isp_keep_mtx);
+
+	return 0;
+}
+
+static int isp_keep_free(const struct ISP_DEV_ION_NODE_STRUCT *n)
+{
+	struct isp_keep_buf *k = isp_keep_slots(n->devNode, n->dmaPort);
+	struct dma_buf *dbuf = NULL;
+	int i, ret = 0;
+
+	if (!k || n->memID <= 0)
+		return -EFAULT;
+
+	mutex_lock(&isp_keep_mtx);
+	for (i = 0; i < ISP_KEEP_BUF_MAX; i++)
+		if (k[i].fd == n->memID)
+			break;
+	if (i == ISP_KEEP_BUF_MAX) {
+		ret = -EFAULT;
+	} else if (--k[i].cnt <= 0) {
+		dbuf = k[i].dbuf;
+		k[i].fd = 0;
+		k[i].cnt = 0;
+		k[i].dbuf = NULL;
+	}
+	mutex_unlock(&isp_keep_mtx);
+
+	if (dbuf)
+		dma_buf_put(dbuf);
+
+	return ret;
+}
+
+static void isp_keep_free_module(unsigned int module)
+{
+	struct isp_keep_buf *k;
+	struct dma_buf *dbuf;
+	int p, i;
+
+	for (p = 0; p < _dma_max_wr_; p++) {
+		k = isp_keep_slots(module, p);
+		if (!k)
+			return;
+		for (i = 0; i < ISP_KEEP_BUF_MAX; i++) {
+			mutex_lock(&isp_keep_mtx);
+			dbuf = k[i].dbuf;
+			k[i].fd = 0;
+			k[i].cnt = 0;
+			k[i].dbuf = NULL;
+			mutex_unlock(&isp_keep_mtx);
+			if (dbuf)
+				dma_buf_put(dbuf);
+		}
+	}
+}
 
 /******************************************************************************
  *
@@ -5358,6 +5479,29 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 
 	} break;
 
+	case ISP_ION_IMPORT:
+	case ISP_ION_FREE: {
+		struct ISP_DEV_ION_NODE_STRUCT ion_node;
+
+		if (copy_from_user(&ion_node, (void *)Param, sizeof(ion_node))) {
+			Ret = -EFAULT;
+			break;
+		}
+		Ret = (Cmd == ISP_ION_IMPORT) ? isp_keep_import(&ion_node) :
+			isp_keep_free(&ion_node);
+		break;
+	}
+	case ISP_ION_FREE_BY_HWMODULE: {
+		unsigned int ion_module;
+
+		if (copy_from_user(&ion_module, (void *)Param, sizeof(ion_module)) ||
+			ion_module >= ISP_DEV_NODE_NUM) {
+			Ret = -EFAULT;
+			break;
+		}
+		isp_keep_free_module(ion_module);
+		break;
+	}
 	case ISP_CQ_SW_PATCH: {
 		static struct ISP_MULTI_RAW_CONFIG multiRAWConfig = {
 			0,
@@ -6254,6 +6398,9 @@ static int ISP_release(struct inode *pInode, struct file *pFile)
 		for (j = 0; j < clkcnt; j++)
 			ISP_EnableClock(i, MFALSE);
 	}
+	/* the last user goes: drop the kept buffers, as 4.14 did */
+	for (i = ISP_CAM_A_IDX; i <= ISP_CAM_C_IDX; i++)
+		isp_keep_free_module(i);
 	for (i = RUNTIME_ISP_CAMSV_START_IDX; i <= ISP_CAMSV_END_IDX; i++) {
 		int clkcnt = 0;
 		int j = 0;
@@ -11926,3 +12073,5 @@ module_exit(ISP_Exit);
 MODULE_DESCRIPTION("Camera ISP driver");
 MODULE_AUTHOR("SW7");
 MODULE_LICENSE("GPL");
+/* dma_buf_get/put of the 4.14 buffer keep table */
+MODULE_IMPORT_NS(DMA_BUF);
