@@ -31,7 +31,7 @@
 	} while (0)
 #else
 #define apusys_ce_aee_warn(module, reason)
-#define apusys_ce_exception_aee_warn(module, reason)
+#define apusys_ce_exception_aee_warn(module)
 #endif
 
 int is_apu_ce_excep_init(void);
