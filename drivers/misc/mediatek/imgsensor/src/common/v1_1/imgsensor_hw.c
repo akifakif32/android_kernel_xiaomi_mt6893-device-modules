@@ -84,7 +84,8 @@ char * const imgsensor_prj_names[] = {
 	"24979",
 	"24980",
 	"24981",
-	"25281"
+	"25281",
+	"agate"
 };
 enum IMGSENSOR_RETURN imgsensor_hw_init(struct IMGSENSOR_HW *phw)
 {
@@ -127,6 +128,8 @@ enum IMGSENSOR_RETURN imgsensor_hw_init(struct IMGSENSOR_HW *phw)
                     (strncmp(prj_name, imgsensor_prj_names[11], custlen) == 0) ||
                     (strncmp(prj_name, imgsensor_prj_names[12], custlen) == 0))) {
                         pcust_pwr_cfg = imgsensor_fiji_config;
+		} else if (custlen != 0 && strncmp(prj_name, imgsensor_prj_names[14], custlen) == 0) {
+			pcust_pwr_cfg = imgsensor_agate_config;
 		} else {
 			pcust_pwr_cfg = imgsensor_custom_config;
 		}
@@ -241,6 +244,8 @@ enum IMGSENSOR_RETURN imgsensor_hw_init(struct IMGSENSOR_HW *phw)
                     (strncmp(prj_name, imgsensor_prj_names[11], custlen) == 0) ||
                     (strncmp(prj_name, imgsensor_prj_names[12], custlen) == 0))) {
                         pcust_pwr_cfg = imgsensor_fiji_config;
+		} else if (custlen != 0 && strncmp(prj_name, imgsensor_prj_names[14], custlen) == 0) {
+			pcust_pwr_cfg = imgsensor_agate_config;
 		} else {
 			pcust_pwr_cfg = imgsensor_custom_config;
 		}
