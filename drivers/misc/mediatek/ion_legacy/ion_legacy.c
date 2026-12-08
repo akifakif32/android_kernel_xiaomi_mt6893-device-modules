@@ -92,6 +92,8 @@ static struct device *ionl_port_dev[IONL_NR_PORTS];
 static DEFINE_MUTEX(ionl_port_lock);
 static DECLARE_BITMAP(ionl_port_warned, IONL_NR_PORTS);
 static DECLARE_BITMAP(ionl_cmd_warned, 64);
+/* devices of the "mediatek,ion-legacy-iommu" nodes, by the ports they list */
+static struct device *ionl_pseudo_dev[IONL_NR_PORTS];
 
 static void ionl_warn_cmd(unsigned int group, unsigned int cmd)
 {
@@ -151,7 +153,9 @@ static struct device *ionl_get_port_dev(int module_id)
 	struct device *dev;
 
 	mutex_lock(&ionl_port_lock);
-	dev = ionl_port_dev[port];
+	dev = ionl_pseudo_dev[port];
+	if (!dev)
+		dev = ionl_port_dev[port];
 	if (!dev && ionl_port_np[port]) {
 		pdev = of_find_device_by_node(ionl_port_np[port]);
 		if (pdev) {
@@ -1012,6 +1016,62 @@ static struct miscdevice ionl_misc = {
 	.mode	= 0666,
 };
 
+/*
+ * Ports the 4.14 userspace asks IOVAs for that no 6.12 device lists in its
+ * iommus (camera raw input L13 MRAWI, CCU L22/L23): the IOMMU only enables a
+ * port once a device listing it attaches, and a device joins one IOMMU
+ * domain. The device tree adds a node per domain with those ports; bound
+ * here, it attaches them and serves their mappings, ahead of other owners.
+ */
+static int ionl_pseudo_probe(struct platform_device *pdev)
+{
+	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(&pdev->dev);
+	unsigned int i;
+	int ret;
+
+	if (!fwspec || !fwspec->num_ids) {
+		dev_err(&pdev->dev, "no IOMMU ports\n");
+		return -ENODEV;
+	}
+	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(34));
+	if (ret)
+		return ret;
+
+	mutex_lock(&ionl_port_lock);
+	for (i = 0; i < fwspec->num_ids; i++)
+		ionl_pseudo_dev[fwspec->ids[i] & IONL_PORT_MASK] = &pdev->dev;
+	mutex_unlock(&ionl_port_lock);
+	dev_info(&pdev->dev, "serving %u port(s) from %#x\n", fwspec->num_ids,
+		 fwspec->ids[0] & IONL_PORT_MASK);
+	return 0;
+}
+
+static void ionl_pseudo_remove(struct platform_device *pdev)
+{
+	int i;
+
+	mutex_lock(&ionl_port_lock);
+	for (i = 0; i < IONL_NR_PORTS; i++)
+		if (ionl_pseudo_dev[i] == &pdev->dev)
+			ionl_pseudo_dev[i] = NULL;
+	mutex_unlock(&ionl_port_lock);
+}
+
+static const struct of_device_id ionl_pseudo_of_match[] = {
+	{ .compatible = "mediatek,ion-legacy-iommu" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, ionl_pseudo_of_match);
+
+static struct platform_driver ionl_pseudo_driver = {
+	.probe	= ionl_pseudo_probe,
+	.remove	= ionl_pseudo_remove,
+	.driver	= {
+		.name		= "ion-legacy-iommu",
+		.of_match_table	= ionl_pseudo_of_match,
+	},
+};
+
 static int __init ionl_init(void)
 {
 	struct platform_device_info info = {
@@ -1040,17 +1100,26 @@ static int __init ionl_init(void)
 
 	ionl_scan_ports();
 
+	ret = platform_driver_register(&ionl_pseudo_driver);
+	if (ret)
+		goto err_ports;
 	ret = misc_register(&ionl_misc);
-	if (ret) {
-		ionl_put_ports();
-		platform_device_unregister(ionl_sync_pdev);
-	}
+	if (ret)
+		goto err_driver;
+	return 0;
+
+err_driver:
+	platform_driver_unregister(&ionl_pseudo_driver);
+err_ports:
+	ionl_put_ports();
+	platform_device_unregister(ionl_sync_pdev);
 	return ret;
 }
 
 static void __exit ionl_exit(void)
 {
 	misc_deregister(&ionl_misc);
+	platform_driver_unregister(&ionl_pseudo_driver);
 	ionl_put_ports();
 	platform_device_unregister(ionl_sync_pdev);
 }
