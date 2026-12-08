@@ -16,8 +16,11 @@
 #else
 
 #endif
+/*
+ * Shared with the 4.14 userspace (lib3a.ccudrv CCU_IOCTL_ALLOC_MEM/DEALLOC_MEM),
+ * which passes this layout as is: no leading checksum word.
+ */
 struct CcuMemInfo {
-	unsigned int chksum;
 	int shareFd;
 	char *va;
 	unsigned int align_mva;

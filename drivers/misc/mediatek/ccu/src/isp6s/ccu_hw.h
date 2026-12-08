@@ -10,7 +10,12 @@
 #include "ccu_drv.h"
 extern void cam_mtcmos_check(void);
 
-#define CCU_FW_VERIFY    1
+/*
+ * The CCU firmware of the stock 4.14 vendor (lib3a.ccu) is a plain ELF without
+ * the signature block this check expects at its end (the size field there reads
+ * 0), and the 4.14 driver did not verify it. Load it the 4.14 way.
+ */
+#define CCU_FW_VERIFY    0
 
 #define SPREG_00_MB_CCU2AP            CCU_INFO00
 #define SPREG_01_MB_AP2CCU            CCU_INFO01
