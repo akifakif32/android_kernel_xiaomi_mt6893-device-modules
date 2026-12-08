@@ -68,7 +68,7 @@ static int mdw_cmd_preprocess(struct mdw_cmd *c)
 	c->start_ts = sched_clock();
 	c->cmd_state = MDW_CMD_STATE_RUN;
 
-	ret = mdev->plat_funcs->preprocess_cmd(c);
+	ret = mdev->plat_funcs->preprocess_cmd ? mdev->plat_funcs->preprocess_cmd(c) : 0;
 	if (ret)
 		mdw_drv_err("cmd plat preprocess failed\n");
 
@@ -96,7 +96,7 @@ static int mdw_cmd_postprocess(struct mdw_cmd *c, int ipi_ret)
 	mdw_flw_debug("s(0x%llx)\n", c->mpriv->id);
 
 	/* post process such as copy exec info */
-	if (mdev->plat_funcs->postprocess_cmd(c))
+	if (mdev->plat_funcs->postprocess_cmd && mdev->plat_funcs->postprocess_cmd(c))
 		mdw_drv_err("cmd postprocess failed\n");
 
 	/* copy cmdbuf to user */
@@ -106,7 +106,8 @@ static int mdw_cmd_postprocess(struct mdw_cmd *c, int ipi_ret)
 	mdw_cmd_update_einfos(c);
 
 	/* check subcmds return value */
-	ret = mdev->plat_funcs->check_sc_rets(c, ipi_ret);
+	ret = mdev->plat_funcs->check_sc_rets ?
+		mdev->plat_funcs->check_sc_rets(c, ipi_ret) : ipi_ret;
 
 	c->cmd_state = MDW_CMD_STATE_POSTPROCESS_DONE;
 
@@ -119,7 +120,7 @@ static void mdw_cmd_late_postprocess(struct mdw_cmd *c)
 
 	mdw_flw_debug("s(0x%llx)\n", c->mpriv->id);
 
-	if (mdev->plat_funcs->late_postprocess_cmd(c))
+	if (mdev->plat_funcs->late_postprocess_cmd && mdev->plat_funcs->late_postprocess_cmd(c))
 		mdw_drv_err("cmd late postprocess failed\n");
 
 	/* reset cmd state */
@@ -518,7 +519,8 @@ static void mdw_cmd_release(struct kref *ref)
 			 (uint32_t)(c->inference_id >> 32),
 			 (uint32_t)(c->inference_id & 0xFFFFFFFF));
 	mdw_cmd_unvoke_map(c);
-	if (mpriv->mdev->plat_funcs->delete_cmd_priv(c))
+	if (mpriv->mdev->plat_funcs->delete_cmd_priv &&
+	    mpriv->mdev->plat_funcs->delete_cmd_priv(c))
 		mdw_drv_err("delete plat priv failed\n");
 	mdw_cmd_delete_infos(c->mpriv, c);
 	c->exec_infos->put(c->exec_infos);
@@ -579,7 +581,7 @@ static int mdw_cmd_sanity_check(struct mdw_cmd *c)
 	mdw_cmd_debug("num_subcmd(%u) c_execinfo_size(%lu) sc_execinfo_size(%lu)\n",
 		c->num_subcmds, sizeof(struct mdw_cmd_exec_info), sizeof(struct mdw_subcmd_exec_info));
 
-	ret = mdev->plat_funcs->cmd_sanity_check(c);
+	ret = mdev->plat_funcs->cmd_sanity_check ? mdev->plat_funcs->cmd_sanity_check(c) : 0;
 	mdw_trace_end();
 
 	return ret;
@@ -906,7 +908,8 @@ static struct mdw_cmd *mdw_cmd_create(struct mdw_fpriv *mpriv,
 	}
 
 	/* priv */
-	if (mpriv->mdev->plat_funcs->create_cmd_priv(c)) {
+	if (mpriv->mdev->plat_funcs->create_cmd_priv &&
+	    mpriv->mdev->plat_funcs->create_cmd_priv(c)) {
 		mdw_drv_err("create platform priv fail\n");
 		goto delete_infos;
 	}

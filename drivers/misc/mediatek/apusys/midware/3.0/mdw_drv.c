@@ -31,7 +31,8 @@ static void mdw_drv_priv_delete(struct kref *ref)
 
 	mutex_lock(&mpriv->mtx);
 	mdw_mem_release_session(mpriv);
-	mpriv->mdev->plat_funcs->delete_session(mpriv);
+	if (mpriv->mdev->plat_funcs->delete_session)
+		mpriv->mdev->plat_funcs->delete_session(mpriv);
 	mdw_dev_session_delete(mpriv);
 	mdw_mem_pool_destroy(&mpriv->cmd_buf_pool);
 	if (mpriv->mem_allocator) {
@@ -118,7 +119,8 @@ static int mdw_drv_open(struct inode *inode, struct file *filp)
 	}
 
 	mdw_dev_session_create(mpriv);
-	mpriv->mdev->plat_funcs->create_session(mpriv);
+	if (mpriv->mdev->plat_funcs->create_session)
+		mpriv->mdev->plat_funcs->create_session(mpriv);
 	mdw_flw_debug("mpriv(0x%llx)\n", mpriv->id);
 	mdw_trace_end();
 	goto out;

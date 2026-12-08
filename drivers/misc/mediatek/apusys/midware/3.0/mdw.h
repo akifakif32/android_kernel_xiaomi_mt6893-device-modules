@@ -459,6 +459,12 @@ struct mdw_plat_func {
 	int (*register_device)(struct apusys_device *adev);
 	int (*unregister_device)(struct apusys_device *adev);
 
+	/*
+	 * The hooks below are only set by the RISC-V platforms: the AP scheduled
+	 * platform (ap_plat_drv_v1, MT6885/MT6893) has no session or command
+	 * private data, and its run_cmd does the whole command, so callers
+	 * skip a hook that is NULL.
+	 */
 	int (*create_session)(struct mdw_fpriv *mpriv);
 	int (*delete_session)(struct mdw_fpriv *mpriv);
 	int (*create_cmd_priv)(struct mdw_cmd *c); // call after mdw_cmd create
