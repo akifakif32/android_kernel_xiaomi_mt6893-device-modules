@@ -13,10 +13,7 @@
 
 #ifndef __ION_DRV_H__
 #define __ION_DRV_H__
-#include <linux/version.h>
-#include <linux/seq_file.h>
-
-#include <ion.h>
+#include <linux/types.h>
 
 #define BACKTRACE_SIZE 10
 
@@ -250,51 +247,5 @@ struct ion_mm_data {
 		struct ion_mm_get_iova_param get_phys_param;
 	};
 };
-
-#ifdef __KERNEL__
-#define ION_LOG_TAG "ion_dbg"
-#define IONMSG(string, args...)        pr_debug("[ION]" string, ##args)
-#define IONDBG(string, args...)        pr_debug("[ION]" string, ##args)
-
-/* Exported global variables */
-extern struct ion_device *g_ion_device;
-
-/* Exported functions */
-long ion_kernel_ioctl(struct ion_client *client, unsigned int cmd,
-		      unsigned long arg);
-struct ion_handle *ion_drv_get_handle(struct ion_client *client,
-				      int user_handle,
-				      struct ion_handle *kernel_handle,
-				      int from_kernel);
-int ion_drv_put_kernel_handle(void *kernel_handle);
-
-/**
- * ion_mm_heap_total_memory() - get mm heap total buffer size.
- */
-size_t ion_mm_heap_total_memory(void);
-/**
- * ion_mm_heap_total_memory() - get mm heap buffer detail info.
- */
-void ion_mm_heap_memory_detail(void);
-int ion_drv_create_FB_heap(ion_phys_addr_t fb_base, size_t fb_size);
-
-typedef int (ion_mm_buf_destroy_callback_t)(struct ion_buffer *buffer,
-					    unsigned int phy_addr);
-int ion_mm_heap_register_buf_destroy_cb(struct ion_buffer *buffer,
-					ion_mm_buf_destroy_callback_t *fn);
-struct ion_heap *ion_mm_heap_create(struct ion_platform_heap *unused);
-void ion_mm_heap_destroy(struct ion_heap *heap);
-
-struct ion_heap *ion_fb_heap_create(struct ion_platform_heap *heap_data);
-void ion_fb_heap_destroy(struct ion_heap *heap);
-
-int ion_device_destroy_heaps(struct ion_device *dev);
-
-struct ion_heap *ion_sec_heap_create(struct ion_platform_heap *unused);
-void ion_sec_heap_destroy(struct ion_heap *heap);
-void ion_sec_heap_dump_info(void);
-void ion_dmabuf_init(void);
-void ion_dmabuf_dbg_show(struct seq_file *s);
-#endif
 
 #endif

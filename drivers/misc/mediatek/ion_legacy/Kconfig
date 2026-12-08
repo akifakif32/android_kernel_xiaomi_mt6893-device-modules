@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0
+config MTK_ION_LEGACY_ABI
+	tristate "MediaTek 4.14 ION ioctl ABI on DMA-BUF heaps"
+	depends on DMABUF_HEAPS
+	help
+	  Provides /dev/ion with the legacy handle based ION ioctls and
+	  MediaTek's ION_IOC_CUSTOM commands of the 4.14 kernels, implemented
+	  on DMA-BUF heaps, for vendor userspace built for 4.14 that still
+	  uses libion_mtk (camera HAL, MDP framework, codecs).

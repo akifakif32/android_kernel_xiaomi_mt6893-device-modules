@@ -12,6 +12,7 @@
  */
 #ifndef _MTK_LINUX_ION_H
 #define _MTK_LINUX_ION_H
+#include <linux/bits.h>
 enum mtk_ion_heap_type {
 	ION_HEAP_TYPE_MULTIMEDIA = 10,
 	ION_HEAP_TYPE_FB = 11,

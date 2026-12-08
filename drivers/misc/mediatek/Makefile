@@ -123,6 +123,10 @@ obj-$(CONFIG_MTK_GATE_IC) += gate_ic/
 # /dev/drm_wv for the Widevine L1 client of the TEE (TLCMdw opens it; without
 # it Widevine falls back to L3). Commented out in the import, like geniezone/.
 obj-$(CONFIG_MTK_WIDEVINE_DRM) += widevine_drm/
+
+# /dev/ion with the 4.14 ION ABI on DMA-BUF heaps, for the vendor userspace
+# built for 4.14 (libion_mtk: camera HAL, MDP framework, codecs).
+obj-$(CONFIG_MTK_ION_LEGACY_ABI) += ion_legacy/
 obj-$(CONFIG_MTK_PGBOOST) += pgboost/
 obj-$(CONFIG_MTK_ZRAM) += mtk_zram/
 obj-$(CONFIG_MTK_MBRAINK)      += mbraink/
