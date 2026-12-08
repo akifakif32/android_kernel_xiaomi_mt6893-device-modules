@@ -5995,6 +5995,37 @@ static long ISP_ioctl_compat(struct file *filp, unsigned int cmd,
 
 #endif
 
+/*
+ * The 4.14 camera userspace (stock vendor) predates ISP_POWER_CTRL: the 4.14
+ * driver powered every CAM and CAMSV block on each open of /dev/camera-isp
+ * (ISP_EnableClock(MTRUE) in ISP_open) and dropped them all at the last close.
+ * Without the clocks the TG registers do not latch (TG_VF_CON reads back 0)
+ * and no ISP interrupt fires, so pass1 never returns a frame. Do on each open
+ * what ISP_POWER_CTRL does per module; ISP_release already drops every count
+ * when the last user closes.
+ */
+static void ISP_LegacyPowerOn(void)
+{
+	unsigned int i;
+
+	for (i = ISP_CAM_A_IDX; i <= ISP_CAMSV_END_IDX; i++) {
+		if (i >= ISP_CAMSV_START_IDX && i < RUNTIME_ISP_CAMSV_START_IDX)
+			continue;
+		if (IS_2RAW_PLATFORM(g_platform_id) && i == ISP_CAM_C_IDX)
+			continue;
+
+		ISP_EnableClock(i, MTRUE);
+
+		spin_lock(&(IspInfo.SpinLockClock));
+		if (G_u4EnableClockCount[i] == 1) {
+			spin_unlock(&(IspInfo.SpinLockClock));
+			ISP_ConfigDMAControl(i);
+		} else {
+			spin_unlock(&(IspInfo.SpinLockClock));
+		}
+	}
+}
+
 /*******************************************************************************
  *
  ******************************************************************************/
@@ -6124,6 +6155,8 @@ EXIT:
 			kfree(IspInfo.BufInfo.Read.pData);
 			IspInfo.BufInfo.Read.pData = NULL;
 		}
+	} else {
+		ISP_LegacyPowerOn();
 	}
 
 	spin_lock(&(IspInfo.SpinLockIspRef));
