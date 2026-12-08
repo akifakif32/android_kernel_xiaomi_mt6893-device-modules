@@ -302,6 +302,31 @@ void mdw_mem_get_vlm(unsigned int *start, unsigned int *size)
 	//mdw_drv_info("reviser vlm_addr(0x%x) vlm_size(0x%x)\n", vlm_addr, vlm_size);
 }
 
+/*
+ * Kernel address of an IOVA inside an imported or mapped buffer, and the
+ * bytes left in that buffer from there: what a 6.12 driver takes as a
+ * command buffer when the 4.14 payload refers to the buffer by IOVA.
+ */
+int mdw_mem_query_region(uint32_t iova, uint64_t *kva, uint32_t *left)
+{
+	struct mdw_mem *m = NULL;
+	int ret = -ENOENT;
+
+	mutex_lock(&m_mgr.mtx);
+	list_for_each_entry(m, &m_mgr.list, m_item) {
+		if (!m->kmem.kva || iova < m->kmem.iova ||
+			(uint64_t)iova >= (uint64_t)m->kmem.iova + m->kmem.iova_size)
+			continue;
+		*kva = m->kmem.kva + (iova - m->kmem.iova);
+		*left = m->kmem.iova + m->kmem.iova_size - iova;
+		ret = 0;
+		break;
+	}
+	mutex_unlock(&m_mgr.mtx);
+
+	return ret;
+}
+
 int mdw_mem_init(void)
 {
 	memset(&m_mgr, 0, sizeof(m_mgr));
@@ -310,7 +335,7 @@ int mdw_mem_init(void)
 	mutex_init(&m_mgr.mtx_idr);
 	INIT_LIST_HEAD(&m_mgr.list);
 
-	m_mgr.dops = mdw_mem_ion_init();
+	m_mgr.dops = mdw_mem_dmabuf_init();
 	if (IS_ERR_OR_NULL(m_mgr.dops))
 		return -ENODEV;
 
@@ -323,65 +348,77 @@ void mdw_mem_exit(void)
 		m_mgr.dops->destroy();
 }
 
-uint64_t apusys_mem_query_kva(uint32_t iova)
+/*
+ * Lookups the 6.12 APU drivers do on buffers the midware imported or
+ * mapped (prototypes in apusys_device.h). IOVAs are the 32-bit addresses
+ * the 4.14 interface hands to userspace.
+ */
+uint64_t apusys_mem_query_kva(uint64_t iova)
 {
-	struct mdw_mem *m = NULL;
-	struct list_head *tmp = NULL, *list_ptr = NULL;
 	uint64_t kva = 0;
+	uint32_t left = 0;
 
-	mdw_mem_debug("query kva from iova(0x%x)\n", iova);
-
-	mutex_lock(&m_mgr.mtx);
-	list_for_each_safe(list_ptr, tmp, &m_mgr.list) {
-		m = list_entry(list_ptr, struct mdw_mem, m_item);
-		mdw_mem_debug("m(0x%llx/0x%x)(0x%x/0x%x)\n",
-			m->kmem.kva, m->kmem.size,
-			m->kmem.iova, m->kmem.iova_size);
-		if (iova >= m->kmem.iova &&
-			(uint64_t)iova < (uint64_t)m->kmem.iova +
-			(uint64_t)m->kmem.iova_size &&
-			m->kmem.kva) {
-			kva = m->kmem.kva + (uint64_t)(iova - m->kmem.iova);
-			mdw_mem_debug("query kva (0x%x->0x%llx)\n", iova, kva);
-		}
-	}
-	mutex_unlock(&m_mgr.mtx);
+	if (iova > U32_MAX || mdw_mem_query_region((uint32_t)iova, &kva, &left))
+		return 0;
 
 	return kva;
 }
 
-uint32_t apusys_mem_query_iova(uint64_t kva)
+static struct mdw_mem *mdw_mem_find_kva(uint64_t kva)
 {
 	struct mdw_mem *m = NULL;
-	struct list_head *tmp = NULL, *list_ptr = NULL;
-	uint32_t iova = 0;
 
-	mdw_mem_debug("query iova from kva(0x%llx)\n", kva);
+	list_for_each_entry(m, &m_mgr.list, m_item) {
+		if (m->kmem.kva && kva >= m->kmem.kva &&
+			kva < m->kmem.kva + m->kmem.size)
+			return m;
+	}
+
+	return NULL;
+}
+
+/*
+ * The 4.14 version tested m->kva >= kva && m->kva + size < kva, which is
+ * never true; nothing used it there, the 6.12 MDLA and EDMA drivers do.
+ */
+uint64_t apusys_mem_query_iova(uint64_t kva)
+{
+	struct mdw_mem *m;
+	uint64_t iova = 0;
 
 	mutex_lock(&m_mgr.mtx);
-	list_for_each_safe(list_ptr, tmp, &m_mgr.list) {
-		m = list_entry(list_ptr, struct mdw_mem, m_item);
-		mdw_mem_debug("m(0x%llx/0x%x)(0x%x/0x%x)\n",
-			m->kmem.kva, m->kmem.size,
-			m->kmem.iova, m->kmem.iova_size);
-		if (m->kmem.kva >= kva &&
-			m->kmem.kva + m->kmem.size < kva &&
-			m->kmem.iova) {
-			iova = m->kmem.iova + (uint32_t)(kva - m->kmem.kva);
-			mdw_mem_debug("query iova (0x%llx->0x%x)\n", kva, iova);
-		}
-	}
+	m = mdw_mem_find_kva(kva);
+	if (m && m->kmem.iova)
+		iova = m->kmem.iova + (uint32_t)(kva - m->kmem.kva);
 	mutex_unlock(&m_mgr.mtx);
 
 	return iova;
 }
 
-int apusys_mem_flush(struct apusys_kmem *km)
+/* as midware 3.0: maintain the whole buffer the address is in */
+static int mdw_mem_sync_kva(void *kva, bool flush)
 {
-	return mdw_mem_flush(km);
+	struct mdw_mem *m;
+	int ret = -ENOMEM;
+
+	mutex_lock(&m_mgr.mtx);
+	m = mdw_mem_find_kva((uint64_t)kva);
+	if (m)
+		ret = flush ? mdw_mem_flush(&m->kmem) : mdw_mem_invalidate(&m->kmem);
+	mutex_unlock(&m_mgr.mtx);
+
+	if (ret)
+		mdw_drv_err("no buffer at kva 0x%llx\n", (uint64_t)kva);
+
+	return ret;
 }
 
-int apusys_mem_invalidate(struct apusys_kmem *km)
+int apusys_mem_flush_kva(void *kva, uint32_t size)
 {
-	return mdw_mem_invalidate(km);
+	return mdw_mem_sync_kva(kva, true);
+}
+
+int apusys_mem_invalidate_kva(void *kva, uint32_t size)
+{
+	return mdw_mem_sync_kva(kva, false);
 }

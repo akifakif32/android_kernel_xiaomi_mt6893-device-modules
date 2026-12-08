@@ -358,12 +358,12 @@ int mdw_dbg_init(void)
 		mdw_dbg_root, NULL, &mdw_dbg_fops_test);
 
 	/* create log level */
-	mdw_dbg_log = debugfs_create_u32("klog", 0644,
+	debugfs_create_u32("klog", 0644,
 		mdw_dbg_root, &g_mdw_klog);
 
 	/* create trace enable */
 	cfg_apusys_trace = 0;
-	mdw_dbg_trace = debugfs_create_u8("trace_en", 0644,
+	debugfs_create_u8("trace_en", 0644,
 		mdw_dbg_root, &cfg_apusys_trace);
 
 

@@ -16,6 +16,7 @@
 #include <linux/delay.h>
 #include <linux/list.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/list_sort.h>
 #ifdef CONFIG_PM_SLEEP
 #include <linux/device.h>
@@ -56,8 +57,8 @@ static struct mdw_usr_mem_aee u_mem_aee;
 #define LINEBAR \
 	"|--------------------------------------------------------"\
 	"---------------------------------------------------------|\n"
-static int mdw_usr_pid_cmp(void *priv, struct list_head *a,
-					struct list_head *b)
+static int mdw_usr_pid_cmp(void *priv, const struct list_head *a,
+					const struct list_head *b)
 {
 	struct mdw_usr *ua = NULL;
 	struct mdw_usr *ub = NULL;
@@ -76,8 +77,8 @@ static int mdw_usr_pid_cmp(void *priv, struct list_head *a,
 
 }
 
-static int mdw_usr_mem_size_cmp(void *priv, struct list_head *a,
-					struct list_head *b)
+static int mdw_usr_mem_size_cmp(void *priv, const struct list_head *a,
+					const struct list_head *b)
 {
 	struct mdw_usr *ua = NULL;
 	struct mdw_usr *ub = NULL;

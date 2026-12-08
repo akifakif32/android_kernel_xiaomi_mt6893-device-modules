@@ -15,8 +15,11 @@
 #include <linux/errno.h>
 #include <linux/list.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 
 #include "apusys_device.h"
+#include "interface/mdla_cmd_data_v1_x.h"
+#include "edma_driver.h"
 #include "mdw_cmn.h"
 #include "mdw_cmd.h"
 #include "apu_cmd.h"
@@ -434,7 +437,7 @@ static struct mdw_apu_cmd *mdw_cmd_create_cmd(int fd,
 
 	/* init mutex*/
 	mutex_init(&c->mtx);
-	getnstimeofday(&c->ts_create);
+	ktime_get_real_ts64(&c->ts_create);
 
 	ktime_get_ts64(&c->start_ts);
 
@@ -470,7 +473,7 @@ static int mdw_cmd_delete_cmd(struct mdw_apu_cmd *c)
 	}
 	mdw_drv_debug("cmd(0x%llx/0x%llx) destroy\n", c->hdr->uid, c->kid);
 
-	getnstimeofday(&c->ts_delete);
+	ktime_get_real_ts64(&c->ts_delete);
 
 	ktime_get_ts64(&c->end_ts);
 	mdw_cmd_hdr_update_time(c);
@@ -553,7 +556,7 @@ static void mdw_cmd_delete_sc(struct mdw_apu_sc *sc)
 
 	mdw_queue_task_end(sc);
 
-	getnstimeofday(&sc->ts_delete);
+	ktime_get_real_ts64(&sc->ts_delete);
 	mdw_cmd_show_sc_perf(sc);
 
 	mutex_lock(&sc->mtx);
@@ -620,7 +623,7 @@ static struct mdw_apu_sc *mdw_cmd_create_sc(struct mdw_apu_cmd *c)
 
 	mdw_queue_task_start(sc);
 
-	getnstimeofday(&sc->ts_create);
+	ktime_get_real_ts64(&sc->ts_create);
 
 	mdw_drv_debug("sc(0x%llx-#%d) create\n", c->kid, sc->idx);
 	mdw_cmd_show_sc(sc);
@@ -866,6 +869,69 @@ static void mdw_cmd_sc_clr_hnd(struct mdw_apu_sc *sc, void *hnd)
 	h->m_kva = 0;
 }
 
+/*
+ * 4.14 drivers took the duplicated codebuf info (kva/size) and found the
+ * buffers it refers to by IOVA through the midware. The 6.12 drivers take
+ * the subcommand as command buffers, with the same payload structures, and
+ * find IOVAs by kernel address (apusys_mem_query_iova()):
+ *   MDLA: [0] struct mdla_run_cmd_sync, [1] the code buffer at its mva
+ *   VPU:  [0] struct vpu_request
+ *   EDMA: [0] struct edma_ext, [1] the buffer at its reg_addr
+ * The other entries stay zero (the MDLA PMU dump wants all five).
+ */
+static int mdw_cmd_sc_set_dev_hnd(struct mdw_apu_sc *sc, struct apusys_cmd_hnd *h)
+{
+	struct apusys_cmd_handle *d = &h->dev_hnd;
+	uint64_t kva = 0;
+	uint32_t iova = 0, left = 0;
+	uint32_t num = 1;
+
+	memset(d, 0, sizeof(*d));
+	memset(h->cbs, 0, sizeof(h->cbs));
+	h->cbs[0].kva = (void *)h->kva;
+	h->cbs[0].size = h->size;
+
+	switch (sc->type) {
+	case APUSYS_DEVICE_MDLA:
+	case APUSYS_DEVICE_MDLA_RT:
+		if (h->size < sizeof(struct mdla_run_cmd))
+			return -EINVAL;
+		iova = ((struct mdla_run_cmd *)h->kva)->mva;
+		num = 2;
+		break;
+	case APUSYS_DEVICE_EDMA:
+		if (h->size < sizeof(struct edma_ext))
+			return -EINVAL;
+		iova = ((struct edma_ext *)h->kva)->reg_addr;
+		num = 2;
+		break;
+	default:
+		break;
+	}
+
+	if (num > 1) {
+		if (mdw_mem_query_region(iova, &kva, &left)) {
+			mdw_drv_err("sc(0x%llx-#%d) no buffer at iova 0x%x\n",
+				sc->parent->kid, sc->idx, iova);
+			return -EINVAL;
+		}
+		h->cbs[1].kva = (void *)kva;
+		h->cbs[1].size = left;
+	}
+
+	d->cmdbufs = h->cbs;
+	d->num_cmdbufs = num;
+	d->kid = h->cmd_id;
+	d->subcmd_idx = h->subcmd_idx;
+	d->boost = h->boost_val;
+	d->multicore_total = h->multicore_total;
+	d->cluster_size = h->cluster_size;
+	d->context_callback = h->context_callback;
+	d->vlm_ctx = h->ctx_id;
+
+	return 0;
+}
+
 static int mdw_cmd_sc_set_hnd(struct mdw_apu_sc *sc, int d_idx, void *hnd)
 {
 	struct apusys_cmd_hnd *h = (struct apusys_cmd_hnd *)hnd;
@@ -939,6 +1005,13 @@ static int mdw_cmd_sc_set_hnd(struct mdw_apu_sc *sc, int d_idx, void *hnd)
 		goto out;
 	}
 	memcpy((void *)h->kva, (void *)h->m_kva, sc->size);
+	ret = mdw_cmd_sc_set_dev_hnd(sc, h);
+	if (ret) {
+		kfree((void *)h->kva);
+		h->kva = 0;
+		h->m_kva = 0;
+		goto out;
+	}
 	mdw_cmd_debug("cmd(0x%llx-#%d) duplicate (0x%llx/%u)\n",
 		c->kid, sc->idx, h->kva, sc->size);
 

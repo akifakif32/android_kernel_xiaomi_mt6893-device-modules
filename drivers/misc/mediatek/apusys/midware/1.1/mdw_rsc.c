@@ -15,6 +15,7 @@
 #include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/delay.h>
 #include <linux/bitmap.h>
 #include <linux/bitops.h>
@@ -238,7 +239,7 @@ uint64_t mdw_rsc_get_avl_bmp(void)
 
 	bitmap_and(bmp, rsc_mgr.cmd_avl_bmp,
 		rsc_mgr.dev_avl_bmp, APUSYS_DEVICE_MAX);
-	bitmap_to_u32array((uint32_t *)&b, 2, bmp, APUSYS_DEVICE_MAX);
+	bitmap_to_arr32((u32 *)&b, bmp, APUSYS_DEVICE_MAX);
 	mdw_flw_debug("bmp(0x%llx)\n", b);
 
 	return b;
@@ -272,9 +273,9 @@ void mdw_rsc_update_avl_bmp(int type)
 	else
 		bitmap_clear(rsc_mgr.cmd_avl_bmp, type, 1);
 
-	bitmap_to_u32array((uint32_t *)&cb, 2,
+	bitmap_to_arr32((u32 *)&cb,
 		rsc_mgr.cmd_avl_bmp, APUSYS_DEVICE_MAX);
-	bitmap_to_u32array((uint32_t *)&db, 2,
+	bitmap_to_arr32((u32 *)&db,
 		rsc_mgr.dev_avl_bmp, APUSYS_DEVICE_MAX);
 
 	mdw_flw_debug("bmp: dev(0x%llx) cmd(0x%llx)\n", db, cb);
@@ -429,20 +430,15 @@ static int mdw_rsc_pwr_off(struct mdw_dev_info *d)
 	return d->dev->send_cmd(APUSYS_CMD_POWERDOWN, &h, d->dev);
 }
 
+/*
+ * The 6.12 APU drivers define no firmware handle and take no firmware
+ * command from the midware (they load their own); 4.14 userspace was not
+ * seen loading firmware through APUSYS_IOCTL_FW_LOAD either.
+ */
 static int mdw_rsc_fw(struct mdw_dev_info *d, uint32_t magic, const char *name,
 	uint64_t kva, uint32_t iova, uint32_t size, int op)
 {
-	struct apusys_firmware_hnd h;
-
-	memset(&h, 0, sizeof(h));
-	h.magic = magic;
-	h.kva = kva;
-	h.iova = iova;
-	h.size = size;
-	h.op = op;
-	strncpy(h.name, name, sizeof(h.name)-1);
-
-	return d->dev->send_cmd(APUSYS_CMD_FIRMWARE, &h, d->dev);
+	return -EOPNOTSUPP;
 }
 
 static int mdw_rsc_ucmd(struct mdw_dev_info *d,
@@ -1128,7 +1124,6 @@ void mdw_rsc_set_thd_group(void)
 {
 	struct file *fd;
 	char buf[16];
-	mm_segment_t oldfs;
 	struct mdw_dev_info *d = NULL;
 	int type = 0, idx = 0;
 
@@ -1137,9 +1132,7 @@ void mdw_rsc_set_thd_group(void)
 
 	mdw_sched_set_thd_group();
 
-	oldfs = get_fs();
-	set_fs(get_ds());
-
+	/* 6.12 has no set_fs(); kernel_write() takes a kernel buffer */
 	fd = filp_open(APUSYS_THD_TASK_FILE_PATH, O_WRONLY, 0);
 	if (IS_ERR(fd)) {
 		mdw_drv_debug("don't support low latency group\n");
@@ -1156,8 +1149,7 @@ void mdw_rsc_set_thd_group(void)
 			if (snprintf(buf, sizeof(buf)-1, "%d", d->thd->pid) < 0)
 				goto fail_set_name;
 
-			vfs_write(fd, (__force const char __user *)buf,
-				sizeof(buf), &fd->f_pos);
+			kernel_write(fd, buf, sizeof(buf), &fd->f_pos);
 			mdw_drv_debug("dev(%s%d) set thd(%d/%s)\n",
 				d->name, d->idx, d->thd->pid, buf);
 		}
@@ -1166,7 +1158,6 @@ fail_set_name:
 	mutex_unlock(&rsc_mgr.mtx);
 	filp_close(fd, NULL);
 out:
-	set_fs(oldfs);
 	atomic_inc(&sthd_group);
 }
 

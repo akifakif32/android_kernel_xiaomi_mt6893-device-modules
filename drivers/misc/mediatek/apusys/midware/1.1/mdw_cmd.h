@@ -19,6 +19,51 @@
 #include "apu_cmd.h"
 #include "mdw_usr.h"
 #include "apusys_device.h"
+#include "mdw_mem.h"
+
+/*
+ * The command handle of the 4.14 midware. The 6.12 APU drivers take a
+ * struct apusys_cmd_handle instead, with the subcommand as an array of
+ * command buffers; mdw_cmd_sc_set_hnd() builds it next to the 4.14 fields
+ * and the scheduler sends that one to the device.
+ */
+#define MDW_HND_CMDBUF_MAX 5
+struct apusys_cmd_hnd {
+	/* cmd info */
+	uint64_t kva;
+	uint32_t iova;
+	uint32_t size;
+
+	struct apusys_kmem *cmdbuf;
+
+	uint64_t cmd_id;
+	uint32_t subcmd_idx;
+	uint8_t priority;
+
+	uint32_t ip_time;
+	int boost_val;
+	int cluster_size;
+
+	/* mdw priv*/
+	uint64_t m_kva;
+
+	/* multicore info */
+	uint32_t multicore_total;
+	uint32_t multicore_idx;
+
+	/* mdla specific */
+	uint64_t pmu_kva;
+	uint64_t cmd_entry;
+	uint32_t cmd_size;
+
+	/* For preemption */
+	int (*context_callback)(int a, int b, uint8_t c);
+	int ctx_id;
+
+	/* what the 6.12 driver gets */
+	struct apusys_cmd_handle dev_hnd;
+	struct apusys_cmdbuf cbs[MDW_HND_CMDBUF_MAX];
+};
 
 #define MDW_CMD_SC_MAX 64
 #define MDW_CMD_PRIO_MAX 32
@@ -64,8 +109,8 @@ struct mdw_apu_cmd {
 	struct completion cmplt;
 
 	/* perf info */
-	struct timespec ts_create;
-	struct timespec ts_delete;
+	struct timespec64 ts_create;
+	struct timespec64 ts_delete;
 };
 
 struct mdw_apu_sc {
@@ -113,12 +158,12 @@ struct mdw_apu_sc {
 	int cluster_size; // cluster size of preemption
 
 	/* perf info */
-	struct timespec ts_create;
-	struct timespec ts_enque;
-	struct timespec ts_deque;
-	struct timespec ts_start;
-	struct timespec ts_end;
-	struct timespec ts_delete;
+	struct timespec64 ts_create;
+	struct timespec64 ts_enque;
+	struct timespec64 ts_deque;
+	struct timespec64 ts_start;
+	struct timespec64 ts_end;
+	struct timespec64 ts_delete;
 };
 
 struct mdw_cmd_parser {

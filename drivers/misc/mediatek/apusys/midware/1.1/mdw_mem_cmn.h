@@ -30,5 +30,7 @@ struct mdw_mem_ops {
 
 /* ion allocator */
 struct mdw_mem_ops *mdw_mem_ion_init(void);
+/* 6.12: dma-buf + apu_sysmem (mdw_mem_dmabuf.c) */
+struct mdw_mem_ops *mdw_mem_dmabuf_init(void);
 
 #endif

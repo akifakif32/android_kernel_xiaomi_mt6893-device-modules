@@ -17,6 +17,27 @@
 #include "apusys_drv.h"
 #include "apusys_device.h"
 
+/*
+ * The memory object of the 4.14 midware, dropped from apusys_device.h on
+ * 6.12 where the APU drivers no longer take it.
+ */
+struct apusys_kmem {
+	unsigned long long uva;
+	unsigned long long kva;
+	unsigned int iova;
+	unsigned int size;
+	unsigned int iova_size;
+
+	unsigned int align;
+	unsigned int cache;
+
+	int mem_type;
+	int fd;
+	unsigned long long khandle;
+	int uidr;
+	int property;
+};
+
 enum {
 	APUSYS_MEM_PROP_NONE,
 	APUSYS_MEM_PROP_ALLOC,
@@ -43,6 +64,7 @@ int mdw_mem_map_iova(struct apusys_kmem *km);
 int mdw_mem_map_kva(struct apusys_kmem *km);
 int mdw_mem_unmap_iova(struct apusys_kmem *km);
 int mdw_mem_unmap_kva(struct apusys_kmem *km);
+int mdw_mem_query_region(uint32_t iova, uint64_t *kva, uint32_t *left);
 int mdw_mem_init(void);
 void mdw_mem_exit(void);
 

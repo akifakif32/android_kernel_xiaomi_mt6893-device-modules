@@ -13,11 +13,13 @@
 
 #include <linux/module.h>  /* Needed by all modules */
 #include <linux/miscdevice.h>
+#include <linux/compat.h>
 #include <linux/platform_device.h>
 #include <linux/uaccess.h>
 #include <linux/slab.h>
 
 #include "apusys_power.h"
+#include "apusys_core.h"
 
 #include "apusys_drv.h"
 #include "mdw_dbg.h"
@@ -111,7 +113,7 @@ out:
 	return ret;
 }
 
-static int mdw_remove(struct platform_device *pdev)
+static void mdw_remove(struct platform_device *pdev)
 {
 	mdw_drv_info("+\n");
 
@@ -126,7 +128,6 @@ static int mdw_remove(struct platform_device *pdev)
 
 	mdw_drv_info("-\n");
 
-	return 0;
 }
 
 static int mdw_suspend(struct platform_device *pdev, pm_message_t mesg)
@@ -509,7 +510,8 @@ static struct platform_device mdw_dev = {
 		},
 };
 
-static int __init mdw_init(void)
+/* started by the apusys core (include/apusys_core.h), which is the module */
+int mdw_init(struct apusys_core_info *info)
 {
 	if (!apusys_power_check()) {
 		mdw_drv_err("apusys disable\n");
@@ -530,14 +532,9 @@ static int __init mdw_init(void)
 	return 0;
 }
 
-static void __exit mdw_exit(void)
+void mdw_exit(void)
 {
 	platform_driver_unregister(&mdw_drv);
 	platform_device_unregister(&mdw_dev);
 }
 
-module_init(mdw_init);
-module_exit(mdw_exit);
-MODULE_DESCRIPTION("MTK APUSys Middleware Driver");
-MODULE_AUTHOR("SPT1");
-MODULE_LICENSE("GPL");

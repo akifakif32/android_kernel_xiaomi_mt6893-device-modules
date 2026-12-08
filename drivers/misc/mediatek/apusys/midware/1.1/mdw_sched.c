@@ -279,9 +279,11 @@ int mdw_sched_dev_routine(void *arg)
 
 		/* execute */
 		mdw_sched_trace(sc, d, &h, ret, 0);
-		getnstimeofday(&sc->ts_start);
-		ret = d->dev->send_cmd(APUSYS_CMD_EXECUTE, &h, d->dev);
-		getnstimeofday(&sc->ts_end);
+		ktime_get_real_ts64(&sc->ts_start);
+		ret = d->dev->send_cmd(APUSYS_CMD_EXECUTE, &h.dev_hnd, d->dev);
+		h.ip_time = h.dev_hnd.ip_time;
+		h.boost_val = h.dev_hnd.boost;
+		ktime_get_real_ts64(&sc->ts_end);
 		sc->driver_time = mdw_cmn_get_time_diff(&sc->ts_start,
 			&sc->ts_end);
 		mdw_sched_trace(sc, d, &h, ret, 1);
@@ -325,7 +327,7 @@ static int mdw_sched_get_type(uint64_t bmp)
 	unsigned long tmp[BITS_TO_LONGS(APUSYS_DEVICE_MAX)];
 
 	memset(&tmp, 0, sizeof(tmp));
-	bitmap_from_u32array(tmp, APUSYS_DEVICE_MAX, (const uint32_t *)&bmp, 2);
+	bitmap_from_arr32(tmp, (const u32 *)&bmp, APUSYS_DEVICE_MAX);
 
 	return find_last_bit((unsigned long *)&tmp, APUSYS_DEVICE_MAX);
 }
@@ -538,29 +540,25 @@ void mdw_sched_set_thd_group(void)
 {
 	struct file *fd;
 	char buf[8];
-	mm_segment_t oldfs;
+	loff_t pos = 0;
 
-	oldfs = get_fs();
-	set_fs(get_ds());
-
+	/* 6.12 has no set_fs(); kernel_write() takes a kernel buffer */
 	fd = filp_open(APUSYS_THD_TASK_FILE_PATH, O_WRONLY, 0);
 	if (IS_ERR(fd)) {
 		mdw_drv_debug("don't support low latency group\n");
-		goto out;
+		return;
 	}
 
 	memset(buf, 0, sizeof(buf));
 	if (snprintf(buf, sizeof(buf)-1, "%d", ms_mgr.task->pid) < 0)
 		goto fail_set_name;
-	vfs_write(fd, (__force const char __user *)buf,
-		sizeof(buf), &fd->f_pos);
+
+	kernel_write(fd, buf, sizeof(buf), &pos);
 	mdw_drv_debug("setup worker(%d/%s) to group\n",
 		ms_mgr.task->pid, buf);
 
 fail_set_name:
 	filp_close(fd, NULL);
-out:
-	set_fs(oldfs);
 }
 
 int mdw_sched_init(void)
