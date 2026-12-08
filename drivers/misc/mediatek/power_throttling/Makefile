@@ -20,4 +20,6 @@ obj-$(CONFIG_MTK_BATTERY_PERCENT_THROTTLING) += mtk_bp_thl.o
 # Only in BUILD.bazel before: the MTK core_ctl needs register_pt_isolate_cb from it
 obj-$(CONFIG_MTK_CPU_POWER_THROTTLING) += mtk_cpu_power_throttling.o
 obj-$(CONFIG_MTK_MD_POWER_THROTTLING) += mtk_md_power_throttling.o
+# no Kbuild line after the bazel move; apu_top registers its callbacks here
+obj-$(CONFIG_MTK_APU_POWER_THROTTLING) += mtk_apu_power_throttling.o
 
