@@ -13,6 +13,15 @@
 #define MAX_EEPROM_SIZE_16K 0x4000
 
 struct stCAM_CAL_LIST_STRUCT g_camCalList[] = {
+	/*
+	 * Xiaomi 11T (agate): the list 4.14 built for it (cam_cal/src/mt6885);
+	 * DEFAULT_MAX_EEPROM_SIZE_16K there is MAX_EEPROM_SIZE_16K here.
+	 */
+	{AGATES5KHM2_SENSOR_ID, 0xA2, Common_read_region, MAX_EEPROM_SIZE_16K},
+	{OV64B40SUNNY_SENSOR_ID, 0xA2, Common_read_region, MAX_EEPROM_SIZE_16K},
+	{OV16A1QOFILM_SENSOR_ID, 0xA2, Common_read_region, MAX_EEPROM_SIZE_16K},
+	{GC02M1SUNNY_SENSOR_ID, 0xA4, Common_read_region, MAX_EEPROM_SIZE_16K},
+	{IMX355SUNNY_SENSOR_ID, 0xA0, Common_read_region, MAX_EEPROM_SIZE_16K},
 	/*Below is commom sensor */
 	{HI1339_SENSOR_ID, 0xB0, Common_read_region},
 	{OV13B10LZ_SENSOR_ID, 0xB0, Common_read_region},
