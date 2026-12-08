@@ -183,6 +183,18 @@ static int mtk_jpeg_querycap(struct file *file, void *priv,
 	return 0;
 }
 
+/*
+ * The 4.14 MTK uapi (include/uapi/linux/v4l2-controls.h there) had two
+ * private JPEG controls, which the stock camera HAL (JpgEncv4l2) still sets
+ * before encoding: EXIF mode, and the room left at the start of the output
+ * for the EXIF header the HAL writes. 6.12 has V4L2_CID_JPEG_ACTIVE_MARKER
+ * and the plane data_offset instead. Without them the HAL's VIDIOC_S_CTRL
+ * failed, the encoder put SOI and the headers at offset 0 and the HAL's
+ * EXIF overwrote them: photos without JPEG headers.
+ */
+#define V4L2_CID_JPEG_ENABLE_EXIF_414	(V4L2_CID_JPEG_CLASS_BASE + 5)
+#define V4L2_CID_JPEG_DST_OFFSET_414	(V4L2_CID_JPEG_CLASS_BASE + 6)
+
 static int vidioc_jpeg_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct mtk_jpeg_ctx *ctx = ctrl_to_ctx(ctrl);
@@ -197,6 +209,12 @@ static int vidioc_jpeg_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_JPEG_ACTIVE_MARKER:
 		ctx->enable_exif = ctrl->val & V4L2_JPEG_ACTIVE_MARKER_APP1;
 		break;
+	case V4L2_CID_JPEG_ENABLE_EXIF_414:
+		ctx->enable_exif = ctrl->val;
+		break;
+	case V4L2_CID_JPEG_DST_OFFSET_414:
+		ctx->dst_offset_ctrl = ctrl->val;
+		break;
 	}
 
 	return 0;
@@ -206,12 +224,35 @@ static const struct v4l2_ctrl_ops mtk_jpeg_enc_ctrl_ops = {
 	.s_ctrl = vidioc_jpeg_enc_s_ctrl,
 };
 
+/* the two 4.14 controls, with their 4.14 ranges */
+static const struct v4l2_ctrl_config mtk_jpeg_enc_exif_414 = {
+	.ops = &mtk_jpeg_enc_ctrl_ops,
+	.id = V4L2_CID_JPEG_ENABLE_EXIF_414,
+	.name = "Enable EXIF",
+	.type = V4L2_CTRL_TYPE_INTEGER,
+	.min = 0,
+	.max = 1,
+	.step = 1,
+	.def = 0,
+};
+
+static const struct v4l2_ctrl_config mtk_jpeg_enc_dst_offset_414 = {
+	.ops = &mtk_jpeg_enc_ctrl_ops,
+	.id = V4L2_CID_JPEG_DST_OFFSET_414,
+	.name = "Destination Offset",
+	.type = V4L2_CTRL_TYPE_INTEGER,
+	.min = 0,
+	.max = 0x0FFFFFF0,
+	.step = 1,
+	.def = 0,
+};
+
 static int mtk_jpeg_enc_ctrls_setup(struct mtk_jpeg_ctx *ctx)
 {
 	const struct v4l2_ctrl_ops *ops = &mtk_jpeg_enc_ctrl_ops;
 	struct v4l2_ctrl_handler *handler = &ctx->ctrl_hdl;
 
-	v4l2_ctrl_handler_init(handler, 3);
+	v4l2_ctrl_handler_init(handler, 5);
 
 	v4l2_ctrl_new_std(handler, ops, V4L2_CID_JPEG_RESTART_INTERVAL, 0, 100,
 			  1, 0);
@@ -219,6 +260,8 @@ static int mtk_jpeg_enc_ctrls_setup(struct mtk_jpeg_ctx *ctx)
 			  100, 1, 90);
 	v4l2_ctrl_new_std(handler, ops, V4L2_CID_JPEG_ACTIVE_MARKER, 0,
 			  V4L2_JPEG_ACTIVE_MARKER_APP1, 0, 0);
+	v4l2_ctrl_new_custom(handler, &mtk_jpeg_enc_exif_414, NULL);
+	v4l2_ctrl_new_custom(handler, &mtk_jpeg_enc_dst_offset_414, NULL);
 
 	if (handler->error) {
 		v4l2_ctrl_handler_free(&ctx->ctrl_hdl);
@@ -1009,7 +1052,9 @@ static int mtk_jpeg_qbuf(struct file *file, void *priv, struct v4l2_buffer *buf)
 	}
 
 	if (buf->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
-		ctx->dst_offset = buf->m.planes[0].data_offset;
+		/* a 4.14 client gives the offset by control, data_offset 0 */
+		ctx->dst_offset = buf->m.planes[0].data_offset ?
+			buf->m.planes[0].data_offset : ctx->dst_offset_ctrl;
 	}
 
 end:

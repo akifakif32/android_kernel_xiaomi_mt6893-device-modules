@@ -239,6 +239,7 @@ struct mtk_jpeg_ctx {
 	u8 restart_interval;
 	struct v4l2_ctrl_handler ctrl_hdl;
 	u32 dst_offset;
+	u32 dst_offset_ctrl;	/* V4L2_CID_JPEG_DST_OFFSET_414 */
 	bool early_eos;
 	u64 time_start; // jiffies_to_nsecs
 	u64 time_end;
