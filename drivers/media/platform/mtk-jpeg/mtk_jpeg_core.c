@@ -2405,8 +2405,8 @@ static void mtk_jpeg_remove(struct platform_device *pdev)
 	struct mtk_jpeg_dev *jpeg = platform_get_drvdata(pdev);
 	if (jpeg->is_ccf_one_step == false)
 		pm_runtime_disable(&pdev->dev);
+	/* vdev->release (video_device_release) frees vdev once unregistered */
 	video_unregister_device(jpeg->vdev);
-	video_device_release(jpeg->vdev);
 	v4l2_m2m_release(jpeg->m2m_dev);
 	v4l2_device_unregister(&jpeg->v4l2_dev);
 	mtk_jpeg_clk_release(jpeg);
