@@ -156,6 +156,14 @@ int adsp_mem_device_probe(struct platform_device *pdev)
 	adsp_reserve_mem.phys_addr = (phys_addr_t)rmem->base;
 	adsp_reserve_mem.size = (size_t)rmem->size;
 
+	/*
+	 * Open it to the DSP before the cores start, where the ADSP driver of this tree does it.
+	 * 4.14 did it from a late initcall, after the core boot, but the EMI MPU driver of 6.12
+	 * gives all DRAM to the AP from its probe (region 31): the first writes of the cores, the
+	 * logger table, were refused until the late init and the logger never synced.
+	 */
+	adsp_set_emimpu_shared_region();
+
 	return 0;
 }
 

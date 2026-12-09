@@ -500,7 +500,7 @@ static int __init adsp_late_init(void)
 	if (!is_adsp_load())
 		return -ENXIO;
 
-	adsp_set_emimpu_shared_region();
+	/* the EMI MPU region of the shared memory is set at its probe, before the core boot */
 	pr_info("[ADSP] late_init done\n");
 
 	return 0;
@@ -508,7 +508,7 @@ static int __init adsp_late_init(void)
 
 /*
  * 4.14 ran these from three initcall levels of the built-in driver: the platform drivers and
- * IPIs (subsys), the core boot (device) and the EMI MPU region (late). As a module they run
+ * IPIs (subsys), the core boot (device) and the late init (late). As a module they run
  * in that order. Both adsp_init() and adsp_module_init() return a positive value on success
  * (the drivers being up, the jiffies left of the last boot wait). Whatever fails, the driver
  * stays loaded without the DSP, as the built-in one did: its devices are registered by then
