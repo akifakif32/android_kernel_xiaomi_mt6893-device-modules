@@ -83,6 +83,7 @@ int get_adsp_semaphore(unsigned int flags)
 
 	return ret;
 }
+EXPORT_SYMBOL(get_adsp_semaphore);
 
 /*
  * release a hardware semaphore
@@ -115,3 +116,4 @@ int release_adsp_semaphore(unsigned int flags)
 
 	return ret;
 }
+EXPORT_SYMBOL(release_adsp_semaphore);

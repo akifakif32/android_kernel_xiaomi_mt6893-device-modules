@@ -248,6 +248,7 @@ int adsp_irq_registration(u32 core_id, u32 irq_id, void *handler, void *data)
 			  &pdata->irq[irq_id]);
 	return ret;
 }
+EXPORT_SYMBOL(adsp_irq_registration);
 
 void adsp_register_notify(struct notifier_block *nb)
 {

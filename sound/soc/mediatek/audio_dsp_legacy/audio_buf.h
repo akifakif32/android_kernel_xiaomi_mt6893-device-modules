@@ -234,10 +234,11 @@ int set_audiobuffer_attribute(struct audio_hw_buffer *audio_buf,
 			      struct snd_pcm_hw_params *params,
 			      int direction);
 
-void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, void __user *buf,
+struct iov_iter;
+void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, struct iov_iter *buf,
 				unsigned int count);
 
-void ringbuf_copyto_user_linear(void __user *buf, struct RingBuf *RingBuf1,
+void ringbuf_copyto_user_linear(struct iov_iter *buf, struct RingBuf *RingBuf1,
 			  unsigned int count);
 #endif
 

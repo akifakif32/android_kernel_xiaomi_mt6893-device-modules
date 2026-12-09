@@ -11,7 +11,7 @@
 #include <sound/pcm.h>
 
 /* adsp or scp*/
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_helper.h>
 #else
 #include <scp_helper.h>
@@ -24,7 +24,7 @@
 #include "mtk-dsp-common.h"
 #include "audio_ipi_platform.h"
 
-#include <mtk_spm_resource_req.h>
+/* 4.14 mtk_spm_resource_req.h: its only use (spm_resource_req) was disabled already */
 
 #ifdef CONFIG_MTK_ACAO_SUPPORT
 #include "mtk_mcdi_governor_hint.h"
@@ -43,7 +43,7 @@ static struct snd_dma_buffer dma_audio_buffer[AUDIO_DSP_SHARE_MEM_NUM];
 static int get_dsp_dram_sement_by_id(struct audio_dsp_dram *buffer, int id);
 static int checkdspbuffer(struct audio_dsp_dram *buffer);
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 static int get_dsp_dram_sement_by_id(struct audio_dsp_dram *buffer, int id)
 {
 	int ret = 0;
@@ -209,10 +209,15 @@ int mtk_adsp_genpool_free_sharemem_ring(struct mtk_base_dsp_mem *dsp_mem,
 	return 0;
 }
 
+/*
+ * The sound card of this tree calls these with its own signatures: the memif id is the CPU DAI
+ * of the runtime, which the 4.14 AFE passed as id, and the size to free is the runtime buffer.
+ */
 int mtk_adsp_allocate_mem(struct snd_pcm_substream *substream,
-			  unsigned int size,
-			  int id)
+			  unsigned int size)
 {
+	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	int id = snd_soc_rtd_to_cpu(rtd, 0)->id;
 	int ret = 0;
 
 	if (mtk_adsp_dai_id_support_share_mem(id)) {
@@ -231,11 +236,12 @@ int mtk_adsp_allocate_mem(struct snd_pcm_substream *substream,
 		ret =  snd_pcm_lib_malloc_pages(substream, size);
 	return ret;
 }
+EXPORT_SYMBOL(mtk_adsp_allocate_mem);
 
-int mtk_adsp_free_mem(struct snd_pcm_substream *substream,
-		      unsigned int size,
-		      int id)
+int mtk_adsp_free_mem(struct snd_pcm_substream *substream)
 {
+	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	int id = snd_soc_rtd_to_cpu(rtd, 0)->id;
 	int ret = 0;
 
 	if (mtk_adsp_dai_id_support_share_mem(id)) {
@@ -247,6 +253,21 @@ int mtk_adsp_free_mem(struct snd_pcm_substream *substream,
 		ret = snd_pcm_lib_free_pages(substream);
 	return ret;
 }
+EXPORT_SYMBOL(mtk_adsp_free_mem);
+
+/*
+ * The sound card of this tree asks whether a buffer came from the DSP share pool before it
+ * frees it (the 4.14 AFE checked use_adsp_share_mem); same test as its own audio DSP driver.
+ */
+bool is_adsp_genpool_addr_valid(struct snd_pcm_substream *substream)
+{
+	struct gen_pool *pool = mtk_get_adsp_dram_gen_pool(AUDIO_DSP_AFE_SHARE_MEM_ID);
+
+	return !pool ? false
+		     : gen_pool_has_addr(pool, (unsigned long)substream->runtime->dma_area,
+					 substream->runtime->dma_bytes);
+}
+EXPORT_SYMBOL(is_adsp_genpool_addr_valid);
 
 int mtk_adsp_genpool_allocate_memory(unsigned char **vaddr,
 				    dma_addr_t *paddr,

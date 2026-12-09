@@ -14,7 +14,9 @@ struct mtk_base_afe;
 struct mtk_base_dsp;
 struct ipi_msg_t;
 
-extern const struct snd_soc_platform_driver mtk_dsp_pcm_platform;
+/* the DSP PCM component; 6.12 name, looked up in a runtime by it */
+#define AFE_DSP_NAME "AUDIO_DSP_PCM"
+extern const struct snd_soc_component_driver mtk_dsp_pcm_platform;
 extern unsigned int SmartpaSwdspProcessEnable;
 
 #endif

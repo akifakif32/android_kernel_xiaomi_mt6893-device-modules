@@ -19,7 +19,7 @@
 #include <mtk-base-dsp.h>
 #include <mtk-dsp-common.h>
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_helper.h>
 #else
 #include <scp_helper.h>
@@ -36,6 +36,7 @@ int audio_set_dsp_afe(struct mtk_base_afe *afe)
 	local_dsp_afe = afe;
 	return 0;
 }
+EXPORT_SYMBOL(audio_set_dsp_afe);
 
 struct mtk_base_afe *get_afe_base(void)
 {
@@ -242,6 +243,7 @@ int get_dsp_task_attr(int dsp_id, int task_attr)
 {
 	return get_task_attr(dsp_id, task_attr);
 }
+EXPORT_SYMBOL(get_dsp_task_attr);
 
 int get_dsp_task_id_from_str(const char *task_name)
 {
@@ -273,6 +275,7 @@ int get_dsp_task_id_from_str(const char *task_name)
 
 	return ret;
 }
+EXPORT_SYMBOL(get_dsp_task_id_from_str);
 
 static int set_aud_buf_attr(struct audio_hw_buffer *audio_hwbuf,
 			    struct snd_pcm_substream *substream,
@@ -452,6 +455,7 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 	}
 	return ret;
 }
+EXPORT_SYMBOL(afe_pcm_ipi_to_dsp);
 
 void mtk_dsp_pcm_ipi_recv(struct ipi_msg_t *ipi_msg)
 {
@@ -472,7 +476,7 @@ void mtk_dsp_pcm_ipi_recv(struct ipi_msg_t *ipi_msg)
 }
 
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 int mtk_dsp_register_feature(int id)
 {
 	return adsp_register_feature(id);
@@ -488,7 +492,7 @@ int mtk_dsp_register_feature(int id)
 #endif
 
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 int mtk_dsp_deregister_feature(int id)
 {
 	return adsp_deregister_feature(id);
@@ -503,7 +507,7 @@ int mtk_dsp_deregister_feature(int id)
 }
 #endif
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 static int mtk_audio_dsp_event_receive(
 	struct notifier_block *this,
 	unsigned long event,
@@ -530,7 +534,7 @@ static struct notifier_block mtk_audio_dsp_notifier = {
 
 int mtk_audio_register_notify(void)
 {
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	adsp_register_notify(&mtk_audio_dsp_notifier);
 #endif
 	return 0;

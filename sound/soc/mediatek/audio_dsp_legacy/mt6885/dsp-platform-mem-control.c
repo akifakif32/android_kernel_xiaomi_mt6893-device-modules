@@ -11,7 +11,7 @@
 #include <sound/pcm.h>
 
 /* adsp or scp*/
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_helper.h>
 #else
 #include <scp_helper.h>

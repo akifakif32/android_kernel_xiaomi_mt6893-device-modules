@@ -414,6 +414,7 @@ int audio_send_ipi_msg(
 
 	return send_message(handler, p_ipi_msg);
 }
+EXPORT_SYMBOL(audio_send_ipi_msg);
 
 
 int audio_send_ipi_filled_msg(struct ipi_msg_t *p_ipi_msg)
@@ -496,6 +497,7 @@ int audio_send_ipi_buf_to_dsp(
 		       0,
 		       data_buffer);
 }
+EXPORT_SYMBOL(audio_send_ipi_buf_to_dsp);
 
 
 int audio_recv_ipi_buf_from_dsp(
@@ -595,6 +597,7 @@ RECV_BUF_EXIT:
 
 	return ret;
 }
+EXPORT_SYMBOL(audio_recv_ipi_buf_from_dsp);
 
 
 

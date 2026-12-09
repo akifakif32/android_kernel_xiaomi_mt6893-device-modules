@@ -11,15 +11,13 @@
 #include "mtk-dsp-mem-control.h"
 #include "mtk-dsp-common.h"
 #include "audio_buf.h"
+#include <linux/uio.h>
 #include <linux/kprobes.h>
 #include <asm/traps.h>
 
-#define AUD_LOG_W(format, args...) snd_printk(format, ##args)
-#ifdef CONFIG_SND_VERBOSE_PRINTK
-#define AUD_LOG_D(format, args...) snd_printk(format, ##args)
-#else
-#define AUD_LOG_D(format, args...)
-#endif
+/* 6.12 has no snd_printk */
+#define AUD_LOG_W(format, args...) pr_warn(format, ##args)
+#define AUD_LOG_D(format, args...) pr_debug(format, ##args)
 
 #endif
 
@@ -31,7 +29,7 @@
 #include <dvfs.h>
 #endif
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_ipi.h>
 #include <audio_ipi_dma.h>
 #else
@@ -562,10 +560,15 @@ int set_audiobuffer_attribute(struct audio_hw_buffer *audio_hwbuf,
 	return ret;
 }
 
-void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, void __user *buf,
+/*
+ * 6.12 hands the PCM copy an iov_iter instead of a user pointer; each copy advances it, so the
+ * wrapped second part continues where the first one ended (4.14 added the offset to the pointer).
+ */
+void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, struct iov_iter *buf,
 				unsigned int count)
 {
-	int spaceIHave, ret;
+	int spaceIHave;
+	size_t ret;
 	char *end = RingBuf1->pBufBase + RingBuf1->bufLen;
 	/* count buffer data I have */
 	spaceIHave = RingBuf_getFreeSpace(RingBuf1);
@@ -581,29 +584,28 @@ void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, void __user *buf,
 		int w2e = end - RingBuf1->pWrite;
 
 		if (count <= w2e) {
-			ret = copy_from_user(RingBuf1->pWrite, buf, count);
-			if (ret)
-				AUD_LOG_D("%s copy_from_user fail line %d\n",
+			ret = copy_from_iter(RingBuf1->pWrite, count, buf);
+			if (ret != count)
+				AUD_LOG_D("%s copy_from_iter fail line %d\n",
 					  __func__, __LINE__);
 			RingBuf1->pWrite += count;
 			if (RingBuf1->pWrite >= end)
 				RingBuf1->pWrite -= RingBuf1->bufLen;
 		} else {
-			ret = copy_from_user(RingBuf1->pWrite, buf, w2e);
-			if (ret)
-				AUD_LOG_D("%s copy_from_user fail line %d\n",
+			ret = copy_from_iter(RingBuf1->pWrite, w2e, buf);
+			if (ret != w2e)
+				AUD_LOG_D("%s copy_from_iter fail line %d\n",
 					  __func__, __LINE__);
-			ret = copy_from_user(RingBuf1->pBufBase, buf + w2e,
-					     count - w2e);
-			if (ret)
-				AUD_LOG_D("%s copy_from_user fail line %d\n",
+			ret = copy_from_iter(RingBuf1->pBufBase, count - w2e, buf);
+			if (ret != count - w2e)
+				AUD_LOG_D("%s copy_from_iter fail line %d\n",
 					  __func__, __LINE__);
 			RingBuf1->pWrite = RingBuf1->pBufBase + count - w2e;
 		}
 	} else {
-		ret = copy_from_user(RingBuf1->pWrite, buf, count);
-		if (ret)
-			AUD_LOG_D("%s copy_from_user fail line %d\n",
+		ret = copy_from_iter(RingBuf1->pWrite, count, buf);
+		if (ret != count)
+			AUD_LOG_D("%s copy_from_iter fail line %d\n",
 				  __func__, __LINE__);
 		RingBuf1->pWrite += count;
 		if (RingBuf1->pWrite >= RingBuf1->pBufEnd)
@@ -613,10 +615,10 @@ void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, void __user *buf,
 }
 
 
-void ringbuf_copyto_user_linear(void __user *buf, struct RingBuf *RingBuf1,
+void ringbuf_copyto_user_linear(struct iov_iter *buf, struct RingBuf *RingBuf1,
 			  unsigned int count)
 {
-	int ret = 0;
+	size_t ret = 0;
 
 	if (count == 0)
 		return;
@@ -628,9 +630,9 @@ void ringbuf_copyto_user_linear(void __user *buf, struct RingBuf *RingBuf1,
 	}
 
 	if (RingBuf1->pRead <= RingBuf1->pWrite) {
-		ret = copy_to_user(buf, RingBuf1->pRead, count);
-		if (ret)
-			AUD_LOG_D("%s copy_to_user fail line %d\n",
+		ret = copy_to_iter(RingBuf1->pRead, count, buf);
+		if (ret != count)
+			AUD_LOG_D("%s copy_to_iter fail line %d\n",
 				  __func__, __LINE__);
 		RingBuf1->pRead += count;
 		if (RingBuf1->pRead >= RingBuf1->pBufEnd)
@@ -639,23 +641,21 @@ void ringbuf_copyto_user_linear(void __user *buf, struct RingBuf *RingBuf1,
 		unsigned int r2e = RingBuf1->pBufEnd - RingBuf1->pRead;
 
 		if (count <= r2e) {
-			ret = copy_to_user(buf, RingBuf1->pRead, count);
-			if (ret)
-				AUD_LOG_D("%s copy_to_user fail line %d\n",
+			ret = copy_to_iter(RingBuf1->pRead, count, buf);
+			if (ret != count)
+				AUD_LOG_D("%s copy_to_iter fail line %d\n",
 					  __func__, __LINE__);
 			RingBuf1->pRead += count;
 			if (RingBuf1->pRead >= RingBuf1->pBufEnd)
 				RingBuf1->pRead -= RingBuf1->bufLen;
 		} else {
-			ret = copy_to_user(buf, RingBuf1->pRead, r2e);
-			if (ret)
-				AUD_LOG_D("%s copy_to_user fail line %d\n",
+			ret = copy_to_iter(RingBuf1->pRead, r2e, buf);
+			if (ret != r2e)
+				AUD_LOG_D("%s copy_to_iter fail line %d\n",
 					  __func__, __LINE__);
-			ret = copy_to_user(buf + r2e,
-					   RingBuf1->pBufBase,
-					   count - r2e);
-			if (ret)
-				AUD_LOG_D("%s copy_to_user fail line %d\n",
+			ret = copy_to_iter(RingBuf1->pBufBase, count - r2e, buf);
+			if (ret != count - r2e)
+				AUD_LOG_D("%s copy_to_iter fail line %d\n",
 					  __func__, __LINE__);
 			RingBuf1->pRead = RingBuf1->pBufBase + count - r2e;
 		}

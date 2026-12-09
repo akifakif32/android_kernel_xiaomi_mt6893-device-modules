@@ -15,7 +15,7 @@
 #ifndef AUDIO_DSP_COMMON_H
 #define AUDIO_DSP_COMMON_H
 
-#if defined(CONFIG_SND_SOC_MTK_AUDIO_DSP)
+#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP)
 
 #include <linux/delay.h>
 #include <linux/kernel.h>
@@ -48,7 +48,8 @@ do { \
 #endif
 
 /* wake lock relate*/
-#define aud_wake_lock_init(ws, name) wakeup_source_init(ws, name)
+/* 6.12: wakeup sources are registered, not initialised in place */
+#define aud_wake_lock_init(ws, name) ((ws) = wakeup_source_register(NULL, name))
 #define aud_wake_lock_destroy(ws) wakeup_source_trash(ws)
 #define aud_wake_lock(ws) __pm_stay_awake(ws)
 #define aud_wake_unlock(ws) __pm_relax(ws)
@@ -94,11 +95,9 @@ int set_dsp_base(struct mtk_base_dsp *pdsp);
 void *get_dsp_base(void);
 
 int mtk_adsp_allocate_mem(struct snd_pcm_substream *substream,
-			  unsigned int size,
-			  int id);
-int mtk_adsp_free_mem(struct snd_pcm_substream *substream,
-		      unsigned int size,
-		      int id);
+			  unsigned int size);
+int mtk_adsp_free_mem(struct snd_pcm_substream *substream);
+bool is_adsp_genpool_addr_valid(struct snd_pcm_substream *substream);
 
 int mtk_adsp_genpool_allocate_memory(unsigned char **vaddr,
 				     dma_addr_t *paddr,

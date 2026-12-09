@@ -94,6 +94,7 @@ bool is_audio_task_dsp_ready(const uint8_t task)
 {
 	return is_audio_dsp_ready(audio_get_dsp_id(task));
 }
+EXPORT_SYMBOL(is_audio_task_dsp_ready);
 
 
 uint32_t audio_get_dsp_id(const uint8_t task)
@@ -141,6 +142,7 @@ uint32_t audio_get_dsp_id(const uint8_t task)
 
 	return dsp_id;
 }
+EXPORT_SYMBOL(audio_get_dsp_id);
 
 
 uint32_t audio_get_ipi_id(const uint8_t task)

@@ -9,8 +9,8 @@
 #include <linux/pm_runtime.h>
 #include <sound/soc.h>
 
-#include "../audio_dsp/mtk-dsp-platform-driver.h"
-#include "../audio_dsp/mtk-base-dsp.h"
+#include "mtk-dsp-platform-driver.h"
+#include "mtk-base-dsp.h"
 
 #include "mtk-dsp-common.h"
 #include "mtk-dsp-mem-control.h"
@@ -46,20 +46,20 @@ static const struct snd_pcm_hardware audio_dsp_hardware = {
 };
 
 static char *dsp_task_dsp_name[AUDIO_TASK_DAI_NUM] = {
-	[AUDIO_TASK_VOIP_ID]        = "mtk_dsp_voip",
-	[AUDIO_TASK_PRIMARY_ID]     = "mtk_dsp_primary",
-	[AUDIO_TASK_OFFLOAD_ID]     = "mtk_dsp_offload",
-	[AUDIO_TASK_DEEPBUFFER_ID]  = "mtk_dsp_deep",
-	[AUDIO_TASK_PLAYBACK_ID]    = "mtk_dsp_playback",
-	[AUDIO_TASK_MUSIC_ID]       = "mtk_dsp_music",
-	[AUDIO_TASK_CAPTURE_UL1_ID] = "mtk_dsp_capture1",
-	[AUDIO_TASK_A2DP_ID]        = "mtk_dsp_a2dp",
-	[AUDIO_TASK_DATAPROVIDER_ID] = "mtk_dsp_dataprovider",
-	[AUDIO_TASK_CALL_FINAL_ID]  = "mtk_dsp_call_final",
-	[AUDIO_TASK_FAST_ID]        = "mtk_dsp_fast",
-	[AUDIO_TASK_KTV_ID]         = "mtk_dsp_ktv",
-	[AUDIO_TASK_CAPTURE_RAW_ID] = "mtk_dsp_capture_raw",
-	[AUDIO_TASK_FM_ADSP_ID]     = "mtk_dsp_fm",
+	[AUDIO_TASK_VOIP_ID]        = "mtk-dsp-voip",
+	[AUDIO_TASK_PRIMARY_ID]     = "mtk-dsp-primary",
+	[AUDIO_TASK_OFFLOAD_ID]     = "mtk-dsp-offload",
+	[AUDIO_TASK_DEEPBUFFER_ID]  = "mtk-dsp-deep",
+	[AUDIO_TASK_PLAYBACK_ID]    = "mtk-dsp-playback",
+	[AUDIO_TASK_MUSIC_ID]       = "mtk-dsp-music",
+	[AUDIO_TASK_CAPTURE_UL1_ID] = "mtk-dsp-capture1",
+	[AUDIO_TASK_A2DP_ID]        = "mtk-dsp-a2dp",
+	[AUDIO_TASK_DATAPROVIDER_ID] = "mtk-dsp-dataprovider",
+	[AUDIO_TASK_CALL_FINAL_ID]  = "mtk-dsp-call-final",
+	[AUDIO_TASK_FAST_ID]        = "mtk-dsp-fast",
+	[AUDIO_TASK_KTV_ID]         = "mtk-dsp-ktv",
+	[AUDIO_TASK_CAPTURE_RAW_ID] = "mtk-dsp-capture-raw",
+	[AUDIO_TASK_FM_ADSP_ID]     = "mtk-dsp-fm",
 };
 
 static int dsp_runtime_suspend(struct device *dev)
@@ -111,13 +111,13 @@ static int dsp_pcm_taskattr_init(struct platform_device *pdev)
 
 		/* get dsp version */
 		ret = of_property_read_u32(pdev->dev.of_node,
-					   "mtk_dsp_ver",
+					   "mtk-dsp-ver",
 					   &dsp->dsp_ver);
 		if (ret != 0)
 			pr_info("%s mtk_dsp_ver error\n", __func__);
 
 		ret = of_property_read_u32(pdev->dev.of_node,
-			"swdsp_smartpa_process_enable",
+			"swdsp-smartpa-process-enable",
 			&(task_attr.spk_protect_in_dsp));
 		if (ret)
 			task_attr.spk_protect_in_dsp = 0;
@@ -161,15 +161,15 @@ static int dsp_pcm_dev_probe(struct platform_device *pdev)
 			pdev->dev.of_node->name, pdev->dev.of_node->full_name);
 	}
 
-	ret = snd_soc_register_platform(&pdev->dev, &mtk_dsp_pcm_platform);
+	/* 6.12: one component with the PCM ops and the DSP DAIs (4.14: a platform + a component) */
+	ret = devm_snd_soc_register_component(&pdev->dev,
+					      &mtk_dsp_pcm_platform,
+					      dsp->dai_drivers,
+					      dsp->num_dai_drivers);
 	if (ret) {
 		dev_warn(&pdev->dev, "err_platform\n");
 		goto err_platform;
 	}
-	ret = devm_snd_soc_register_component(&pdev->dev,
-					      dsp->component_driver,
-					      dsp->dai_drivers,
-					      dsp->num_dai_drivers);
 
 	set_ipi_recv_private((void *)dsp);
 	set_dsp_base((void *)dsp);
@@ -206,18 +206,16 @@ static int dsp_pcm_dev_probe(struct platform_device *pdev)
 
 err_platform:
 	pr_err("%s\n", __func__);
-	snd_soc_unregister_platform(&pdev->dev);
 
 	return ret;
 }
 
-static int dsp_pcm_dev_remove(struct platform_device *pdev)
+static void dsp_pcm_dev_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static const struct of_device_id dsp_pcm_dt_match[] = {
-	{ .compatible = "mediatek,snd_audio_dsp", },
+	{ .compatible = "mediatek,snd-audio-dsp", }, /* 6.12 binding */
 	{},
 };
 MODULE_DEVICE_TABLE(of, dsp_pcm_dt_match);

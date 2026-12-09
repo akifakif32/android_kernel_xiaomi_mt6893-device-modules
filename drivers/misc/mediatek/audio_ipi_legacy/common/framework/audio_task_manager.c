@@ -200,6 +200,7 @@ int audio_task_register_callback(
 
 	return 0;
 }
+EXPORT_SYMBOL(audio_task_register_callback);
 
 
 
