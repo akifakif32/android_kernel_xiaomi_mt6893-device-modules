@@ -326,7 +326,14 @@ static int __used parse_md_limit_table(struct device *dev)
 			ret = md_limit_default_setting(dev, i);
 			if (ret)
 				return ret;
-
+			/*
+			 * No level table in the DT: the default setting has filled
+			 * max_lv and reduce_tx, one reduction for every level, as
+			 * the 4.14 driver did (MT6893 gives only lbat_md_reduce_tx
+			 * and oc_md_reduce_tx). Going on would take num, which the
+			 * failed read did not set, as the level count.
+			 */
+			continue;
 		} else if (num <= 0 || num > pt_info_p->max_lv) {
 			pt_info_p->max_lv = 0;
 			continue;
