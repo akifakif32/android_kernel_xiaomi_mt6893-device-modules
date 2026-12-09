@@ -11,6 +11,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/workqueue.h>
 #include <media/v4l2-flash-led-class.h>
 
 #include <linux/mfd/mt6360-private.h>
@@ -935,6 +936,82 @@ static int mt6360_release(void)
 	return 0;
 }
 
+/*
+ * The MediaTek camera HAL of this board drives the flash through
+ * /dev/flashlight with a duty level, a timeout and on/off, as the 4.14
+ * flashlights-mt6360.c did (built with SINGLE_FLASH_DUAL_LED: both LEDs take
+ * the same level and switch together). This driver only knew on/off and the
+ * scenario; the HAL got no duty levels and never fired the flash for a
+ * capture. Keep that interface on top of the torch and strobe below: levels
+ * under MT6360_FL_LEVEL_TORCH light the LEDs as a torch, the others strobe
+ * them, and a delayed work ends the light after the requested timeout as the
+ * 4.14 timers did.
+ */
+#define MT6360_FL_LEVEL_NUM	35
+#define MT6360_FL_LEVEL_TORCH	12
+#define MT6360_FL_HW_TIMEOUT	400 /* ms */
+
+/* mA per level, as reported to the HAL in 4.14 */
+static const int mt6360_fl_current[MT6360_FL_LEVEL_NUM] = {
+	  25,  50,  75, 100, 125, 150, 175, 200, 225, 250,
+	 275, 300, 325, 350, 375, 400, 425, 450, 475, 500,
+	 525, 550, 575, 600, 625, 650, 675, 700, 725, 750,
+	 800, 850, 900, 950, 1000
+};
+
+static DEFINE_MUTEX(mt6360_fl_mutex);
+static int mt6360_fl_level;
+static unsigned int mt6360_fl_timeout_ms;
+
+static int mt6360_fl_verify_level(int level)
+{
+	return clamp(level, 0, MT6360_FL_LEVEL_NUM - 1);
+}
+
+/* Called with mt6360_fl_mutex held. */
+static void mt6360_fl_set(bool on)
+{
+	struct led_classdev_flash *flcdev;
+	int ch;
+
+	/* torch and strobe exclude each other: switch every LED off first */
+	for (ch = 0; ch < MT6360_FLED_MAX; ch++)
+		if (mt6360_flash_class[ch])
+			mt6360_fled_strobe_set(mt6360_flash_class[ch], false);
+	for (ch = 0; ch < MT6360_FLED_MAX; ch++)
+		if (mt6360_flash_class[ch])
+			mt6360_fled_brightness_set(
+				&mt6360_flash_class[ch]->led_cdev, LED_OFF);
+	if (!on)
+		return;
+
+	for (ch = 0; ch < MT6360_FLED_MAX; ch++) {
+		flcdev = mt6360_flash_class[ch];
+		if (!flcdev)
+			continue;
+		if (mt6360_fl_level < MT6360_FL_LEVEL_TORCH) {
+			/* torch steps are 12.5 mA from 25 mA, levels 25 mA apart */
+			mt6360_fled_brightness_set(&flcdev->led_cdev,
+						   2 * mt6360_fl_level + 1);
+		} else {
+			flcdev->brightness.val =
+				clamp_t(u32,
+					mt6360_fl_current[mt6360_fl_level] * 1000,
+					flcdev->brightness.min,
+					flcdev->brightness.max);
+			mt6360_fled_strobe_set(flcdev, true);
+		}
+	}
+}
+
+static void mt6360_fl_off_work_fn(struct work_struct *work)
+{
+	mutex_lock(&mt6360_fl_mutex);
+	mt6360_fl_set(false);
+	mutex_unlock(&mt6360_fl_mutex);
+}
+static DECLARE_DELAYED_WORK(mt6360_fl_off_work, mt6360_fl_off_work_fn);
+
 static int mt6360_ioctl(unsigned int cmd, unsigned long arg)
 {
 	struct flashlight_dev_arg *fl_arg;
@@ -963,10 +1040,50 @@ static int mt6360_ioctl(unsigned int cmd, unsigned long arg)
 	}
 
 	switch (cmd) {
+	case FLASH_IOC_SET_TIME_OUT_TIME_MS:
+		mutex_lock(&mt6360_fl_mutex);
+		mt6360_fl_timeout_ms = fl_arg->arg;
+		mutex_unlock(&mt6360_fl_mutex);
+		break;
+
+	case FLASH_IOC_SET_DUTY:
+		mutex_lock(&mt6360_fl_mutex);
+		mt6360_fl_level = mt6360_fl_verify_level(fl_arg->arg);
+		mutex_unlock(&mt6360_fl_mutex);
+		break;
+
 	case FLASH_IOC_SET_ONOFF:
-		pr_info("FLASH_IOC_SET_ONOFF(%d): %d\n",
-				channel, (int)fl_arg->arg);
-		mt6360_fled_brightness_set(lcdev, (int)fl_arg->arg);
+		pr_info("FLASH_IOC_SET_ONOFF(%d): %d, level %d, timeout %u ms\n",
+				channel, (int)fl_arg->arg, mt6360_fl_level,
+				mt6360_fl_timeout_ms);
+		cancel_delayed_work_sync(&mt6360_fl_off_work);
+		mutex_lock(&mt6360_fl_mutex);
+		mt6360_fl_set(fl_arg->arg);
+		if (fl_arg->arg && mt6360_fl_timeout_ms)
+			schedule_delayed_work(&mt6360_fl_off_work,
+				msecs_to_jiffies(mt6360_fl_timeout_ms));
+		mutex_unlock(&mt6360_fl_mutex);
+		break;
+
+	case FLASH_IOC_IS_CHARGER_READY:
+		fl_arg->arg = FLASHLIGHT_CHARGER_READY;
+		break;
+
+	case FLASH_IOC_GET_DUTY_NUMBER:
+		fl_arg->arg = MT6360_FL_LEVEL_NUM;
+		break;
+
+	case FLASH_IOC_GET_MAX_TORCH_DUTY:
+		fl_arg->arg = MT6360_FL_LEVEL_TORCH - 1;
+		break;
+
+	case FLASH_IOC_GET_DUTY_CURRENT:
+		fl_arg->arg = mt6360_fl_current[
+				mt6360_fl_verify_level(fl_arg->arg)];
+		break;
+
+	case FLASH_IOC_GET_HW_TIMEOUT:
+		fl_arg->arg = MT6360_FL_HW_TIMEOUT;
 		break;
 
 	case FLASH_IOC_SET_SCENARIO:
@@ -1296,6 +1413,9 @@ static void mt6360_led_remove(struct platform_device *pdev)
 	struct mt6360_fled_classdev *mtfled_cdev;
 	int i;
 
+#if IS_ENABLED(CONFIG_MTK_FLASHLIGHT)
+	cancel_delayed_work_sync(&mt6360_fl_off_work);
+#endif
 	for (i = 0; i < MT6360_FLED_MAX; i++) {
 		mtfled_cdev = mli->mtfled_cdev + i;
 #if IS_ENABLED(CONFIG_MTK_FLASHLIGHT)
