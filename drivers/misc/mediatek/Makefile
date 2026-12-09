@@ -128,6 +128,8 @@ obj-$(CONFIG_MTK_WIDEVINE_DRM) += widevine_drm/
 # /dev/ion with the 4.14 ION ABI on DMA-BUF heaps, for the vendor userspace
 # built for 4.14 (libion_mtk: camera HAL, MDP framework, codecs).
 obj-$(CONFIG_MTK_ION_LEGACY_ABI) += ion_legacy/
+# The MTK PWM driver of BUILD.bazel (mtk-pwm), which the IR transmitter uses.
+obj-$(CONFIG_MTK_PWM) += pwm/
 obj-$(CONFIG_MTK_PGBOOST) += pgboost/
 obj-$(CONFIG_MTK_ZRAM) += mtk_zram/
 obj-$(CONFIG_MTK_MBRAINK)      += mbraink/
