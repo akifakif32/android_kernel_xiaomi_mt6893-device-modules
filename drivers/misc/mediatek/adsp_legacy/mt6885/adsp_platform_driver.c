@@ -708,23 +708,20 @@ static int adsp_ap_suspend(struct device *dev)
 		}
 	}
 
-#ifdef CONFIG_MTK_TIMER_TIMESYNC
+	/* the time base comes from this driver now (timesync_to_adsp()), not MTK_TIMER_TIMESYNC */
 	if (is_adsp_system_running()) {
 		timesync_to_adsp(adsp_cores[ADSP_A_ID], APTIME_FREEZE);
 		pr_debug("%s, time sync freeze", __func__);
 	}
-#endif
 	return 0;
 }
 
 static int adsp_ap_resume(struct device *dev)
 {
-#ifdef CONFIG_MTK_TIMER_TIMESYNC
 	if (is_adsp_system_running()) {
 		timesync_to_adsp(adsp_cores[ADSP_A_ID], APTIME_UNFREEZE);
 		pr_debug("%s, time sync unfreeze", __func__);
 	}
-#endif
 	return 0;
 }
 

@@ -9,6 +9,8 @@
 #include <linux/io.h>
 #include <linux/interrupt.h>
 #include <linux/vmalloc.h>
+#include <linux/sched/clock.h>
+#include <asm/arch_timer.h>
 #include "adsp_clk.h"
 #include "adsp_platform.h"
 #include "adsp_platform_driver.h"
@@ -281,6 +283,23 @@ void switch_adsp_power(bool on)
 
 void timesync_to_adsp(struct adsp_priv *pdata, u32 fz)
 {
+	unsigned long flags;
+	u64 tick, ts;
+
+	/*
+	 * The DSP converts its timer ticks to AP time with this arch counter / sched_clock pair.
+	 * 4.14 had the system timer driver (MTK_TIMER_TIMESYNC) keep it up to date; 6.12 has none,
+	 * so take it when it is handed over, as the ADSP driver of this tree does.
+	 */
+	local_irq_save(flags);
+	tick = arch_timer_read_counter();
+	ts = sched_clock();
+	local_irq_restore(flags);
+	adsp_timesync_dram.tick_h = upper_32_bits(tick);
+	adsp_timesync_dram.tick_l = lower_32_bits(tick);
+	adsp_timesync_dram.ts_h = upper_32_bits(ts);
+	adsp_timesync_dram.ts_l = lower_32_bits(ts);
+
 	adsp_timesync_dram.freeze = fz;
 	adsp_timesync_dram.version++;
 	adsp_timesync_dram.version &= 0xff;
