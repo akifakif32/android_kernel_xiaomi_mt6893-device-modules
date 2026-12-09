@@ -21,7 +21,7 @@
 #include <scp_ipi.h>
 #endif
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_ipi.h>
 #include <adsp_helper.h>
 #endif
@@ -35,7 +35,7 @@
 #include "audio_ipi_queue.h"
 #include "audio_ipi_platform.h"
 
-#ifdef CONFIG_SND_SOC_MTK_AUDIO_DSP
+#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP)
 #include <audio_playback_msg_id.h>
 #endif
 
@@ -176,7 +176,7 @@ bool check_print_msg_info(const struct ipi_msg_t *p_ipi_msg)
 	if (p_ipi_msg == NULL)
 		return false;
 
-#ifdef CONFIG_SND_SOC_MTK_AUDIO_DSP
+#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP)
 	if (p_ipi_msg->msg_id == AUDIO_DSP_TASK_OPEN ||
 	    p_ipi_msg->msg_id == AUDIO_DSP_TASK_CLOSE ||
 	    p_ipi_msg->msg_id == AUDIO_DSP_TASK_HWPARAM ||
@@ -281,7 +281,7 @@ void audio_messenger_ipi_init(void)
 #ifdef CONFIG_MTK_AUDIO_CM4_SUPPORT
 	int ret_scp = 0;
 #endif
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	int ret_adsp = 0;
 #endif
 
@@ -296,7 +296,7 @@ void audio_messenger_ipi_init(void)
 		pr_notice("scp_ipi_registration fail!!");
 #endif
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	ret_adsp = adsp_ipi_registration(
 			   ADSP_IPI_AUDIO,
 			   audio_ipi_msg_dispatcher,

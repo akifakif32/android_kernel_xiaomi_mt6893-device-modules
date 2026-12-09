@@ -44,7 +44,7 @@ struct adsp_exception_control {
 	struct workqueue_struct *workq;
 	struct wait_queue_head *waitq;
 	struct work_struct aed_work;
-	struct wakeup_source wakeup_lock;
+	struct wakeup_source *wakeup_lock; /* 6.12: registered, no longer embedded */
 	struct completion done;
 
 	struct timer_list wdt_timer;

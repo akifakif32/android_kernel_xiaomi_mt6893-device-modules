@@ -25,7 +25,7 @@
 #endif
 #include <linux/io.h>
 //#include <mt-plat/upmu_common.h>
-#include <mt-plat/mtk_secure_api.h>
+#include <linux/soc/mediatek/mtk_sip_svc.h>
 #ifdef CONFIG_OF
 #include <linux/of.h>
 #include <linux/of_address.h>

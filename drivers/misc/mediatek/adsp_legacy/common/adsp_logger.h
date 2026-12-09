@@ -8,16 +8,26 @@
 
 #define ADSP_LOGGER_UT              (1)
 
-struct log_ctrl_s {
+/* the table at the start of the logger memory, read by the DSP */
+struct log_info_s {
 	unsigned int base;
 	unsigned int size;
 	unsigned int enable;
 	unsigned int info_ofs;
 	unsigned int buff_ofs;
 	unsigned int buff_size;
-	unsigned int inited;     /* ap used */
-	struct mutex lock;       /* ap used */
-	struct delayed_work work; /* ap used */
+};
+
+/*
+ * ap used. 4.14 kept these fields in the shared table too; its mapping is not cacheable, and
+ * the atomics that queue the work and take the mutex end in an external abort there on 6.12,
+ * so they live in kernel memory, as in the logger of the 6.12 ADSP driver.
+ */
+struct log_ctrl_s {
+	unsigned int inited;
+	struct mutex lock;
+	struct delayed_work work;
+	struct log_info_s *info;
 };
 
 struct buffer_info_s {

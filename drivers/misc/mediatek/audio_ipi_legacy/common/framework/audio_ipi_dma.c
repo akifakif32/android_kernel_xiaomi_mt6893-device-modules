@@ -22,7 +22,7 @@
 #include <linux/delay.h>
 #include <linux/uaccess.h>      /* needed by copy_to_user */
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_helper.h>
 #endif
 
@@ -419,7 +419,7 @@ int audio_ipi_dma_init_dsp(const uint32_t dsp_id)
 	}
 
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	if (is_audio_use_adsp(dsp_id))
 		adsp_register_feature(AUDIO_CONTROLLER_FEATURE_ID);
 #endif
@@ -435,7 +435,7 @@ int audio_ipi_dma_init_dsp(const uint32_t dsp_id)
 		      g_dma[dsp_id]->size,
 		      NULL);
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	if (is_audio_use_adsp(dsp_id))
 		adsp_deregister_feature(AUDIO_CONTROLLER_FEATURE_ID);
 #endif
@@ -687,7 +687,7 @@ int audio_ipi_dma_alloc_region(const uint8_t task,
 			gen_pool_size(g_dma_pool[dsp_id]));
 
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		if (is_audio_use_adsp(dsp_id))
 			adsp_register_feature(AUDIO_CONTROLLER_FEATURE_ID);
 #endif
@@ -702,7 +702,7 @@ int audio_ipi_dma_alloc_region(const uint8_t task,
 			0,
 			NULL);
 	}
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	if (is_audio_use_adsp(dsp_id))
 		adsp_deregister_feature(AUDIO_CONTROLLER_FEATURE_ID);
 #endif
@@ -790,7 +790,7 @@ int audio_ipi_dma_free_region(const uint8_t task)
 			gen_pool_avail(g_dma_pool[dsp_id]),
 			gen_pool_size(g_dma_pool[dsp_id]));
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		if (is_audio_use_adsp(dsp_id))
 			adsp_register_feature(AUDIO_CONTROLLER_FEATURE_ID);
 #endif
@@ -805,7 +805,7 @@ int audio_ipi_dma_free_region(const uint8_t task)
 			0,
 			NULL);
 	}
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	if (is_audio_use_adsp(dsp_id))
 		adsp_deregister_feature(AUDIO_CONTROLLER_FEATURE_ID);
 #endif

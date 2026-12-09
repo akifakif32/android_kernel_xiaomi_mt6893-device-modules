@@ -5,6 +5,7 @@
 
 #include "adsp_clk.h"
 #include <linux/clk.h>
+#include <linux/pm_runtime.h>
 
 #ifdef BRINGUP_WR
 #include <linux/io.h>
@@ -26,10 +27,17 @@ struct adsp_clock_attr {
 	struct clk *clock;
 };
 
+/*
+ * 4.14 switched the ADSP power domain as the "scp_sys_adsp" clock of its scpsys; 6.12 has it as
+ * the power domain of the adsp_common node (ADSP_DORMANT), handled with runtime PM below. The
+ * clock gate is "clk_adsp_ck_cg" in the 6.12 binding.
+ */
+static struct device *pm_dev;
+
 static struct adsp_clock_attr adsp_clks[ADSP_CLK_NUM] = {
-	[CLK_SCP_SYS_ADSP] = {"scp_sys_adsp", NULL},
+	[CLK_SCP_SYS_ADSP] = {NULL, NULL},
 #ifndef BRINGUP_WR
-	[CLK_ADSP_INFRA] = {"clk_adsp_infra", NULL},
+	[CLK_ADSP_INFRA] = {"clk_adsp_ck_cg", NULL},
 #endif
 	[CLK_TOP_ADSP_SEL] = {"clk_top_adsp_sel", NULL},
 	[CLK_TOP_CLK26M] = {"clk_top_clk26m", NULL},
@@ -99,7 +107,12 @@ int adsp_clk_device_probe(struct platform_device *pdev)
 
 #endif /* BRINGUP_WR */
 
+	pm_dev = dev;
+	pm_runtime_enable(dev);
+
 	for (i = 0; i < ARRAY_SIZE(adsp_clks); i++) {
+		if (!adsp_clks[i].name)
+			continue;
 		adsp_clks[i].clock = devm_clk_get(dev, adsp_clks[i].name);
 		if (IS_ERR(adsp_clks[i].clock)) {
 			ret = PTR_ERR(adsp_clks[i].clock);
@@ -142,10 +155,10 @@ int adsp_enable_clock(void)
 	/* ToDo: power on protect disable,
 	 * use counter inside to ensure only do it once
 	 */
-	ret = clk_prepare_enable(adsp_clks[CLK_SCP_SYS_ADSP].clock);
-	if (IS_ERR(&ret)) {
-		pr_info("%s(), clk_prepare_enable %s fail, ret %d\n",
-			__func__, adsp_clks[CLK_SCP_SYS_ADSP].name, ret);
+	ret = pm_runtime_get_sync(pm_dev);
+	if (ret < 0) {
+		pr_info("%s(), power domain on fail, ret %d\n", __func__, ret);
+		pm_runtime_put_noidle(pm_dev);
 		return -EINVAL;
 	}
 
@@ -153,7 +166,7 @@ int adsp_enable_clock(void)
 	if (IS_ERR(&ret)) {
 		pr_err("%s(), clk_prepare_enable %s fail, ret %d\n",
 			__func__, adsp_clks[CLK_ADSP_INFRA].name, ret);
-		clk_disable_unprepare(adsp_clks[CLK_SCP_SYS_ADSP].clock);
+		pm_runtime_put_sync(pm_dev);
 		return -EINVAL;
 
 	}
@@ -170,7 +183,7 @@ void adsp_disable_clock(void)
 	switch_adsp_clk_cg(1);
 #endif
 	clk_disable_unprepare(adsp_clks[CLK_ADSP_INFRA].clock);
-	clk_disable_unprepare(adsp_clks[CLK_SCP_SYS_ADSP].clock);
+	pm_runtime_put_sync(pm_dev);
 	clk_disable_unprepare(scp_clks[CLK_TOP_SCP_SEL].clock);
 
 	/* ToDo: power on protect disable,

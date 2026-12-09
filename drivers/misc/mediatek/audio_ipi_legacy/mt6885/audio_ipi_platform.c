@@ -22,7 +22,7 @@
 #include <scp_helper.h>
 #endif
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_helper.h>
 #endif
 
@@ -31,7 +31,7 @@
 
 bool is_audio_use_adsp(const uint32_t dsp_id)
 {
-#if !defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if !IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	return false;
 #else
 	return (dsp_id == AUDIO_OPENDSP_USE_HIFI3_A ||
@@ -75,7 +75,7 @@ bool is_audio_dsp_ready(const uint32_t dsp_id)
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		ret = (is_adsp_ready(dsp_id - AUDIO_OPENDSP_USE_HIFI3_A) == 1);
 #else
 		pr_notice("%s(), dsp_id %u not build!!\n", __func__, dsp_id);
@@ -161,7 +161,7 @@ uint32_t audio_get_ipi_id(const uint8_t task)
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		ipi_id = ADSP_IPI_AUDIO;
 #else
 		pr_notice("%s(), dsp_id %u task %d not build!!\n",
@@ -191,7 +191,7 @@ bool is_audio_dsp_support(const uint32_t dsp_id)
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		is_opendsp_support = true;
 #endif
 		break;
@@ -241,14 +241,14 @@ int get_reserve_mem_size(const uint32_t dsp_id,
 #endif
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		*mem_id = ADSP_A_IPI_DMA_MEM_ID;
 		*size = (uint32_t)adsp_get_reserve_mem_size(*mem_id);
 		ret = 0;
 #endif
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		*mem_id = ADSP_B_IPI_DMA_MEM_ID;
 		*size = (uint32_t)adsp_get_reserve_mem_size(*mem_id);
 		ret = 0;
@@ -274,7 +274,7 @@ void *get_reserve_mem_virt(const uint32_t dsp_id, const uint32_t mem_id)
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		addr_mem_virt = adsp_get_reserve_mem_virt(mem_id);
 #endif
 		break;
@@ -297,7 +297,7 @@ phys_addr_t get_reserve_mem_phys(const uint32_t dsp_id, const uint32_t mem_id)
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		addr_mem_phys = adsp_get_reserve_mem_phys(mem_id);
 #endif
 		break;

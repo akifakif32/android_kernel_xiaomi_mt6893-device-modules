@@ -1,8 +1,12 @@
-config MTK_AUDIODSP_SUPPORT
-	bool "Specifiy If Platform Support Audio dsp"
-	select MTK_AUDIO_IPI
+# SPDX-License-Identifier: GPL-2.0
+config MTK_AUDIODSP_LEGACY
+	tristate "MediaTek audio DSP drivers of the 4.14 kernel"
+	depends on MTK_AUDIODSP_SUPPORT
 	help
-	  AUDIO_DSP is a MediaTek in-house DSP which can do
-	  different audio process.
-	  Set Y to enable this feature.
-	  If unsure, Set N to stay with legancy feature.
+	  The ADSP and audio IPI drivers of the 4.14 kernel for MT6885 and
+	  MT6893 (adsp_legacy, audio_ipi_legacy). They match the audio DSP
+	  firmware and the audio HAL built for that kernel: the cores are
+	  started through the ADSP configuration registers instead of the
+	  ADSP secure monitor call newer ATFs provide, and messages use the
+	  4.14 task scene numbers and layouts. Use instead of MTK_ADSP_V1 on
+	  devices that keep that firmware.

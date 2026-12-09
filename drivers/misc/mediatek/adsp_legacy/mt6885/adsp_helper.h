@@ -105,4 +105,16 @@ extern int adsp_irq_registration(u32 core_id, u32 irq_id, void *handler,
 extern int get_adsp_semaphore(unsigned int flags);
 extern int release_adsp_semaphore(unsigned int flags);
 
+
+/* the audio IPI module hooks its message queue in here (adsp_core.c, adsp_mbox.c) */
+void hook_ipi_queue_send_msg_handler(
+	int (*send_msg_handler)(uint32_t core_id, uint32_t ipi_id, void *buf,
+				uint32_t len, uint32_t wait_ms));
+void unhook_ipi_queue_send_msg_handler(void);
+void hook_ipi_queue_recv_msg_hanlder(
+	int (*recv_msg_hanlder)(uint32_t core_id, uint32_t ipi_id, void *buf,
+		uint32_t len,
+		void (*ipi_handler)(int ipi_id, void *buf, unsigned int len)));
+void unhook_ipi_queue_recv_msg_hanlder(void);
+
 #endif

@@ -8,13 +8,16 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #endif
-#if defined(CONFIG_MEDIATEK_EMI)
-#include <memory/mediatek/emi.h>
+/* 6.12: the EMI MPU API is in soc/mediatek/emi.h, provided by the legacy EMI driver */
+#if IS_ENABLED(CONFIG_MTK_EMI)
+#include <soc/mediatek/emi.h>
 #endif
 #include "adsp_reserved_mem.h"
 #include "adsp_feature_define.h"
 #include "adsp_platform.h"
 #include "adsp_core.h"
+
+#define ADSP_MEM_RESERVED_KEY "mediatek,reserve-memory-adsp_share"
 
 #define ADSP_RESERVE_MEMORY_BLOCK(xname) \
 		{.phys_addr = 0x0, .virt_addr = NULL, \
@@ -70,6 +73,7 @@ phys_addr_t adsp_get_reserve_mem_phys(enum adsp_reserve_mem_id_t id)
 
 	return mblk ? mblk->phys_addr : 0;
 }
+EXPORT_SYMBOL(adsp_get_reserve_mem_phys);
 
 void *adsp_get_reserve_mem_virt(enum adsp_reserve_mem_id_t id)
 {
@@ -77,6 +81,7 @@ void *adsp_get_reserve_mem_virt(enum adsp_reserve_mem_id_t id)
 
 	return mblk ? mblk->virt_addr : NULL;
 }
+EXPORT_SYMBOL(adsp_get_reserve_mem_virt);
 
 size_t adsp_get_reserve_mem_size(enum adsp_reserve_mem_id_t id)
 {
@@ -84,10 +89,16 @@ size_t adsp_get_reserve_mem_size(enum adsp_reserve_mem_id_t id)
 
 	return mblk ? mblk->size : 0;
 }
+EXPORT_SYMBOL(adsp_get_reserve_mem_size);
 
+/*
+ * Opens the shared memory to the ADSP domain; by default the EMI MPU leaves DRAM to the AP and
+ * the DSP reads zeros there (the logger setup loops). Same region and condition as the ADSP
+ * driver of this tree.
+ */
 void adsp_set_emimpu_shared_region(void)
 {
-#if defined(CONFIG_MEDIATEK_EMI)
+#if IS_ENABLED(CONFIG_MTK_EMI_LEGACY)
 	struct emimpu_region_t adsp_region;
 	struct adsp_reserve_mblock *mem = &adsp_reserve_mem;
 	int ret = 0;
@@ -118,12 +129,33 @@ int adsp_mem_device_probe(struct platform_device *pdev)
 	uint32_t size = 0;
 	struct device *dev = &pdev->dev;
 
+	struct device_node *node;
+	struct reserved_mem *rmem;
+
 	for (i = 0; i < ADSP_NUMS_MEM_ID; i++) {
 		ret = of_property_read_u32(dev->of_node,
 		      adsp_reserve_mblocks[i].name, &size);
 		if (!ret)
 			adsp_reserve_mblocks[i].size = (size_t)size;
 	}
+
+	/* 4.14 took the region from RESERVEDMEM_OF_DECLARE at early boot, which a module
+	 * cannot use; look it up like the ADSP driver of this tree does
+	 */
+	node = of_find_compatible_node(NULL, NULL, ADSP_MEM_RESERVED_KEY);
+	if (!node) {
+		pr_err("%s() no %s node\n", __func__, ADSP_MEM_RESERVED_KEY);
+		return -ENODEV;
+	}
+	rmem = of_reserved_mem_lookup(node);
+	of_node_put(node);
+	if (!rmem || !rmem->base || !rmem->size) {
+		pr_err("%s() %s not reserved\n", __func__, ADSP_MEM_RESERVED_KEY);
+		return -ENOMEM;
+	}
+	adsp_reserve_mem.phys_addr = (phys_addr_t)rmem->base;
+	adsp_reserve_mem.size = (size_t)rmem->size;
+
 	return 0;
 }
 
@@ -177,21 +209,6 @@ ssize_t adsp_reserve_memory_dump(char *buffer, int size)
 	}
 	return n;
 }
-
-#ifdef CONFIG_OF_RESERVED_MEM
-#define ADSP_MEM_RESERVED_KEY "mediatek,reserve-memory-adsp_share"
-
-static int __init adsp_reserve_mem_of_init(struct reserved_mem *rmem)
-{
-	adsp_reserve_mem.phys_addr = (phys_addr_t) rmem->base;
-	adsp_reserve_mem.size = (size_t) rmem->size;
-
-	return 0;
-}
-
-RESERVEDMEM_OF_DECLARE(adsp_reserve_mem_init,
-		       ADSP_MEM_RESERVED_KEY, adsp_reserve_mem_of_init);
-#endif  /* defined(CONFIG_OF_RESERVED_MEM) */
 
 void adsp_update_mpu_memory_info(struct adsp_priv *pdata)
 {

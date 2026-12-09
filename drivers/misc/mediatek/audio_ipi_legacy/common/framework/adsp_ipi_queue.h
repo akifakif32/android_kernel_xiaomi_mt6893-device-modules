@@ -40,6 +40,10 @@ int scp_dispatch_ipi_hanlder_to_queue(
 	uint32_t len,
 	void (*ipi_handler)(int ipi_id, void *buf, unsigned int len));
 
+/* hooked into the ADSP driver, which cannot call this module directly */
+void adsp_ipi_queue_hook(void);
+void adsp_ipi_queue_unhook(void);
+
 
 #endif /* end of MTK_ADSP_IPI_QUEUE_H */
 

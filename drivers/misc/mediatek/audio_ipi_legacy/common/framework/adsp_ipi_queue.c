@@ -29,7 +29,7 @@
 #include <audio_assert.h>
 #include <audio_ipi_platform.h>
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_ipi.h>
 #include <adsp_helper.h>
 #endif
@@ -1092,7 +1092,7 @@ static int scp_send_msg_to_scp(
 #ifdef CONFIG_MTK_AUDIO_CM4_SUPPORT
 	enum ipi_id the_ipi_id = IPI_AUDIO;
 #endif
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	enum adsp_ipi_id the_adsp_ipi_id = ADSP_IPI_AUDIO;
 #endif
 
@@ -1141,7 +1141,7 @@ static int scp_send_msg_to_scp(
 		break;
 	case AUDIO_OPENDSP_USE_HIFI3_A:
 	case AUDIO_OPENDSP_USE_HIFI3_B:
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		audio_ipi_id = (uint32_t)ADSP_IPI_AUDIO;
 		ipi_error_val = ADSP_IPI_ERROR;
 		ipi_done_val = ADSP_IPI_DONE;
@@ -1174,7 +1174,7 @@ static int scp_send_msg_to_scp(
 #endif
 		} else if ((enum dsp_id_t)dsp_id == AUDIO_OPENDSP_USE_HIFI3_A ||
 			   (enum dsp_id_t)dsp_id == AUDIO_OPENDSP_USE_HIFI3_B) {
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 			the_adsp_ipi_id = (enum adsp_ipi_id)p_scp_msg->ipi_id;
 			retval = adsp_send_message(
 					 the_adsp_ipi_id,
@@ -1282,4 +1282,57 @@ static int scp_process_msg_from_scp(
 	return 0;
 }
 
+
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
+/*
+ * 4.14 built this and the ADSP driver into the kernel, and the ADSP driver called the queue
+ * directly: messages to a core whose queue is up went through it, the others straight to the
+ * mailbox, and received messages went to the queue or were reported as early. The ADSP
+ * driver is a module that this one uses, so it gets the same two paths through its hooks.
+ */
+static int adsp_send_msg_to_queue_wrap(uint32_t core_id, uint32_t ipi_id,
+				       void *buf, uint32_t len, uint32_t wait_ms)
+{
+	uint32_t dsp_id = core_id + AUDIO_OPENDSP_USE_HIFI3_A;
+
+	if (is_scp_ipi_queue_init(dsp_id))
+		return scp_send_msg_to_queue(dsp_id, ipi_id, buf, len, wait_ms);
+
+	return adsp_send_message(ipi_id, buf, len, wait_ms, core_id);
+}
+
+static int adsp_dispatch_ipi_hanlder_to_queue_wrap(uint32_t core_id,
+	uint32_t ipi_id, void *buf, uint32_t len,
+	void (*ipi_handler)(int ipi_id, void *buf, unsigned int len))
+{
+	uint32_t dsp_id = core_id ?
+		AUDIO_OPENDSP_USE_HIFI3_B : AUDIO_OPENDSP_USE_HIFI3_A;
+
+	if (!is_scp_ipi_queue_init(dsp_id))
+		return -ENODEV;
+
+	scp_dispatch_ipi_hanlder_to_queue(dsp_id, ipi_id, buf, len, ipi_handler);
+	return 0;
+}
+
+void adsp_ipi_queue_hook(void)
+{
+	hook_ipi_queue_send_msg_handler(adsp_send_msg_to_queue_wrap);
+	hook_ipi_queue_recv_msg_hanlder(adsp_dispatch_ipi_hanlder_to_queue_wrap);
+}
+
+void adsp_ipi_queue_unhook(void)
+{
+	unhook_ipi_queue_recv_msg_hanlder();
+	unhook_ipi_queue_send_msg_handler();
+}
+#else
+void adsp_ipi_queue_hook(void)
+{
+}
+
+void adsp_ipi_queue_unhook(void)
+{
+}
+#endif
 

@@ -227,7 +227,7 @@ void adsp_aed_worker(struct work_struct *ws)
 	int cid = 0, ret = 0, retry = 0;
 
 	/* wake lock AP*/
-	__pm_stay_awake(&ctrl->wakeup_lock);
+	__pm_stay_awake(ctrl->wakeup_lock);
 
 	/* stop adsp, set reset state */
 	for (cid = 0; cid < ADSP_CORE_TOTAL; cid++) {
@@ -274,7 +274,7 @@ void adsp_aed_worker(struct work_struct *ws)
 	adsp_extern_notify_chain(ADSP_EVENT_READY);
 	adsp_deregister_feature(SYSTEM_FEATURE_ID);
 
-	__pm_relax(&ctrl->wakeup_lock);
+	__pm_relax(ctrl->wakeup_lock);
 }
 
 bool adsp_aed_dispatch(enum adsp_excep_id type, void *data)
@@ -289,7 +289,7 @@ bool adsp_aed_dispatch(enum adsp_excep_id type, void *data)
 	return queue_work(ctrl->workq, &ctrl->aed_work);
 }
 
-static void adsp_wdt_counter_reset(unsigned long data)
+static void adsp_wdt_counter_reset(struct timer_list *t)
 {
 	excep_ctrl.wdt_counter = 0;
 	pr_info("[ADSP] %s\n", __func__);
@@ -310,8 +310,9 @@ int init_adsp_exception_control(struct workqueue_struct *workq,
 	mutex_init(&ctrl->lock);
 	init_completion(&ctrl->done);
 	INIT_WORK(&ctrl->aed_work, adsp_aed_worker);
-	wakeup_source_init(&ctrl->wakeup_lock, "adsp wakelock");
-	setup_timer(&ctrl->wdt_timer, adsp_wdt_counter_reset, 0);
+	/* 6.12: wakeup_source_init() and setup_timer() are gone */
+	ctrl->wakeup_lock = wakeup_source_register(NULL, "adsp wakelock");
+	timer_setup(&ctrl->wdt_timer, adsp_wdt_counter_reset, 0);
 
 	return 0;
 }
@@ -348,11 +349,11 @@ void get_adsp_misc_buffer(unsigned long *vaddr, unsigned long *size)
 			goto ERROR;
 
 		ctrl = pdata->log_ctrl;
-		addr = (void *)ctrl;
-		if (!addr)
+		if (!ctrl || !ctrl->info)
 			goto ERROR;
+		addr = (void *)ctrl->info;
 
-		buf_info = (struct buffer_info_s *)(addr + ctrl->info_ofs);
+		buf_info = (struct buffer_info_s *)(addr + ctrl->info->info_ofs);
 
 		if (!ctrl->inited)
 			goto ERROR;
@@ -360,10 +361,10 @@ void get_adsp_misc_buffer(unsigned long *vaddr, unsigned long *size)
 		memcpy_fromio(&w_pos, &buf_info->w_pos, sizeof(w_pos));
 
 		w_pos += ADSP_MISC_EXTRA_SIZE;
-		if (w_pos >= ctrl->buff_size)
-			w_pos -= ctrl->buff_size;
+		if (w_pos >= ctrl->info->buff_size)
+			w_pos -= ctrl->info->buff_size;
 		if (w_pos < part_len) {
-			r_pos = ctrl->buff_size + w_pos - part_len;
+			r_pos = ctrl->info->buff_size + w_pos - part_len;
 			data_len[0] = part_len - w_pos;
 			data_len[1] = w_pos;
 		} else {

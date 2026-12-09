@@ -8,11 +8,10 @@
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>
+#include <linux/vmalloc.h>
 #include "adsp_clk.h"
 #include "adsp_platform.h"
 #include "adsp_platform_driver.h"
-#include "audio_ipi_platform.h"
-#include "adsp_ipi_queue.h"
 #include "adsp_mbox.h"
 #include "adsp_core.h"
 
@@ -57,6 +56,7 @@ int is_adsp_ready(u32 cid)
 
 	return (adsp_cores[cid]->state == ADSP_RUNNING);
 }
+EXPORT_SYMBOL(is_adsp_ready);
 
 bool is_adsp_system_running(void)
 {
@@ -136,15 +136,41 @@ int adsp_copy_from_sharedmem(struct adsp_priv *pdata, int id, void *dst,
 	return count;
 }
 
+/*
+ * The audio IPI driver queues the messages of the DSP tasks. 4.14 built both drivers into the
+ * kernel and called its queue directly; here it is a module that itself uses this one, so it
+ * hooks its queue in, like the audio IPI driver does with the ADSP driver of this tree (same
+ * hook names). Without the hook, messages go straight to the mailbox as before the queue is up.
+ */
+static int (*ipi_queue_send_msg_handler)(uint32_t core_id, uint32_t ipi_id,
+					 void *buf, uint32_t len, uint32_t wait_ms);
+
+void hook_ipi_queue_send_msg_handler(
+	int (*send_msg_handler)(
+		uint32_t core_id, /* enum adsp_core_id */
+		uint32_t ipi_id,  /* enum adsp_ipi_id */
+		void *buf,
+		uint32_t len,
+		uint32_t wait_ms))
+{
+	ipi_queue_send_msg_handler = send_msg_handler;
+}
+EXPORT_SYMBOL(hook_ipi_queue_send_msg_handler);
+
+void unhook_ipi_queue_send_msg_handler(void)
+{
+	ipi_queue_send_msg_handler = NULL;
+}
+EXPORT_SYMBOL(unhook_ipi_queue_send_msg_handler);
+
 enum adsp_ipi_status adsp_push_message(enum adsp_ipi_id id, void *buf,
 			unsigned int len, unsigned int wait_ms,
 			unsigned int core_id)
 {
 	int ret = 0;
-	u32 queue_id = core_id + AUDIO_OPENDSP_USE_HIFI3_A;
 
-	if (is_scp_ipi_queue_init(queue_id))
-		ret = scp_send_msg_to_queue(queue_id, id, buf, len, wait_ms);
+	if (ipi_queue_send_msg_handler)
+		ret = ipi_queue_send_msg_handler(core_id, id, buf, len, wait_ms);
 	else
 		ret = adsp_send_message(id, buf, len, wait_ms, core_id);
 
@@ -185,6 +211,7 @@ enum adsp_ipi_status adsp_send_message(enum adsp_ipi_id id, void *buf,
 	return adsp_ipi_send_ipc(id, buf, len, wait, core_id);
 #endif
 }
+EXPORT_SYMBOL(adsp_send_message);
 
 static irqreturn_t adsp_irq_dispatcher(int irq, void *data)
 {
@@ -226,6 +253,7 @@ void adsp_register_notify(struct notifier_block *nb)
 {
 	blocking_notifier_chain_register(&adsp_notifier_list, nb);
 }
+EXPORT_SYMBOL(adsp_register_notify);
 
 void adsp_unregister_notify(struct notifier_block *nb)
 {
@@ -447,13 +475,6 @@ ERROR:
 	return ret;
 }
 
-/*
- * driver exit point
- */
-static void __exit adsp_exit(void)
-{
-
-}
 static int __init adsp_late_init(void)
 {
 	if (!is_adsp_load())
@@ -464,8 +485,28 @@ static int __init adsp_late_init(void)
 
 	return 0;
 }
-subsys_initcall(adsp_init);
-module_init(adsp_module_init);
-module_exit(adsp_exit);
-late_initcall(adsp_late_init);
+
+/*
+ * 4.14 ran these from three initcall levels of the built-in driver: the platform drivers and
+ * IPIs (subsys), the core boot (device) and the EMI MPU region (late). As a module they run
+ * in that order. Both adsp_init() and adsp_module_init() return a positive value on success
+ * (the drivers being up, the jiffies left of the last boot wait). Whatever fails, the driver
+ * stays loaded without the DSP, as the built-in one did: its devices are registered by then
+ * and are not taken down again; there is no exit for the same reason.
+ */
+static int __init adsp_legacy_init(void)
+{
+	if (adsp_init() < 0)
+		return 0;
+
+	if (adsp_module_init() < 0)
+		return 0;
+
+	adsp_late_init();
+	return 0;
+}
+module_init(adsp_legacy_init);
+
+MODULE_DESCRIPTION("MediaTek audio DSP driver of the 4.14 kernel (MT6885/MT6893)");
+MODULE_LICENSE("GPL");
 

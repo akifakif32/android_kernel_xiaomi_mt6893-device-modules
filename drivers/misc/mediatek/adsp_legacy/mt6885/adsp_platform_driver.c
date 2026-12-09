@@ -13,6 +13,7 @@
 #include <linux/platform_device.h>
 #include <linux/kobject.h>
 #include <linux/ktime.h>
+#include <linux/vmalloc.h>
 #include "adsp_clk.h"
 #include "adsp_mbox.h"
 #include "adsp_reserved_mem.h"
@@ -25,7 +26,7 @@
 
 #include <linux/suspend.h>
 #include <linux/arm-smccc.h> /* for Kernel Native SMC API */
-#include <mt-plat/mtk_secure_api.h> /* for SMC ID table */
+#include <linux/soc/mediatek/mtk_sip_svc.h> /* for SMC ID table */
 #include <mt6885-afe-common.h>
 
 struct wait_queue_head adsp_waitq;
@@ -541,8 +542,10 @@ static int adsp_common_drv_probe(struct platform_device *pdev)
 	if (!adsp_load)
 		pr_debug("%s adsp disable\n", __func__);
 
-	/* get resource from platform_device */
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	/* get resource from platform_device; the 6.12 node lists "cfg" first (shared with the
+	 * cores, which map it themselves), the 4.14 one began with "cfg_secure"
+	 */
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cfg_secure");
 	adsp_secure_base = devm_ioremap_resource(dev, res);
 
 	ret = adsp_clk_device_probe(pdev);
@@ -582,9 +585,8 @@ ERROR:
 	return ret;
 }
 
-static int adsp_common_drv_remove(struct platform_device *pdev)
+static void adsp_common_drv_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static int adsp_core_drv_probe(struct platform_device *pdev)
@@ -597,6 +599,7 @@ static int adsp_core_drv_probe(struct platform_device *pdev)
 	const struct of_device_id *match;
 	struct of_phandle_args spec;
 	u32 temp = 0;
+	u64 feature_bits = 0;
 
 	/* create private data */
 	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
@@ -647,8 +650,9 @@ static int adsp_core_drv_probe(struct platform_device *pdev)
 
 	pdata->secure = adsp_secure_base;
 
-	of_property_read_u32(dev->of_node, "feature_control_bits",
-			     &pdata->feature_set);
+	/* 6.12 binding: 64-bit "feature-control-bits" (4.14: 32-bit "feature_control_bits") */
+	of_property_read_u64(dev->of_node, "feature-control-bits", &feature_bits);
+	pdata->feature_set = (u32)feature_bits;
 
 	/* mailbox channel parsing */
 	if (of_parse_phandle_with_args(dev->of_node, "mboxes",
@@ -684,9 +688,8 @@ ERROR:
 	return ret;
 }
 
-static int adsp_core_drv_remove(struct platform_device *pdev)
+static void adsp_core_drv_remove(struct platform_device *pdev)
 {
-	return 0;
 }
 
 static int adsp_ap_suspend(struct device *dev)

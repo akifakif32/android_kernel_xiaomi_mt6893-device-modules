@@ -8,7 +8,7 @@
 #include <linux/sysfs.h>
 #include <linux/debugfs.h>
 #include <linux/uaccess.h>
-#include <mt-plat/mtk-mbox.h>
+#include <linux/soc/mediatek/mtk-mbox.h>
 
 #include "adsp_reserved_mem.h"
 #include "adsp_platform_driver.h"
@@ -287,6 +287,7 @@ void reset_hal_feature_table(void)
 		}
 	}
 }
+EXPORT_SYMBOL(reset_hal_feature_table);
 
 /* file operations */
 static ssize_t adsp_driver_read(struct file *filp, char __user *data,

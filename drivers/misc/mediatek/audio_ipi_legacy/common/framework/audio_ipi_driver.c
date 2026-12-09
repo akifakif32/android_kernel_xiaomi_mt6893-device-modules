@@ -41,7 +41,7 @@
 #include <scp_feature_define.h>
 #endif
 
-#ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 #include <adsp_helper.h>
 #endif
 
@@ -370,7 +370,7 @@ parsing_exit:
 }
 
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 /* ADSP reboot */
 #ifdef CFG_RECOVERY_SUPPORT
 static int audio_ctrl_event_receive(
@@ -569,7 +569,7 @@ static int audio_ipi_init_dsp_cm4(void)
 static long audio_ipi_driver_ioctl(
 	struct file *file, unsigned int cmd, unsigned long arg)
 {
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	uint32_t dsp_id = 0;
 #endif
 
@@ -602,7 +602,7 @@ static long audio_ipi_driver_ioctl(
 	}
 	case AUDIO_IPI_IOCTL_INIT_DSP: {
 		pr_debug("AUDIO_IPI_IOCTL_INIT_DSP");
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 		for (dsp_id = 0; dsp_id < NUM_OPENDSP_TYPE; dsp_id++) {
 			if (is_audio_use_adsp(dsp_id))
 				audio_ipi_init_dsp_hifi3(dsp_id);
@@ -715,6 +715,7 @@ static int __init audio_ipi_driver_init(void)
 		if (is_audio_dsp_support(dsp_id))
 			scp_ipi_queue_init(dsp_id);
 	}
+	adsp_ipi_queue_hook();
 
 	audio_task_manager_init();
 	audio_messenger_ipi_init();
@@ -724,7 +725,7 @@ static int __init audio_ipi_driver_init(void)
 			init_audio_ipi_dma(dsp_id);
 	}
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT) && defined(CFG_RECOVERY_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT) && defined(CFG_RECOVERY_SUPPORT)
 	adsp_register_notify(&audio_ctrl_notifier);
 #endif
 
@@ -771,9 +772,14 @@ static void __exit audio_ipi_driver_exit(void)
 			deinit_audio_ipi_dma(dsp_id);
 	}
 	misc_deregister(&audio_ipi_device);
+	adsp_ipi_queue_unhook();
 }
 
 
 module_init(audio_ipi_driver_init);
 module_exit(audio_ipi_driver_exit);
+
+/* built into the 4.14 kernel, a module here */
+MODULE_DESCRIPTION("MediaTek audio IPI driver of the 4.14 kernel (MT6885/MT6893)");
+MODULE_LICENSE("GPL");
 
