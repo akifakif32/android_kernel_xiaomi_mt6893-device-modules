@@ -604,6 +604,7 @@ void st21nfc_register_st54spi_cb(void (*cb)(int, void *), void *data)
 	st21nfc_st54spi_cb = cb;
 	st21nfc_st54spi_data = data;
 }
+EXPORT_SYMBOL(st21nfc_register_st54spi_cb);
 void st21nfc_unregister_st54spi_cb(void)
 {
 	if (enable_debug_log)
@@ -612,6 +613,7 @@ void st21nfc_unregister_st54spi_cb(void)
 	st21nfc_st54spi_cb = NULL;
 	st21nfc_st54spi_data = NULL;
 }
+EXPORT_SYMBOL(st21nfc_unregister_st54spi_cb);
 
 static long st21nfc_dev_ioctl(struct file *filp, unsigned int cmd,
 			      unsigned long arg)

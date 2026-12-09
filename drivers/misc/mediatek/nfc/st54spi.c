@@ -1181,7 +1181,10 @@ static int st54spi_parse_dt(struct device *dev, struct st54spi_data *pdata)
 	return r;
 }
 
-#ifndef MODULE
+/*
+ * The callback the NFC controller driver calls on eSE power changes in ST54H mode. 4.14 built
+ * both drivers into the kernel; here they are modules and st21nfc exports the registration.
+ */
 static void st54spi_st21nfc_cb(int dir, void *data)
 {
 	struct st54spi_data *st54spi = (struct st54spi_data *)data;
@@ -1243,7 +1246,6 @@ static void st54spi_st21nfc_cb(int dir, void *data)
 		break;
 	}
 }
-#endif // !MODULE
 
 /* Change CS_TIME for ST54 */
 // Unit is 1/109.2 us.
@@ -1361,15 +1363,9 @@ static int st54spi_probe(struct spi_device *spi)
 	}
 
 	if (st54spi->power_or_nreset_gpio_mode == POWER_MODE_ST54H) {
-#ifndef MODULE
 		dev_info(&spi->dev, "%s : Register with st21nfc driver, %p\n",
 			 __func__, st54spi);
 		st21nfc_register_st54spi_cb(st54spi_st21nfc_cb, st54spi);
-#else
-		dev_info(&spi->dev,
-			"%s : st54spi as module cannot use ST54H fully\n",
-			__func__);
-#endif
 	}
 
 	return status;
@@ -1380,11 +1376,9 @@ static void st54spi_remove(struct spi_device *spi)
 	struct st54spi_data *st54spi = spi_get_drvdata(spi);
 
 	if (st54spi->power_or_nreset_gpio_mode == POWER_MODE_ST54H) {
-#ifndef MODULE
 		dev_info(DEV, "%s : Unregister from st21nfc driver\n",
 			 __func__);
 		st21nfc_unregister_st54spi_cb();
-#endif
 	}
 	/* make sure ops on existing fds can abort cleanly */
 	spin_lock_irq(&st54spi->spi_lock);
