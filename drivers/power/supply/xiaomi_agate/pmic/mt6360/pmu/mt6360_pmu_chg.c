@@ -29,6 +29,7 @@
 #include <linux/atomic.h>
 #include <linux/wait.h>
 #include <linux/kthread.h>
+#include <linux/regulator/driver.h>
 
 #include "../inc/mt6360_pmu.h"
 #include "../inc/mt6360_pmu_chg.h"
@@ -1475,6 +1476,104 @@ static int mt6360_enable_otg(struct charger_device *chg_dev, bool en)
 					  MT6360_MASK_OPA_MODE, en ? 0xff : 0);
 }
 
+/*
+ * OTG VBUS as the usb-otg-vbus regulator. On 4.14 the mtu3 of the Xiaomi 11T
+ * (mtu3_dr_agate.c) turned the boost on with charger_dev_enable_otg() when it
+ * became a host. On 6.12 the Type-C side (extcon-mtk-usb) switches VBUS
+ * through the "vbus" regulator of its node, the one the 6.12 MT6360 charger
+ * driver of this tree registers (mt6360_otg_rdesc), and the DT already has
+ * that node under this charger. Same registers, through this driver.
+ */
+#define MT6360_MASK_BOOST_VOREG	GENMASK(7, 2)
+#define MT6360_SHFT_BOOST_VOREG	(2)
+
+static int mt6360_otg_vbus_enable(struct regulator_dev *rdev)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+
+	return mt6360_enable_otg(mpci->chg_dev, true);
+}
+
+static int mt6360_otg_vbus_disable(struct regulator_dev *rdev)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+
+	return mt6360_enable_otg(mpci->chg_dev, false);
+}
+
+static int mt6360_otg_vbus_is_enabled(struct regulator_dev *rdev)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+	int ret = mt6360_pmu_reg_read(mpci->mpi, MT6360_PMU_CHG_CTRL1);
+
+	if (ret < 0)
+		return ret;
+	return (ret & MT6360_MASK_OPA_MODE) ? 1 : 0;
+}
+
+static int mt6360_otg_vbus_set_voltage_sel(struct regulator_dev *rdev,
+					   unsigned int sel)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+
+	return mt6360_pmu_reg_update_bits(mpci->mpi, MT6360_PMU_CHG_CTRL5,
+					  MT6360_MASK_BOOST_VOREG,
+					  sel << MT6360_SHFT_BOOST_VOREG);
+}
+
+static int mt6360_otg_vbus_get_voltage_sel(struct regulator_dev *rdev)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+	int ret = mt6360_pmu_reg_read(mpci->mpi, MT6360_PMU_CHG_CTRL5);
+
+	if (ret < 0)
+		return ret;
+	return (ret & MT6360_MASK_BOOST_VOREG) >> MT6360_SHFT_BOOST_VOREG;
+}
+
+static int mt6360_otg_vbus_set_current_limit(struct regulator_dev *rdev,
+					     int min_uA, int max_uA)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+
+	return mt6360_set_otg_current_limit(mpci->chg_dev, min_uA);
+}
+
+static int mt6360_otg_vbus_get_current_limit(struct regulator_dev *rdev)
+{
+	struct mt6360_pmu_chg_info *mpci = rdev_get_drvdata(rdev);
+	int ret = mt6360_pmu_reg_read(mpci->mpi, MT6360_PMU_CHG_CTRL10);
+
+	if (ret < 0)
+		return ret;
+	ret = (ret & MT6360_MASK_OTG_OC) >> MT6360_SHFT_OTG_OC;
+	if (ret >= ARRAY_SIZE(otg_oc_table))
+		return -EINVAL;
+	return otg_oc_table[ret];
+}
+
+static const struct regulator_ops mt6360_otg_vbus_ops = {
+	.list_voltage = regulator_list_voltage_linear,
+	.enable = mt6360_otg_vbus_enable,
+	.disable = mt6360_otg_vbus_disable,
+	.is_enabled = mt6360_otg_vbus_is_enabled,
+	.set_voltage_sel = mt6360_otg_vbus_set_voltage_sel,
+	.get_voltage_sel = mt6360_otg_vbus_get_voltage_sel,
+	.set_current_limit = mt6360_otg_vbus_set_current_limit,
+	.get_current_limit = mt6360_otg_vbus_get_current_limit,
+};
+
+static const struct regulator_desc mt6360_otg_vbus_desc = {
+	.of_match = "usb-otg-vbus",
+	.name = "usb-otg-vbus",
+	.ops = &mt6360_otg_vbus_ops,
+	.owner = THIS_MODULE,
+	.type = REGULATOR_VOLTAGE,
+	.min_uV = 4425000,
+	.uV_step = 25000,
+	.n_voltages = 57,	/* 4425 to 5825 mV */
+};
+
 static int mt6360_enable_discharge(struct charger_device *chg_dev,
 					   bool en)
 {
@@ -2872,6 +2971,21 @@ static int mt6360_pmu_chg_probe(struct platform_device *pdev)
 		dev_err(mpci->dev, "charger device register fail\n");
 		ret = PTR_ERR(mpci->chg_dev);
 		goto err_mutex_init;
+	}
+
+	/* OTG VBUS for the Type-C side; without it there is only no OTG */
+	{
+		struct regulator_config otg_cfg = {
+			.dev = &pdev->dev,
+			.driver_data = mpci,
+		};
+		struct regulator_dev *otg_rdev;
+
+		otg_rdev = devm_regulator_register(&pdev->dev,
+						   &mt6360_otg_vbus_desc, &otg_cfg);
+		if (IS_ERR(otg_rdev))
+			dev_notice(mpci->dev, "otg vbus regulator fail %ld\n",
+				   PTR_ERR(otg_rdev));
 	}
 
 	/* irq register */
