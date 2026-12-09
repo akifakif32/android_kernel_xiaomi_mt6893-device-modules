@@ -750,10 +750,13 @@ SND_SOC_DAILINK_DEFS(dspa2dp,
 	DAILINK_COMP_ARRAY(COMP_CPU("audio_task_a2dp_dai")),
 	DAILINK_COMP_ARRAY(COMP_DUMMY()),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-audio-dsp")));
+/* the audio DSP driver and firmware of the 4.14 kernel have no BLE downlink task */
+#if !IS_ENABLED(CONFIG_MTK_AUDIODSP_LEGACY)
 SND_SOC_DAILINK_DEFS(dspbledl,
 	DAILINK_COMP_ARRAY(COMP_CPU("audio_task_bledl_dai")),
 	DAILINK_COMP_ARRAY(COMP_DUMMY()),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-audio-dsp")));
+#endif
 #endif
 
 static struct snd_soc_dai_link mt6885_mt6359p_dai_links[] = {
@@ -1390,11 +1393,13 @@ static struct snd_soc_dai_link mt6885_mt6359p_dai_links[] = {
 		.stream_name = "DSP_Playback_A2DP",
 		SND_SOC_DAILINK_REG(dspa2dp),
 	},
+#if !IS_ENABLED(CONFIG_MTK_AUDIODSP_LEGACY)
 	{
 		.name = "DSP_Playback_BLEDL",
 		.stream_name = "DSP_Playback_BLEDL",
 		SND_SOC_DAILINK_REG(dspbledl),
 	},
+#endif
 #endif
 };
 

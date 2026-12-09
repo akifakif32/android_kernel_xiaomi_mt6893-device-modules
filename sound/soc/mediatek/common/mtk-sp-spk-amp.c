@@ -30,7 +30,11 @@
 
 /* adsp relate */
 #if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_LEGACY)
+#include "../audio_dsp_legacy/mtk-dsp-common.h"
+#else
 #include "../audio_dsp/mtk-dsp-common.h"
+#endif
 #include "audio_messenger_ipi.h"
 #endif
 
@@ -322,8 +326,13 @@ EXPORT_SYMBOL(mtk_spk_update_info);
 int mtk_spk_send_ipi_buf_to_dsp(void *data_buffer, uint32_t data_size)
 {
 	int result = -1;
-#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP) || \
-IS_ENABLED(CONFIG_MTK_SCP_AUDIO)
+/*
+ * Not with the 4.14 audio DSP stack: it picked the call final or audio playback task by the
+ * speech status, which this tree does not track, and its buffer messages carry no speaker
+ * type; the amplifiers of the devices using it protect themselves.
+ */
+#if (IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP) || \
+IS_ENABLED(CONFIG_MTK_SCP_AUDIO)) && !IS_ENABLED(CONFIG_MTK_AUDIODSP_LEGACY)
 	int task_scene = -1;
 	struct ipi_msg_t ipi_msg;
 
@@ -354,8 +363,13 @@ int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer,
 				  uint32_t *buf_len)
 {
 	int result = -1;
-#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP) || \
-IS_ENABLED(CONFIG_MTK_SCP_AUDIO)
+/*
+ * Not with the 4.14 audio DSP stack: it picked the call final or audio playback task by the
+ * speech status, which this tree does not track, and its buffer messages carry no speaker
+ * type; the amplifiers of the devices using it protect themselves.
+ */
+#if (IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP) || \
+IS_ENABLED(CONFIG_MTK_SCP_AUDIO)) && !IS_ENABLED(CONFIG_MTK_AUDIODSP_LEGACY)
 	int task_scene = -1;
 	struct ipi_msg_t ipi_msg;
 

@@ -25,9 +25,15 @@
 #endif
 /* dsp relate */
 #if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_LEGACY)
+#include "../audio_dsp_legacy/mtk-dsp-common_define.h"
+#include "../audio_dsp_legacy/mtk-dsp-common.h"
+#include "../audio_dsp_legacy/mtk-dsp-mem-control.h"
+#else
 #include "../audio_dsp/mtk-dsp-common_define.h"
 #include "../audio_dsp/mtk-dsp-common.h"
 #include "../audio_dsp/mtk-dsp-mem-control.h"
+#endif
 #endif
 
 #if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
