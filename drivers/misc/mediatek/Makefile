@@ -130,6 +130,8 @@ obj-$(CONFIG_MTK_WIDEVINE_DRM) += widevine_drm/
 obj-$(CONFIG_MTK_ION_LEGACY_ABI) += ion_legacy/
 # The MTK PWM driver of BUILD.bazel (mtk-pwm), which the IR transmitter uses.
 obj-$(CONFIG_MTK_PWM) += pwm/
+# /dev/irtx of the 4.14 kernel, for the stock consumer IR HAL.
+obj-$(CONFIG_MTK_IRTX_LEGACY) += irtx_legacy/
 obj-$(CONFIG_MTK_PGBOOST) += pgboost/
 obj-$(CONFIG_MTK_ZRAM) += mtk_zram/
 obj-$(CONFIG_MTK_MBRAINK)      += mbraink/

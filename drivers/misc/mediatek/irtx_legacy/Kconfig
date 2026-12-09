@@ -1,7 +1,9 @@
-config MTK_IRTX_PWM_SUPPORT
-	bool "MediaTek consumer IR tansmitter"
+config MTK_IRTX_LEGACY
+	tristate "MediaTek consumer IR transmitter with the 4.14 interface"
+	depends on MTK_PWM
 	help
-	  This selects MediaTek(R) internal IRTX driver.
-	  IRTX is used as remote controller to control machine, like TV.
-	  If you want to use MediaTek(R) internal IRTX driver, say
-	  Y or M here. If unsure, say N.
+	  The /dev/irtx character device of the 4.14 kernel, which the stock
+	  consumer IR HAL (consumerir.common.so) drives with the MTK IRTX
+	  ioctls. The pattern goes out on a PWM channel in memory mode.
+	  The 6.12 IRTX driver (MTK_IRTX_PWM_SUPPORT) is an rc-core LIRC
+	  transmitter instead, which this HAL does not use.

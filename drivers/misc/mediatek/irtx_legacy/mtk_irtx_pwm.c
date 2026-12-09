@@ -37,7 +37,7 @@
 #include <linux/pinctrl/consumer.h>
 
 #include <mt-plat/mtk_pwm.h>
-#include <mach/mtk_pwm_hal.h>
+#include <mt-plat/mtk_pwm_hal.h>
 
 #include "mtk_irtx.h"
 
@@ -451,7 +451,7 @@ static int irtx_probe(struct platform_device *plat_dev)
 		goto exit;
 	}
 
-	dev_class = class_create(THIS_MODULE, irtx_driver_name);
+	dev_class = class_create(irtx_driver_name);
 	dev = device_create(dev_class, NULL, dev_t_irtx, NULL, "irtx");
 	if (IS_ERR(dev)) {
 		ret = PTR_ERR(dev);
@@ -500,3 +500,4 @@ late_initcall(irtx_init);
 
 MODULE_AUTHOR("Chun-Hung Wu <chun-hung.wu@mediatek.com>");
 MODULE_DESCRIPTION("Consumer IR transmitter driver v0.1");
+MODULE_LICENSE("GPL");
