@@ -283,10 +283,21 @@ static const char *ionl_heap_name(unsigned int heap_id_mask,
 static int ionl_alloc(struct ionl_client *c, size_t len,
 		      unsigned int heap_id_mask, unsigned int flags)
 {
-	const char *name = ionl_heap_name(heap_id_mask, flags);
+	const char *name;
 	struct dma_heap *heap;
 	struct dma_buf *buf;
 	int id;
+
+	/*
+	 * As the 4.14 MTK ION: a caller that cannot name a heap, the Codec2
+	 * software codecs among them (their usage mapper falls back to all heaps),
+	 * gets the multimedia heap. Taken as is, the mask also holds the secure
+	 * heaps, which come first above: the software audio encoder got secure
+	 * memory requests that failed, and recording stopped at once.
+	 */
+	if (heap_id_mask == ~0U)
+		heap_id_mask = ION_HEAP_MULTIMEDIA_MASK;
+	name = ionl_heap_name(heap_id_mask, flags);
 
 	if (!name || !len) {
 		pr_warn_ratelimited("%s: no heap for mask %#x flags %#x len %zu\n",
