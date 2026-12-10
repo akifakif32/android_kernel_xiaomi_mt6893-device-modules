@@ -2912,19 +2912,23 @@ int scp_dvfs_feature_enable(void)
 	return atomic_read(&g_is_scp_dvfs_feature_enable);
 }
 
+/*
+ * scp_pm_event() already dumps the SCP sleep counts (and handles the
+ * resource profiling) at PM_SUSPEND_PREPARE and PM_POST_SUSPEND, which is
+ * all 4.14 did: its mt6885 scp_dvfs dev_pm_ops callbacks were empty.
+ * Querying the SCP again from here sends the C_SLEEP IPIs and takes
+ * scp_awake_lock() in the middle of the async dpm_resume(): on agate the
+ * SCP then misses the awake request ("awake SCP A fail.., 1000000us"),
+ * asserts on its IRQ41 duration and is reset by its watchdog, several
+ * times an hour while Wi-Fi keeps waking the phone.
+ */
 static int scp_suspend_cb(struct device *dev)
 {
-	mt_scp_dump_sleep_count();
-	if(scpreg.low_pwr_dbg)
-		mt_scp_start_res_prof();
 	return 0;
 }
 
 static int scp_resume_cb(struct device *dev)
 {
-	mt_scp_dump_sleep_count();
-	if(scpreg.low_pwr_dbg)
-		mt_scp_stop_res_prof();
 	return 0;
 }
 
