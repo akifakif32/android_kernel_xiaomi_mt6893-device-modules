@@ -649,23 +649,26 @@ skip:
 		pr_notice("[MBOX ISR] post_cb error, dev=%s ret=%d",
 			mbdev->name, ret);
 
-	/*clear irq status*/
+	/*
+	 * Clear irq status, the bits of no receive pin included: left set, such
+	 * a bit retriggers the level interrupt at once and this handler runs
+	 * back to back. On agate the SCP raised mbox 3 bit 0 (no receive pin
+	 * there; the SCP image keeps pin_idx 0 in its send table until its
+	 * mbox 3 setup has run) while it was being restarted, CPU0 stayed here
+	 * for 21 s and an RCU stall panicked the kernel. 4.14 cleared only the
+	 * known bits too, and dumped every receive pin on each such interrupt.
+	 */
 	spin_lock_irqsave(&minfo->mbox_lock, flags);
-	mtk_mbox_clr_irq(mbdev, mbox, irq_temp);
+	mtk_mbox_clr_irq(mbdev, mbox, irq_status);
 	/*release pin*/
 	mtk_mbox_set_lock(mbdev, mbox, MBOX_DONE);
 	spin_unlock_irqrestore(&minfo->mbox_lock, flags);
 
 	post_mbox_op_time = cpu_clock(0);
 
-	if (irq_temp == 0 && irq_status != 0) {
-		pr_err("[MBOX ISR]dev=%s pin table err, status=%x",
-			mbdev->name, irq_status);
-		for (i = 0; i < mbdev->recv_count; i++) {
-			pin_recv = &(mbdev->pin_recv_table[i]);
-			mtk_mbox_dump_recv_pin(mbdev, pin_recv);
-		}
-	}
+	if (irq_status & ~irq_temp)
+		pr_notice_ratelimited("[MBOX ISR]dev=%s mbox=%u cleared bits %#x of no receive pin, status=%#x\n",
+			mbdev->name, mbox, irq_status & ~irq_temp, irq_status);
 
 	post_mbox_dump_time = cpu_clock(0);
 
