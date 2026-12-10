@@ -7,10 +7,14 @@
 #else
 #include "aed.h"
 #endif
-/* aee_get_mode() lives in aed-main.c, which stays off: report "AEE not initialised" like it would at boot. */
+/* aee_get_mode() lives in aed-main.c, which stays off, and no aee_aedv runs to set the mode. Report
+ * what aee_aedv sets on the stock user build, AEE_MODE_CUSTOMER_USER: with AEE_MODE_NOT_INIT, scp_aed()
+ * waited SCP_COREDUMP_TIMEOUT_MS (3 min) on every SCP reset after the first for a coredump reader that
+ * never comes, holding the SCP reset wakelock all that time. The other users here (adsp_excep,
+ * cache-parity) behave the same for both values; the mtk_dsi branch sits behind an option that is off. */
 int aee_get_mode(void)
 {
-	return AEE_MODE_NOT_INIT;
+	return AEE_MODE_CUSTOMER_USER;
 }
 EXPORT_SYMBOL(aee_get_mode);
 
