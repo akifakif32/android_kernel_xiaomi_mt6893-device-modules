@@ -2977,10 +2977,15 @@ mtk_smi_larb_mt6877_misc[MTK_LARB_NR_MAX][SMI_LARB_MISC_NR] = {
 static struct mtk_smi_reg_pair
 mtk_smi_larb_mt6893_misc[MTK_LARB_NR_MAX][SMI_LARB_MISC_NR] = {
 	/* From mt6885/smi_conf.h, smi_larbX_conf_pair */
+	/* larb0 and larb1 both use smi_larb0_conf_pair, which also weights the OVL ports */
 	{{SMI_LARB_VC_PRI_MODE, 0x1}, {SMI_LARB_CMD_THRT_CON, 0x370256},
-	{SMI_LARB_SW_FLAG, 0x1}, {INT_SMI_LARB_CMD_THRT_CON, 0x370256},},
+	{SMI_LARB_SW_FLAG, 0x1}, {SMI_LARB_WRR_PORTx(5), 0x7},
+	{SMI_LARB_WRR_PORTx(6), 0x7}, {SMI_LARB_WRR_PORTx(7), 0x7},
+	{INT_SMI_LARB_CMD_THRT_CON, 0x370256},},
 	{{SMI_LARB_VC_PRI_MODE, 0x1}, {SMI_LARB_CMD_THRT_CON, 0x370256},
-	{SMI_LARB_SW_FLAG, 0x1}, {INT_SMI_LARB_CMD_THRT_CON, 0x370256},},
+	{SMI_LARB_SW_FLAG, 0x1}, {SMI_LARB_WRR_PORTx(5), 0x7},
+	{SMI_LARB_WRR_PORTx(6), 0x7}, {SMI_LARB_WRR_PORTx(7), 0x7},
+	{INT_SMI_LARB_CMD_THRT_CON, 0x370256},},
 	{{SMI_LARB_CMD_THRT_CON, 0x370256}, {SMI_LARB_SW_FLAG, 0x1},
 	{INT_SMI_LARB_CMD_THRT_CON, 0x370256},},
 	{{SMI_LARB_CMD_THRT_CON, 0x370256}, {SMI_LARB_SW_FLAG, 0x1},
