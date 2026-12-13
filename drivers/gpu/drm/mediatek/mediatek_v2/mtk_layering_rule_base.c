@@ -4352,10 +4352,33 @@ static int check_cross_pipe_rpo(
 	return 0;
 }
 
+/* Whether c scales by the same ratio as ref, within a pixel */
+static int is_same_ratio(struct drm_mtk_layer_config *ref,
+			 struct drm_mtk_layer_config *c)
+{
+	int diff_w, diff_h;
+
+	if (!ref->dst_width || !ref->dst_height) {
+		DDPPR_ERR("%s:ref dst(%dx%d)\n", __func__, ref->dst_width,
+			  ref->dst_height);
+		return -EINVAL;
+	}
+
+	diff_w = (c->dst_width * ref->src_width + (ref->dst_width - 1)) /
+		 ref->dst_width - c->src_width;
+	diff_h = (c->dst_height * ref->src_height + (ref->dst_height - 1)) /
+		 ref->dst_height - c->src_height;
+	if (abs(diff_w) > 1 || abs(diff_h) > 1)
+		return false;
+
+	return true;
+}
+
 static int RPO_rule(struct drm_crtc *crtc,
 		struct drm_mtk_layering_info *disp_info, int disp_idx)
 {
 	struct drm_mtk_layer_config *c = NULL;
+	struct drm_mtk_layer_config *ref_layer = NULL;
 	struct mtk_rect src_layer_roi = {0};
 	struct mtk_rect dst_layer_roi = {0};
 	struct mtk_rect src_roi = {0};
@@ -4387,6 +4410,17 @@ static int RPO_rule(struct drm_crtc *crtc,
 	for (i = 0; i < disp_info->layer_num[disp_idx]; i++) {
 		c = &disp_info->input_config[disp_idx][i];
 
+		/*
+		 * The MT6885 family resizer sits between OVL0_2L and OVL0 and
+		 * scales all that OVL0_2L blends, the bottom layers. So a layer
+		 * can only go through it if all the layers below it do, as the
+		 * 4.14 kernel had it: stop at the first layer that cannot.
+		 * Otherwise a layer above unscaled ones was resized, the RSZ
+		 * scaled what OVL0_2L held instead, and OVL0_2L underflowed.
+		 */
+		if (private->data->mmsys_id == MMSYS_MT6885 && i != scale_cnt)
+			break;
+
 		/*if (i == 0 && c->src_fmt == MTK_DRM_FORMAT_DIM)
 		 *	continue;
 		 */
@@ -4402,6 +4436,15 @@ static int RPO_rule(struct drm_crtc *crtc,
 
 		if (!is_rsz_valid(c))
 			continue;
+
+		/* One resizer: all the layers it scales need the same ratio */
+		if (private->data->mmsys_id == MMSYS_MT6885) {
+			if (!ref_layer)
+				ref_layer = c;
+			else if (is_same_ratio(ref_layer, c) <= 0 &&
+				 is_same_ratio(c, ref_layer) <= 0)
+				break;
+		}
 
 		if (!(!(mtk_crtc->is_dual_pipe) &&
 			(i == 0 && private && private->data &&
