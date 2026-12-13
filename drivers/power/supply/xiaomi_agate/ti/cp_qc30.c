@@ -1276,6 +1276,28 @@ void cp_statemachine(struct cp_qc30_data *chip)
 	}
 }
 
+/*
+ * The 4.14 battery driver kept the phone awake for the whole charge; it no
+ * longer does. Stay awake while the charge pump is entered and runs, where
+ * this work steps VBUS every 100 or 500 ms, and let the phone sleep in the
+ * switching charger states and once charging stops.
+ */
+static void cp_hold_awake(struct cp_qc30_data *chip)
+{
+	switch (pm_state.state) {
+	case CP_STATE_FLASH2_ENTRY:
+	case CP_STATE_FLASH2_ENTRY_1:
+	case CP_STATE_FLASH2_ENTRY_3:
+	case CP_STATE_FLASH2_TUNE:
+	case CP_STATE_FLASH2_DELAY:
+		pm_stay_awake(chip->dev);
+		break;
+	default:
+		pm_relax(chip->dev);
+		break;
+	}
+}
+
 static void cp_workfunc(struct work_struct *work)
 {
 	struct cp_qc30_data *chip = container_of(work, struct cp_qc30_data,
@@ -1315,14 +1337,18 @@ static void cp_workfunc(struct work_struct *work)
 		cp_set_qc_bus_protections(HVDCP3_NONE);
 		if (pm_state.bms_fastcharge_mode)
 			qc3_set_bms_fastcharge_mode(false);
+		pm_relax(chip->dev);
 		return;
 	}
 
+	cp_hold_awake(chip);
 	if (pm_state.usb_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
 		schedule_delayed_work(&chip->qc3_pm_work,
 			msecs_to_jiffies(PM_WORK_TIME_500MS));
 	else if (pm_state.usb_type == POWER_SUPPLY_TYPE_USB_HVDCP_3_PLUS)
 		schedule_delayed_work(&chip->qc3_pm_work, msecs_to_jiffies(100));
+	else
+		pm_relax(chip->dev);
 }
 
 static int cp_qc30_notifier_call(struct notifier_block *nb,
@@ -1496,6 +1522,7 @@ static int cp_qc30_probe(struct platform_device *pdev)
 	pm_state.ibus_lmt_curr = sys_config.bus_curr_lp_lmt;
 
 	INIT_DELAYED_WORK(&chip->qc3_pm_work, cp_workfunc);
+	device_init_wakeup(chip->dev, true);
 
 	cp_qc30_register_notifier(chip);
 
@@ -1509,6 +1536,7 @@ static void cp_qc30_remove(struct platform_device *pdev)
 	struct cp_qc30_data *chip = platform_get_drvdata(pdev);
 
 	cancel_delayed_work(&chip->qc3_pm_work);
+	device_init_wakeup(chip->dev, false);
 }
 
 static const struct of_device_id cp_qc30_of_match[] = {
