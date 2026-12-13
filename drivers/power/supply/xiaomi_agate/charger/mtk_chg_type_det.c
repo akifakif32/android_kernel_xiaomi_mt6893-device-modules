@@ -1696,35 +1696,6 @@ static void mt_charger_remove(struct platform_device *pdev)
 
 }
 
-#ifdef CONFIG_PM_SLEEP
-static int mt_charger_suspend(struct device *dev)
-{
-	/* struct mt_charger *mt_charger = dev_get_drvdata(dev); */
-	return 0;
-}
-
-static int mt_charger_resume(struct device *dev)
-{
-	struct platform_device *pdev = to_platform_device(dev);
-	struct mt_charger *mt_charger = platform_get_drvdata(pdev);
-
-	if (!mt_charger) {
-		pr_info("%s: get mt_charger failed\n", __func__);
-		return -ENODEV;
-	}
-
-	power_supply_changed(mt_charger->chg_psy);
-	power_supply_changed(mt_charger->ac_psy);
-	power_supply_changed(mt_charger->usb_psy);
-	power_supply_changed(mt_charger->main_psy);
-
-	return 0;
-}
-#endif
-
-static SIMPLE_DEV_PM_OPS(mt_charger_pm_ops, mt_charger_suspend,
-	mt_charger_resume);
-
 static const struct of_device_id mt_charger_match[] = {
 	{ .compatible = "mediatek,mt-charger", },
 	{ },
@@ -1735,7 +1706,6 @@ static struct platform_driver mt_charger_driver = {
 	.driver = {
 		.name = "mt-charger-det",
 		.owner = THIS_MODULE,
-		.pm = &mt_charger_pm_ops,
 		.of_match_table = mt_charger_match,
 	},
 };
