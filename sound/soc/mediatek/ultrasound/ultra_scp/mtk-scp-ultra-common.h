@@ -65,6 +65,13 @@
 #endif
 
 
+/*
+ * audio_dsp_legacy/mtk-dsp-common.h (included before this header by the afe
+ * drivers) defines these with a different signature; ultra_scp users need the
+ * (dev, name) form, which is what the redefinition has always selected.
+ */
+#undef aud_wake_lock_init
+#undef aud_wake_lock_destroy
 #define aud_wake_lock_init(dev, name) wakeup_source_register(dev, name)
 #define aud_wake_lock_destroy(ws) wakeup_source_destroy(ws)
 #define aud_wake_lock(ws) __pm_stay_awake(ws)
