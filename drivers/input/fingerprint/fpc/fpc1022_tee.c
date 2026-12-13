@@ -333,9 +333,9 @@ static ssize_t wakeup_enable_set(struct device *dev,
 				 struct device_attribute *attr, const char *buf,
 				 size_t count)
 {
+/*
 	struct fpc1022_data *fpc1022 = dev_get_drvdata(dev);
 
-/*
 	if (!strncmp(buf, "enable", strlen("enable"))) {
 		fpc1022->wakeup_enabled = true;
 		smp_wmb();

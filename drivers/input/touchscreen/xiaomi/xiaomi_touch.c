@@ -1023,7 +1023,7 @@ static int xiaomi_touch_probe(struct platform_device *pdev)
 		goto parse_dt_err;
 	}
 	pdata->phy_base = virt_to_phys(pdata->raw_data);
-	pr_info("%s: kernel base:%lld, phy base:%lld\n", __func__,	(unsigned long)pdata->raw_data, (unsigned long)pdata->phy_base);
+	pr_info("%s: kernel base:%lu, phy base:%lu\n", __func__,	(unsigned long)pdata->raw_data, (unsigned long)pdata->phy_base);
 
 	pr_info("%s enter\n", __func__);
 

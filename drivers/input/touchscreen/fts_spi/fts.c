@@ -239,7 +239,7 @@ static ssize_t fts_fwupdate_store(struct device *dev,
 	mode[1] = 1;
 
 	/* reading out firmware upgrade parameters */
-	sscanf(buf, "%100s %d %d", path, &mode[0], &mode[1]);
+	sscanf(buf, "%99s %d %d", path, &mode[0], &mode[1]);
 	logError(1, "%s fts_fwupdate_store: mode = %s \n", tag, path);
 
 	ret = flashProcedure(path, mode[0], mode[1]);
@@ -4924,7 +4924,7 @@ int fts_fw_update(struct fts_ts_info *info, const char *fw_name, int force)
 *	Function called by the delayed workthread executed after the probe in order to perform the fw update flow
 *	@see  fts_fw_update()
 */
-static void fts_fw_update_auto(struct work_struct *work)
+static void __maybe_unused fts_fw_update_auto(struct work_struct *work)
 {
 	struct delayed_work *fwu_work =
 	    container_of(work, struct delayed_work, work);
@@ -5914,7 +5914,6 @@ static void fts_update_touchmode_data(void)
 	int i, j, ret = 0;
 	u8 set_cmd[10] = {0xc0, 0x05, 0x01, 0x00, 0x78, 0x0f, 0x06, 0x0f, 0x01, 0x06};
 	u8 get_cmd[2] = {0xc0, 0x13};
-	u8 get_value[8] = {0x0,};
 	int temp_value = 0;
 	const struct fts_hw_platform_data *bdata = fts_info->board;
 	static bool expert_mode = false;

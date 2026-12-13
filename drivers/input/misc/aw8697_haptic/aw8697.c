@@ -811,7 +811,7 @@ static int aw8697_haptic_set_gain(struct aw8697 *aw8697, unsigned char gain)
 		comp_gain = gain * AW8697_VBAT_REFER / aw8697->vbat;
 		if (comp_gain > (128 * AW8697_VBAT_REFER / AW8697_VBAT_MIN)) {
 			comp_gain = 128 * AW8697_VBAT_REFER / AW8697_VBAT_MIN;
-			pr_debug("%s: comp gain limit is %d ", comp_gain);
+			pr_debug("%s: comp gain limit is %d ", __func__, comp_gain);
 		}
 		pr_info("%s: enable vbat comp, level = %x comp level = %x", __func__,
 			   gain, comp_gain);
@@ -3315,7 +3315,7 @@ static void aw8697_haptics_set_gain_work_routine(struct work_struct *work)
 		comp_level = aw8697->level * AW8697_VBAT_REFER / aw8697->vbat;
 		if (comp_level > (128 * AW8697_VBAT_REFER / AW8697_VBAT_MIN)) {
 			comp_level = 128 * AW8697_VBAT_REFER / AW8697_VBAT_MIN;
-			pr_debug("%s: comp level limit is %d ", comp_level);
+			pr_debug("%s: comp level limit is %d ", __func__, comp_level);
 		}
 		pr_info("%s: enable vbat comp, level = %x comp level = %x", __func__,
 			   aw8697->level, comp_level);
@@ -4132,7 +4132,7 @@ static ssize_t aw8697_custom_wave_store(struct device *dev,
 	int ret;
 	period_size = (aw8697->ram.base_addr >> 2);
 	offset = 0;
-	pr_debug(" write szie %d, period size %d", count, period_size);
+	pr_debug(" write szie %zu, period size %lu", count, period_size);
 	if (count % period_size || count < period_size)
 		rb_end();
 	atomic_set(&aw8697->is_in_write_loop, 1);
