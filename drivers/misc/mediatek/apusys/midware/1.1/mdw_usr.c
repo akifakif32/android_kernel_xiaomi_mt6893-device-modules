@@ -511,7 +511,7 @@ int mdw_usr_mem_free(struct apusys_mem *um, struct mdw_usr *u)
 		if (mm->kmem.fd == um->fd &&
 			mm->kmem.mem_type == um->mem_type &&
 			mm->kmem.uidr == um->khandle) {
-			mdw_mem_debug("get mem fd(%d) type(%d) kd(%x) idr(%u)\n",
+			mdw_mem_debug("get mem fd(%d) type(%d) kd(%llx) idr(%u)\n",
 				mm->kmem.fd, mm->kmem.mem_type,
 				mm->kmem.khandle, mm->kmem.uidr);
 
@@ -528,7 +528,7 @@ int mdw_usr_mem_free(struct apusys_mem *um, struct mdw_usr *u)
 	if (mm)
 		u->iova_size = u->iova_size - mm->kmem.iova_size;
 	else
-		mdw_mem_debug("Not found fd(%d) type(%d) khandle(%d)\n",
+		mdw_mem_debug("Not found fd(%d) type(%d) khandle(%llx)\n",
 				um->fd, um->mem_type, um->khandle);
 
 	mutex_unlock(&u->mtx);

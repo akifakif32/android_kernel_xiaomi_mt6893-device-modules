@@ -261,8 +261,8 @@ static ssize_t mdw_dbg_write_test(struct file *flip,
 {
 	char *tmp, *token, *cursor;
 	int ret, i, test;
-	const int max_arg = 2;
-	unsigned int args[max_arg];
+	unsigned int args[2];
+	const int max_arg = ARRAY_SIZE(args);
 
 	tmp = kzalloc(count + 1, GFP_KERNEL);
 	if (!tmp)

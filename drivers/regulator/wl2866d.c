@@ -623,9 +623,13 @@ static int wl2866d_driver_register(int index, struct regmap *regmap)
 	}
 
 	wl2866d_dev.pdevice->driver_data = regmap;
-	sysfs_create_file(&(wl2866d_dev.pdevice->kobj), &dev_attr_status.attr);
-	sysfs_create_file(&(wl2866d_dev.pdevice->kobj), &dev_attr_info.attr);
-	sysfs_create_file(&(wl2866d_dev.pdevice->kobj), &dev_attr_enable.attr);
+	/* sysfs_create_file() is __must_check in 6.12; a missing node is not fatal, as in 4.14 */
+	if (sysfs_create_file(&(wl2866d_dev.pdevice->kobj), &dev_attr_status.attr))
+		wl2866d_debug("Create status node failed\n");
+	if (sysfs_create_file(&(wl2866d_dev.pdevice->kobj), &dev_attr_info.attr))
+		wl2866d_debug("Create info node failed\n");
+	if (sysfs_create_file(&(wl2866d_dev.pdevice->kobj), &dev_attr_enable.attr))
+		wl2866d_debug("Create enable node failed\n");
 
 	return 0;
 }

@@ -254,12 +254,14 @@ static DEFINE_SPINLOCK(g_register_spinlock);
 bool mme_register_buffer(unsigned int module, char *module_buf_name, unsigned int type,
 						unsigned int buffer_size)
 {
+#if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
 	unsigned long va;
 	unsigned long pa;
 	char module_aee_name[256];
+	int ret;
+#endif
 	unsigned long flags = 0;
 	unsigned int module_buf_size = buffer_size;
-	int ret;
 
 	DEFINE_SPINLOCK(t_spinlock);
 
