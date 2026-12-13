@@ -531,23 +531,6 @@ static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 		lcm_dcs_write(ctx, d, ARRAY_SIZE(d));			\
 	})
 
-static int lcm_dcs_read(struct lcm *ctx, u8 cmd, void *data, size_t len)
-{
-	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
-	ssize_t ret;
-
-	if (ctx->error < 0)
-		return 0;
-
-	ret = mipi_dsi_dcs_read(dsi, cmd, data, len);
-	if (ret < 0) {
-		dev_err(ctx->dev, "error %d reading dcs seq:(%#x)\n", ret, cmd);
-		ctx->error = ret;
-	}
-
-	return ret;
-}
-
 static void push_table(struct lcm *ctx, struct k11t_lcm_cmd *table,
 		       unsigned int count)
 {
@@ -1400,7 +1383,7 @@ static void panel_set_gir_on_read_B8reg(void)
 			&(*(char *)(cmd_msg->rx_buf[0] + j)), gir_on_write_cmd3[j+1]);
 	}
 
-	pr_info("%s:cmd_msg->rx_len[0] = %d cmd_msg->rx_buf %02x%02x%02x%02x\n", __func__, cmd_msg->rx_len[0],
+	pr_info("%s:cmd_msg->rx_len[0] = %zu cmd_msg->rx_buf %02x%02x%02x%02x\n", __func__, cmd_msg->rx_len[0],
 		*(unsigned char *)(cmd_msg->rx_buf[0]), *(unsigned char *)(cmd_msg->rx_buf[0] + 1),
 		*(unsigned char *)(cmd_msg->rx_buf[0] + 2), *(unsigned char *)(cmd_msg->rx_buf[0] + 3));
 	pr_info("%s read lcm gir_on_write_cmd3 %x %x %x %x %x\n", __func__,

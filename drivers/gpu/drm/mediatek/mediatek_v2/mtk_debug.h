@@ -65,6 +65,11 @@ enum MTK_DSI_CMD_V2_SCN_OPS {
 	DSI_CMD_V2_SCN_NUM
 };
 
+/* declared here so that the prototypes below do not create function-local types */
+struct mtk_ddp_comp;
+struct mtk_plane_state;
+struct drm_framebuffer;
+
 extern int mtk_disp_hrt_bw_dbg(void);
 extern int mtk_mdp_rsz_bypass_info(struct mtk_ddp_comp *comp);
 
