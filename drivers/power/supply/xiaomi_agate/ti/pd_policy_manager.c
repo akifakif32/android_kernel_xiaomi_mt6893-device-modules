@@ -1829,12 +1829,14 @@ static void usbpd_pm_workfunc(struct work_struct *work)
 			internal = PM_WORK_RUN_NORMAL_INTERVAL;
 
 		pdpm->ibatt_count_index = 1000 / internal;
+		pm_stay_awake(pdpm->dev);
 		schedule_delayed_work(&pdpm->pm_work,
 				msecs_to_jiffies(internal));
 	} else {
 		/* post process for sc8551 bypass */
 		if (pdpm->cp.sc8551_charge_mode != NOT_SUPPORT)
 			usbpd_pm_sc8551_reset_statue(pdpm);
+		pm_relax(pdpm->dev);
 	}
 
 }
@@ -1849,6 +1851,7 @@ static void usbpd_pm_disconnect(struct usbpd_pm *pdpm)
 
 	cancel_delayed_work_sync(&pdpm->pm_work);
 	cancel_delayed_work_sync(&pdpm->thermal_level_smooth);
+	pm_relax(pdpm->dev);
 	usbpd_check_usb_psy(pdpm);
 
 	//ret = charger_manager_set_current_limit((pdpm->bat_curr_max * 1000), BQ_FCC);
@@ -1903,6 +1906,7 @@ static void usbpd_pd_contact(struct usbpd_pm *pdpm, bool connected)
 			pr_err("Failed to read pd type!\n");
 
 		if (val.intval == POWER_SUPPLY_PD_APDO) {
+			pm_stay_awake(pdpm->dev);
 			schedule_delayed_work(&pdpm->pm_work, 0);
 			schedule_delayed_work(&pdpm->thermal_level_smooth, 0);
 		}
@@ -1931,6 +1935,7 @@ static void usbpd_pps_non_verified_contact(struct usbpd_pm *pdpm, bool connected
 			pr_err("Failed to read pd type!\n");
 
 		if (val.intval == POWER_SUPPLY_PD_APDO) {
+			pm_stay_awake(pdpm->dev);
 			schedule_delayed_work(&pdpm->pm_work, 5*HZ);
 			schedule_delayed_work(&pdpm->thermal_level_smooth, 5*HZ);
 		}
@@ -2186,6 +2191,15 @@ static int usbpd_pm_probe(struct platform_device *pdev)
 
 	pdpm->dev = dev;
 
+	/*
+	 * The policy steps the PPS adapter and the charge pumps every 100 to
+	 * 500 ms from a delayed work. On 4.14 the battery driver kept the
+	 * phone awake for the whole charge; it no longer does (MTK's 6.12
+	 * one does not either), so stay awake while the policy runs, as
+	 * MTK's 6.12 PE5 algorithm does for its charge pumps.
+	 */
+	device_init_wakeup(dev, true);
+
 	pdpm->sc_bypass_enable = 0;
 
 	ret = pd_policy_parse_dt(pdpm);
@@ -2227,6 +2241,7 @@ static void usbpd_pm_remove(struct platform_device *pdev)
 	cancel_work(&__pdpm->cp_psy_change_work);
 	cancel_work(&__pdpm->usb_psy_change_work);
 	cancel_delayed_work(&__pdpm->thermal_level_smooth);
+	device_init_wakeup(__pdpm->dev, false);
 }
 
 static const struct of_device_id usbpd_pm_of_match[] = {
