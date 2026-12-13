@@ -472,7 +472,7 @@ int zcv_filter_add(struct zcv_filter *zf)
 			avgc = 0;
 
 		if (dtime.tv_sec < time_thread) {
-			bm_err("zcvf, no update time:%ld %d avgc:%d avgc_thread\n",
+			bm_err("zcvf, no update time:%ld %d avgc:%d avgc_thread:%d\n",
 				(long)dtime.tv_sec, time_thread,
 				avgc, avgc_thread);
 			return 0;
@@ -501,7 +501,7 @@ void zcv_filter_dump(struct zcv_filter *zf)
 	ktime_get_boottime_ts64(&now_time);
 	dtime.tv_sec = 0;
 	dtime.tv_nsec = 0;
-	bm_debug("zcvf dump:fidx:%d lidx:%d size:%d now:%ld zcvt:%d avgc:%d\n",
+	bm_debug("zcvf dump:fidx:%d lidx:%d size:%d now:%lld zcvt:%d avgc:%d\n",
 			zf->fidx,
 			zf->lidx,
 			zf->size,
@@ -510,7 +510,7 @@ void zcv_filter_dump(struct zcv_filter *zf)
 			fg_cust_data.sleep_current_avg / 10);
 	for (i = 0; i < ZCV_LOG_LEN; i++) {
 		dtime = timespec64_sub(now_time, zf->log[i].time);
-		bm_debug("zcvf idx:%d car:%d avgc:%d dcar:%d time:%ld dtime_p:%d dtime_n:%ld\n",
+		bm_debug("zcvf idx:%d car:%d avgc:%d dcar:%d time:%lld dtime_p:%d dtime_n:%lld\n",
 			i,
 			zf->log[i].car,
 			zf->log[i].avgcurrent,
@@ -546,7 +546,7 @@ bool zcv_check(struct zcv_filter *zf)
 		log = &zf->log[idx];
 		dtime = timespec64_sub(now_time, log->time);
 
-		bm_debug("zcvf i:%d i_intime:%d idx:%d dtime_now:%ld avgc_prev:%d car:%d %d ot:%d\n",
+		bm_debug("zcvf i:%d i_intime:%d idx:%d dtime_now:%lld avgc_prev:%d car:%d %d ot:%d\n",
 			i, i_intime, idx, dtime.tv_sec, log->avgcurrent,
 			log->car, fg_coulomb,
 			dtime.tv_sec > time_thread);
@@ -1961,7 +1961,7 @@ void fg_update_sw_iavg(void)
 	ktime_get_boottime_ts64(&now_time);
 
 	diff = timespec64_sub(now_time, gm.sw_iavg_time);
-	bm_debug("[%s]diff time:%ld iavg:%d\n",
+	bm_debug("[%s]diff time:%lld iavg:%d\n",
 		__func__,
 		diff.tv_sec,
 		gm.sw_iavg);
@@ -1977,7 +1977,7 @@ void fg_update_sw_iavg(void)
 			if (gauge_get_hw_version() < GAUGE_HW_V2000)
 				wakeup_fg_algo(FG_INTR_IAVG);
 		}
-		bm_debug("[%s]time:%ld car:%d %d iavg:%d ht:%d lt:%d gap:%d\n",
+		bm_debug("[%s]time:%lld car:%d %d iavg:%d ht:%d lt:%d gap:%d\n",
 			__func__,
 			diff.tv_sec, fg_coulomb, gm.sw_iavg_car, gm.sw_iavg,
 			gm.sw_iavg_ht, gm.sw_iavg_lt, gm.sw_iavg_gap);
@@ -2984,6 +2984,8 @@ void fg_daemon_comm_INT_data(char *rcv, char *ret)
 
 			bm_err("get FG_GET_ZCV_INTR_CURR %d\n", zcv_cur);
 		}
+		/* a GET command must not fall into FG_SET_SOC and overwrite gm.soc */
+		break;
 
 	case FG_SET_SOC:
 		{
@@ -4173,7 +4175,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 			ktime_get_boottime_ts64(&now_time);
 			diff = timespec64_sub(now_time, gm.uisoc_oldtime);
 
-			bm_debug("[fg_res] FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d GM3:%d old:%d diff=%ld\n",
+			bm_debug("[fg_res] FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d GM3:%d old:%d diff=%lld\n",
 				daemon_ui_soc, gm.ui_soc,
 				gm.disableGM30, old_uisoc, diff.tv_sec);
 			gm.uisoc_oldtime = now_time;

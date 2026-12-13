@@ -190,19 +190,6 @@ static int ln8000_set_sw_freq(struct ln8000_info *info, unsigned int cfg)
 }
 #endif
 
-static int ln8000_set_disovl(struct ln8000_info *info, u8 cfg)
-{
-	int ret;
-
-	ln8000_write_reg(info, LN8000_REG_LION_CTRL, 0xAA);
-
-	ret = ln8000_update_reg(info, 0x3A, 0x7, cfg);    // TRIM_ADC[2:0] DISOVL_CFG
-
-	ln8000_write_reg(info, LN8000_REG_LION_CTRL, 0x00);
-
-	return ret;
-}
-
 static int ln8000_set_vac_ovp(struct ln8000_info *info, unsigned int ovp_th)
 {
 	u8 cfg;
@@ -1513,7 +1500,8 @@ static int ln8000_get_dev_role(struct i2c_client *client)
 
 	dev_info(&client->dev, "%s: matched to %s\n", __func__, of_id->compatible);
 
-	return (int)of_id->data;
+	/* of_id->data is a small integer id stored as a pointer; go via unsigned long (pointer-sized) to avoid a narrowing cast */
+	return (int)(unsigned long)of_id->data;
 }
 
 static int ln8000_parse_dt(struct ln8000_info *info)
@@ -1704,7 +1692,7 @@ static int ln8000_get_ibus_curr(struct charger_device *chg_dev, u32 *ibus_curr)
 static int ln8000_get_battery_temp(struct charger_device *chg_dev, int *bat_temp)
 {
 	struct ln8000_info *info = charger_get_data(chg_dev);
-	int ret;
+	int ret = 0;
 
 	if (info->pdata->tbat_mon_disable) {
 		*bat_temp = 0;
@@ -1713,18 +1701,6 @@ static int ln8000_get_battery_temp(struct charger_device *chg_dev, int *bat_temp
 		*bat_temp = info->tbat_uV;
 		ln_info("ti_battery_temperature: adc_tbat=%d\n", info->tbat_uV);
 	}
-
-	return ret;
-}
-
-static int ln8000_get_die_temp(struct charger_device *chg_dev, int *die_temp)
-{
-	struct ln8000_info *info = charger_get_data(chg_dev);
-	int ret;
-
-	ret = ln8000_get_adc_data(info, LN8000_ADC_CH_DIETEMP, &info->tdie_dC);
-	*die_temp = info->tdie_dC;
-	ln_info("ti_die_temperature: adc_tdie=%d\n", *die_temp);
 
 	return ret;
 }
@@ -1961,7 +1937,6 @@ static const struct charger_ops ln8000_chg_ops = {
 
 static int ln8000_probe(struct i2c_client *client)
 {
-	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	struct ln8000_info *info;
 	int ret = 0;
 

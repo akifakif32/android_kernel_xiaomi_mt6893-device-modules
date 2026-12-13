@@ -77,7 +77,7 @@ static const unsigned int usb_extcon_cable[] = {
 
 
 #define ANTIBURN_VREF	1800
-#if (CONFIG_CONN_TEMP_NTC == 100)
+#if defined(CONFIG_CONN_TEMP_NTC) && (CONFIG_CONN_TEMP_NTC == 100)
 #define ANTIBURN_RP	24900
 #else
 #define ANTIBURN_RP	3900
@@ -101,7 +101,7 @@ struct ntc_desc {
 extern int mtk_batt_create_votable;
 extern int mtk_batt_destroy_votable;
 
-#if (CONFIG_CONN_TEMP_NTC == 100)
+#if defined(CONFIG_CONN_TEMP_NTC) && (CONFIG_CONN_TEMP_NTC == 100)
 static struct ntc_desc ntc_table[] = {
 	{-400, 4251000},
 	{-350, 3005000},
@@ -480,7 +480,7 @@ static int mt_charger_set_property(struct power_supply *psy,
 
 	power_supply_get_property(mtk_chg->usb_psy, POWER_SUPPLY_PROP_PD_VERIFY_IN_PROCESS, &pval);
 	if (pval.intval == 1) {
-		pr_info("pd verifing, don't switch data role\n", __func__);
+		pr_info("%s: pd verifing, don't switch data role\n", __func__);
 	} else if (!cti->ignore_usb) {
 		/* usb */
 		if ((mtk_chg->chg_type == STANDARD_HOST) ||
@@ -734,7 +734,7 @@ static int mt_usb_get_property(struct power_supply *psy,
 #endif
 #ifdef CONFIG_XMUSB350_DET_CHG
 	int rc = 0, chg_type = 0;
-	bool vbus_disable;
+	bool vbus_disable = false;
 
 	if (!mtk_chg->chg2_dev)
 		mtk_chg->chg2_dev = get_charger_by_name("secondary_chg");
@@ -970,6 +970,7 @@ static int mt_usb_set_property(struct power_supply *psy,
 		mtk_chg->cti->pd_verifed = val->intval;
 		/*if set pd authentication auto set fastcharge mode*/
 		/*do not break here*/
+		fallthrough;
 	case POWER_SUPPLY_PROP_FASTCHARGE_MODE:
 		pr_info("ffc pd authentic enable ffc\n");
 		chg_set_fastcharge_mode(val->intval);
@@ -1293,7 +1294,7 @@ static int pd_tcp_notifier_call(struct notifier_block *pnb,
 	int rc;
 	union power_supply_propval pval = {0,};
 	struct power_supply	*usb_psy;
-	struct charger_device *chg2_dev;
+	struct charger_device *chg2_dev = NULL;
 
 	if (!chg2_dev)
 		chg2_dev = get_charger_by_name("secondary_chg");

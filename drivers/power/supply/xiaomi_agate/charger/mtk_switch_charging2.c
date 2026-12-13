@@ -1146,7 +1146,7 @@ static bool mtk_switch_check_charging_time(struct charger_manager *info)
 
 	if (info->enable_sw_safety_timer) {
 		ktime_get_boottime_ts64(&time_now);
-		chr_debug("%s: begin: %ld, now: %ld\n", __func__,
+		chr_debug("%s: begin: %lld, now: %lld\n", __func__,
 			swchgalg->charging_begin_time.tv_sec, time_now.tv_sec);
 
 		if (swchgalg->total_charging_time >=

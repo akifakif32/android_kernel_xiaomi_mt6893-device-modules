@@ -58,6 +58,7 @@
 
 #include "cp_qc30.h"
 #include "agate_charger_init.h"
+#undef pr_debug
 #define pr_debug pr_err
 #define BATT_MAX_CHG_VOLT		4450
 #define BATT_FAST_CHG_CURR		5400
@@ -562,7 +563,7 @@ static int cp_set_qc_bus_protections(int hvdcp3_type)
 
 static int cp_enable_sw(bool enable)
 {
-	int ret;
+	int ret = 0;
 	struct power_supply *psy;
 
 	psy = cp_get_sw_psy();
@@ -611,7 +612,7 @@ static int cp_check_fc_enabled(struct cp_qc30_data *chip)
 
 static int cp_check_sw_enabled(void)
 {
-	int ret;
+	int ret = 0;
 	struct power_supply *psy;
 
 	psy = cp_get_sw_psy();

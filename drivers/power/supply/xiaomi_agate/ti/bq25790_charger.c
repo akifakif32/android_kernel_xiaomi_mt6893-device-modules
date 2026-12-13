@@ -393,7 +393,7 @@ static int bq25790_set_arti_vbus_disable(struct bq25790 *bq, bool disable)
 static int bq25790_tune_vbus_volt(bool up, int pulse)
 {
 	int ret, val;
-	struct charger_device *chg2_dev;
+	struct charger_device *chg2_dev = NULL;
 
 	if (!chg2_dev)
 		chg2_dev = get_charger_by_name("secondary_chg");
@@ -573,7 +573,7 @@ static int bq25790_set_charge_current(struct charger_device *chg_dev, u32 curr)
 
 	if (curr < 0 || curr > 6000) {
 		bq_dbg(PR_OEM, "bq25790_api set_charge_current error\n");
-		return ret;
+		return -EINVAL;
 	}
 
 	bq_dbg(PR_OEM, "bq25790_api bq25790_set_charge_current:%d\n", curr);
@@ -821,7 +821,7 @@ static int bq25790_set_input_curr_limit(struct charger_device *chg_dev, u32 curr
 
 	if (curr < 0 || curr > 4000) {
 		bq_dbg(PR_OEM, "bq25790_api set_input_curr_limit error\n");
-		return ret;
+		return -EINVAL;
 	}
 
 	bq_dbg(PR_OEM, "bq25790_api bq25790_set_input_curr_limit:%d\n", curr);
@@ -2027,7 +2027,8 @@ static int bq25790_charger_is_writeable(struct power_supply *psy,
 
 static int bq25790_update_charging_profile(struct bq25790 *bq)
 {
-	int iindpm, fcc;
+	/* HVDCP3 classes without a matching hvdcp_class set neither value: use the SDP default */
+	int iindpm = BQ25790_SDP_IINDPM_MA, fcc = BQ25790_SDP_FCC;
 
 	if (!bq->usb_present || !bq->usb_psy)
 		return 0;
@@ -2127,7 +2128,6 @@ static int bq25790_update_charging_profile(struct bq25790 *bq)
 
 static int bq25790_psy_register(struct bq25790 *bq)
 {
-	int ret;
 	struct power_supply_config bbc_psy_cfg = {};
 
 	bq->bbc_psy_d.name = "bbc";
@@ -2147,7 +2147,7 @@ static int bq25790_psy_register(struct bq25790 *bq)
 	if (IS_ERR(bq->bbc_psy)) {
 		bq_dbg(PR_OEM, "couldn't register battery psy, ret = %ld\n",
 				PTR_ERR(bq->bbc_psy));
-		return ret;
+		return PTR_ERR(bq->bbc_psy);
 	}
 
 	return 0;
@@ -2825,11 +2825,15 @@ static ssize_t bq25790_store_mtbf(struct device *dev,
 	struct bq25790 *bq = dev_get_drvdata(dev);
 	union power_supply_propval prop = {0,};
 	int ret = 0;
+	int mtbf_val = 0;
 
 	if (!is_psy_voter_available(bq))
 		return -EAGAIN;
 
-	ret = sscanf(buf, "%d", &bq->mtbf);
+	/* bq->mtbf is a bool: "%d" would write 4 bytes over it and its neighbours */
+	ret = sscanf(buf, "%d", &mtbf_val);
+	if (ret == 1)
+		bq->mtbf = !!mtbf_val;
 
 	bq25790_update_byte_bits(bq, BQ25790_REG_TIMER_CTRL, 0xFF, 0x07);
 	prop.intval = 288;

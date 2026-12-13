@@ -499,29 +499,6 @@ static int bq2597x_enable_wdt(struct bq2597x *bq, bool enable)
 	return ret;
 }
 
-static int bq2597x_set_wdt(struct bq2597x *bq, int ms)
-{
-	int ret;
-	u8 val;
-
-	if (ms == 500)
-		val = BQ2597X_WATCHDOG_0P5S;
-	else if (ms == 1000)
-		val = BQ2597X_WATCHDOG_1S;
-	else if (ms == 5000)
-		val = BQ2597X_WATCHDOG_5S;
-	else if (ms == 30000)
-		val = BQ2597X_WATCHDOG_30S;
-	else
-		val = BQ2597X_WATCHDOG_30S;
-
-	val <<= BQ2597X_WATCHDOG_SHIFT;
-
-	ret = bq2597x_update_bits(bq, BQ2597X_REG_0B,
-				BQ2597X_WATCHDOG_MASK, val);
-	return ret;
-}
-
 static int bq2597x_enable_batovp(struct bq2597x *bq, bool enable)
 {
 	int ret;
@@ -1129,22 +1106,6 @@ static int bq2597x_set_alarm_int_mask(struct bq2597x *bq, u8 mask)
 	return ret;
 }
 
-static int bq2597x_clear_alarm_int_mask(struct bq2597x *bq, u8 mask)
-{
-	int ret;
-	u8 val;
-
-	ret = bq2597x_read_byte(bq, BQ2597X_REG_0F, &val);
-	if (ret)
-		return ret;
-
-	val &= ~mask;
-
-	ret = bq2597x_write_byte(bq, BQ2597X_REG_0F, val);
-
-	return ret;
-}
-
 static int bq2597x_set_fault_int_mask(struct bq2597x *bq, u8 mask)
 {
 	int ret;
@@ -1155,22 +1116,6 @@ static int bq2597x_set_fault_int_mask(struct bq2597x *bq, u8 mask)
 		return ret;
 
 	val |= mask;
-
-	ret = bq2597x_write_byte(bq, BQ2597X_REG_12, val);
-
-	return ret;
-}
-
-static int bq2597x_clear_fault_int_mask(struct bq2597x *bq, u8 mask)
-{
-	int ret;
-	u8 val;
-
-	ret = bq2597x_read_byte(bq, BQ2597X_REG_12, &val);
-	if (ret)
-		return ret;
-
-	val &= ~mask;
 
 	ret = bq2597x_write_byte(bq, BQ2597X_REG_12, val);
 
@@ -1734,7 +1679,6 @@ static int sc8551_set_charge_mode(struct charger_device *chg_dev, int mode)
 {
 	struct bq2597x *bq = charger_get_data(chg_dev);
 	int ret = 0;
-	u8 val = 0;
 
 	ret = bq2597x_set_charge_mode(bq, mode);
 
@@ -2529,7 +2473,7 @@ static int bq2597x_psy_register(struct bq2597x *bq)
 	bq->fc2_psy = devm_power_supply_register(bq->dev,
 			&bq->psy_desc, &bq->psy_cfg);
 	if (IS_ERR(bq->fc2_psy)) {
-		bq_err("failed to register fc2_psy:%d\n",
+		bq_err("failed to register fc2_psy:%ld\n",
 				PTR_ERR(bq->fc2_psy));
 		return PTR_ERR(bq->fc2_psy);
 	}

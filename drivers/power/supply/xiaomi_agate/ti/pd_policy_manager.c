@@ -33,6 +33,7 @@
 #include <linux/battery.h>
 #include "agate_charger_init.h"
 
+#undef pr_debug
 #define pr_debug pr_err
 #define PD_SRC_PDO_TYPE_FIXED		0
 #define PD_SRC_PDO_TYPE_BATTERY		1
@@ -812,7 +813,7 @@ static int usbpd_pm_enable_cp_sec(struct usbpd_pm *pdpm, bool enable)
 	if (!pdpm->cp_sec_psy)
 		return -ENODEV;
 
-	charger_dev_enable(pdpm->ch4_dev, enable);
+	ret = charger_dev_enable(pdpm->ch4_dev, enable);
 
 	return ret;
 }
@@ -868,7 +869,7 @@ static int usbpd_pm_check_cp_sec_enabled(struct usbpd_pm *pdpm)
 	if (!pdpm->cp_sec_psy)
 		return -ENODEV;
 
-	charger_dev_is_enabled(pdpm->ch4_dev, &pdpm->cp_sec.charge_enabled);
+	ret = charger_dev_is_enabled(pdpm->ch4_dev, &pdpm->cp_sec.charge_enabled);
 
 	pr_debug("pdpm->cp_sec.charge_enabled:%d\n", pdpm->cp_sec.charge_enabled);
 	return ret;
@@ -1031,7 +1032,7 @@ static void usbpd_pm_evaluate_src_caps(struct usbpd_pm *pdpm)
 		adapter_33w_flag = true;
 
 	if (pdpm->pps_supported) {
-		pr_info("PPS supported, preferred APDO pos:%d, max volt:%d, current:%d, apdo_max:%d\n",
+		pr_info("PPS supported, preferred APDO pos:%d, max volt:%d, current:%d, apdo_max:%lu\n",
 				pdpm->apdo_selected_pdo,
 				pdpm->apdo_max_volt,
 				pdpm->apdo_max_curr,

@@ -108,7 +108,7 @@ Bit14-Bit0: Number of Pules
 #define ATTACH_RECHECK_DELAY	1500
 #define MAX_RECHECK_COUNT	4
 
-static const enum power_supply_type const xmusb350_apsd_results[] = {
+static const enum power_supply_type xmusb350_apsd_results[] = {
 	POWER_SUPPLY_TYPE_UNKNOWN,
 	POWER_SUPPLY_TYPE_USB,
 	POWER_SUPPLY_TYPE_USB_CDP,
@@ -843,7 +843,7 @@ static void xmusb350_charger_type_det_work(struct work_struct *work)
 	if (xmusb_type == QC35_DCP || xmusb_type == QC35_HVDCP) {
 		ktime_get_boottime_ts64(&time);
 		if (time.tv_sec < QC_WAIT_PD_CONN_TIME_S) {
-			xm35_err("boot_time %ld, wait pd update status\n", time.tv_sec);
+			xm35_err("boot_time %lld, wait pd update status\n", time.tv_sec);
 			if (chip->hvdcp_en)
 				xmusb350_hvdcp_enable(chip, DISABLE);
 			chip->hvdcp_det_lock = true;
@@ -1596,8 +1596,9 @@ static int load_fw(struct xmusb350_charger *chip, const char *fn, bool force)
 
 	file_data = kmalloc(FIRMWARE_FILE_LENGTH, GFP_KERNEL);
 	file_date_w = kmalloc(FIRMWARE_FILE_LENGTH, GFP_KERNEL);
-	if (rc) {
-		xm35_err("Unable to open firmware %s\n", fn);
+	/* rc was tested here before being set; the check was meant for the two kmalloc() results */
+	if (!file_data || !file_date_w) {
+		xm35_err("Unable to allocate firmware buffers for %s\n", fn);
 		rc = ERROR_REQUESET_FIRMWARE;
 		goto release_firmware;
 	}
@@ -1983,7 +1984,6 @@ static ssize_t update_fw_store(struct device *dev, struct device_attribute *attr
 	error = Program(chip, file_data, file_size);
 	if (!error) {
 		xm35_err("i350 firmware update failed(%d)\n", error);
-		count = error;
 	} else {
 		xm35_err("i350 firmware update succeeded\n");
 	}

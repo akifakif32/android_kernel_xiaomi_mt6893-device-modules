@@ -3963,7 +3963,7 @@ static ssize_t store_BAT_HEALTH(
 	int i = 0, count = 0, value[50];
 
 
-	bm_err("%s, size =%d, str=%s\n", __func__, size, buf);
+	bm_err("%s, size =%zu, str=%s\n", __func__, size, buf);
 
 	strncpy(buf_str, buf, size);
 	/* bm_err("%s, copy str=%s\n", __func__, buf_str); */
@@ -3986,7 +3986,11 @@ static ssize_t store_BAT_HEALTH(
 			else
 				strncpy(copy_str, s+1, chr_size-1);
 
-			kstrtoint(copy_str, 10, &value[count]);
+			if (kstrtoint(copy_str, 10, &value[count])) {
+				bm_err("%s: bad value '%s' at %d\n",
+					__func__, copy_str, count);
+				value[count] = 0;
+			}
 			/* bm_err("::%s::count:%d,%d\n", copy_str, count, value[count]); */
 			s = pch;
 			pch = strchr(pch + 1, ',');
@@ -4001,7 +4005,7 @@ static ssize_t store_BAT_HEALTH(
 		for (i = 0; i < 3; i++)
 			gm.bh_data.times[i].tv_sec = value[i+43];
 
-	bm_err("%s count=%d,serial=%d,source=%d,42:%d, value43:[%d, %ld],value45[%d %ld]\n",
+	bm_err("%s count=%d,serial=%d,source=%d,42:%d, value43:[%d, %lld],value45[%d %lld]\n",
 		__func__,
 		count, gm.bh_data.data[0], gm.bh_data.data[1],
 		gm.bh_data.data[42],

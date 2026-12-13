@@ -92,10 +92,10 @@ void gtimer_dump_list(void)
 	mutex_gtimer_lock();
 	ktime_get_boottime_ts64(&time_now);
 
-	ft_debug("dump gtimer list start %ld\n", time_now.tv_sec);
+	ft_debug("dump gtimer list start %lld\n", time_now.tv_sec);
 	list_for_each(pos, phead) {
 		ptr = container_of(pos, struct gtimer, list);
-		ft_debug("dump list name:%s time:%ld int:%d\n", ptr->name,
+		ft_debug("dump list name:%s time:%lld int:%d\n", ptr->name,
 		ptr->endtime.tv_sec, ptr->interval);
 	}
 	ft_debug("dump list end\n");
@@ -154,13 +154,13 @@ void gtimer_start(struct gtimer *timer, int sec)
 
 	timer->endtime = timespec64_add(time_now, time);
 
-	ft_debug("%s dev:%s name:%s %ld %ld %d\n",
+	ft_debug("%s dev:%s name:%s %lld %lld %d\n",
 		__func__,
 	dev_name(timer->dev), timer->name,
 	time_now.tv_sec, timer->endtime.tv_sec, sec);
 
 	if (list_empty(&timer->list) != true) {
-		ft_debug("%s dev:%s name:%s time:%ld %ld int:%d is not empty\n",
+		ft_debug("%s dev:%s name:%s time:%lld %lld int:%d is not empty\n",
 			__func__,
 		dev_name(timer->dev), timer->name,
 		time_now.tv_sec, timer->endtime.tv_sec, sec);
@@ -222,7 +222,7 @@ static void gtimer_handler(void)
 		ktime_get_boottime_ts64(&time);
 		ptr = container_of(pos, struct gtimer, list);
 
-		ft_info("%s name:%s %ld %ld %d %d\n",
+		ft_info("%s name:%s %lld %lld %d %d\n",
 			__func__,
 		ptr->name, time.tv_sec,
 		ptr->endtime.tv_sec, ptr->interval,
@@ -232,7 +232,7 @@ static void gtimer_handler(void)
 			ptmp = pos;
 			pos = pos->next;
 			list_del_init(ptmp);
-			ft_debug("%s name:%s %ld %d\n",
+			ft_debug("%s name:%s %lld %d\n",
 				__func__,
 			ptr->name,
 			ptr->endtime.tv_sec, ptr->interval);
@@ -302,7 +302,7 @@ static void gtimer_resume(void)
 	int time_interval;
 
 	ktime_get_boottime_ts64(&time);
-	ft_err("%s %ld\n",
+	ft_err("%s %lld\n",
 		__func__,
 		time.tv_sec);
 	gtimer_dump_list();
@@ -312,7 +312,7 @@ static void gtimer_resume(void)
 		ptr = container_of(pos, struct gtimer, list);
 
 		if (timespec64_compare(&time, &ptr->endtime) >= 0) {
-			ft_err("%s now:%ld expired:%s %ld\n",
+			ft_err("%s now:%lld expired:%s %lld\n",
 				__func__,
 				time.tv_sec,
 				ptr->name, ptr->endtime.tv_sec);
@@ -337,7 +337,7 @@ static int gtimer_pm_event(
 	case PM_RESTORE_PREPARE:	/* Going to restore a saved image */
 	case PM_SUSPEND_PREPARE:	/* Going to suspend the system */
 		ktime_get_boottime_ts64(&gtimer_suspend_time);
-		ft_err("[%s] pm_event %lu %ld\n",
+		ft_err("[%s] pm_event %lu %lld\n",
 			__func__, pm_event,
 			gtimer_suspend_time.tv_sec);
 		gtimer_suspend();
@@ -385,7 +385,7 @@ signed int get_dynamic_period(
 		sec = duraction.tv_sec + 1;
 		if (sec <= 10)
 			sec = 10;
-		ft_err("%s time:now:%ld next:%ld diff:%d\n",
+		ft_err("%s time:now:%lld next:%lld diff:%d\n",
 			__func__,
 		gtimer_suspend_time.tv_sec, ptr->endtime.tv_sec, sec);
 	} else

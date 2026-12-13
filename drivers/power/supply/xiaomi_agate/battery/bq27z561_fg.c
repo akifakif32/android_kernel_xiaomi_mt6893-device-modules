@@ -1396,7 +1396,7 @@ static int fg_get_property(struct power_supply *psy, enum power_supply_property 
 					union power_supply_propval *val)
 {
 	struct bq_fg_chip *bq = power_supply_get_drvdata(psy);
-	int ret, status;
+	int ret, status = POWER_SUPPLY_STATUS_UNKNOWN;
 	u16 flags;
 	static int ov_count;
 	int vbat_mv;
@@ -2523,7 +2523,7 @@ static int calc_delta_time(ktime_t time_last, int *delta_time)
 	if (*delta_time < 0)
 		*delta_time = 0;
 
-	bq_dbg(PR_DEBUG,  "now:%ld, last:%ld, delta:%d\n", time_now, time_last, *delta_time);
+	bq_dbg(PR_DEBUG,  "now:%lld, last:%lld, delta:%d\n", time_now, time_last, *delta_time);
 
 	return 0;
 }
@@ -2751,7 +2751,7 @@ static int bq_battery_soc_smooth_tracking(struct bq_fg_chip *bq,
 			last_raw_soc = raw_soc;
 			optimiz_soc += soc_changed;
 			last_optimiz_time = ktime_get();
-			bq_dbg(PR_DEBUG, "optimiz_soc:%d, last_optimiz_time%ld\n",
+			bq_dbg(PR_DEBUG, "optimiz_soc:%d, last_optimiz_time%lld\n",
 					optimiz_soc, last_optimiz_time);
 			if (optimiz_soc > 100)
 				optimiz_soc = 100;
@@ -2945,36 +2945,13 @@ static int bq_parse_dt(struct bq_fg_chip *bq)
 	return 0;
 }
 
+/*
+ * Set on the boards before P0 (androidboot.hwversion 3.0.0, 3.10.0 or 3.20.0),
+ * which have the gauge on I2C9. The 4.14 driver was built in and read the
+ * hardware version with __setup(); a module cannot, and the production
+ * boards keep the default.
+ */
 static bool before_P0;
-static const char *HwVersion[] = {
-	"3.0.0",
-	"3.10.0",
-	"3.20.0",
-};
-
-static int __init early_parse_hwversion(char *p)
-{
-	char* hwid_ptr = NULL;
-	int i = 0;
-
-	pr_info("get hwversion from cmdline : %s\n",p);
-
-	if (p) {
-		for (i = 0; i < 3; i++) {
-			hwid_ptr = strstr(p, HwVersion[i]);
-			if (hwid_ptr != NULL) {
-				before_P0 = true;
-				pr_info("get hwversion from cmdline flag : %d\n", before_P0);
-				return 0;
-			}
-		}
-		before_P0 = false;
-		pr_info("get hwversion from cmdline flag : %d\n", before_P0);
-	}
-
-	return 0;
-}
-__setup("androidboot.hwversion=", early_parse_hwversion);
 
 static struct regmap_config i2c_bq27z561_regmap_config = {
 	.reg_bits  = 8,
@@ -2989,7 +2966,7 @@ static int bq_fg_probe(struct i2c_client *client)
 	struct bq_fg_chip *bq;
 	u8 *regs;
 
-	pr_info("bq->chip:%d,model_name:%s\n",id->driver_data, (char *)id->name);
+	pr_info("bq->chip:%lu,model_name:%s\n",id->driver_data, (char *)id->name);
 	if ((id->driver_data == BQ27Z561_I2C0 && before_P0 == false) ||
 		(id->driver_data == BQ27Z561_I2C9 && before_P0 == true)) {
 		pr_info("No such device\n");
