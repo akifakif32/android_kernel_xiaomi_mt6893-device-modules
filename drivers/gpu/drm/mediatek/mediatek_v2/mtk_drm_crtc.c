@@ -3638,50 +3638,6 @@ int mtk_drm_set_dmr_binset(struct drm_crtc *crtc, unsigned int binset)
 }
 
 //#ifdef OPLUS_DISPLAY_FEATURE_DMR
-static int oplus_display_demura_binset_by_fps(struct drm_crtc *crtc)
-{
-	bool bl_mode = 0;
-	u32 refresh_rate = 120;
-	struct cus_own_data t_cus_data = {0};
-	struct oplus_cus_data t_oplus_cus_data = {0};
-	struct oplus_cus_binset *p_cus_binset = NULL;
-	uint8_t t_binset_num = 0;
-	t_cus_data.data = &t_oplus_cus_data;
-
-	//binset cus by fps/mode
-	refresh_rate = drm_mode_vrefresh(&crtc->state->mode);
-	oplus_display_panel_get_pwm_pulse(&bl_mode);
-	DDPINFO("mode id = %d refresh rate = %d\n", bl_mode, refresh_rate);
-
-	mtk_drm_get_dmr_cus_own_data(crtc, &t_cus_data);
-	if (t_oplus_cus_data.mode_num != 0 && t_oplus_cus_data.mode_num <= 3) {
-		for (int i_mode = 0; i_mode < t_oplus_cus_data.mode_num; i_mode++) {
-			if (t_oplus_cus_data.t_binset[i_mode].mode_id == bl_mode) {
-				DDPINFO("mode id match = %d \n", t_oplus_cus_data.t_binset[i_mode].mode_id);
-				p_cus_binset = &(t_oplus_cus_data.t_binset[i_mode]);
-				for (int i = 0; i < p_cus_binset->fps_num; i++) {
-					if (p_cus_binset->t_binset_data[i].fps == refresh_rate) {
-						mtk_drm_set_dmr_binset(crtc, p_cus_binset->t_binset_data[i].binset_num);
-						DDPINFO("fps match fps= %d binset num = %d\n",
-						p_cus_binset->t_binset_data[i].fps, p_cus_binset->t_binset_data[i].binset_num);
-						break;
-					} else {
-						DDPPR_ERR("fps mismatch current fps = %d, m fps = %d\n",
-							refresh_rate, p_cus_binset->t_binset_data[i].fps);
-					}
-				}
-				break;
-			} else {
-				DDPPR_ERR("mode id mismatch current modeid = %d, m modeid = %d\n",
-					bl_mode, t_oplus_cus_data.t_binset[i_mode].mode_id);
-			}
-		}
-	} else {
-		DDPPR_ERR("cus data mode_num = %d error\n", t_oplus_cus_data.mode_num);
-	}
-
-	return 0;
-}
 //#endif //OPLUS_DISPLAY_FEATURE_DMR
 
 int mtk_drm_get_dmr_cus_own_data(struct drm_crtc *crtc, void *cus_data)
@@ -24222,9 +24178,6 @@ static int mtk_drm_mode_switch_thread(void *data)
 			continue;
 
 		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 1, 0);
-		//#ifdef OPLUS_DISPLAY_FEATURE_DMR
-		oplus_display_demura_binset_by_fps(crtc);
-		//#endif //OPLUS_DISPLAY_FEATURE_DMR
 		mtk_ddp_comp_io_cmd(output_comp, NULL, DSI_TIMING_CHANGE, old_crtc_state);
 
 		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 1, 1);
