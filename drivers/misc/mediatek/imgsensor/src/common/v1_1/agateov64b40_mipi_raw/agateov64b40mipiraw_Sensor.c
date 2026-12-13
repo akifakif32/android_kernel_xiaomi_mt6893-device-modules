@@ -2574,6 +2574,7 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	case SENSOR_FEATURE_GET_AE_FRAME_MODE_FOR_LE:
 		memcpy(feature_return_para_32, &imgsensor.ae_frm_mode, sizeof(struct IMGSENSOR_AE_FRM_MODE));
 		LOG_INF("GET_AE_FRAME_MODE");
+		break;
 	case SENSOR_FEATURE_GET_MIPI_PIXEL_RATE:
 
 		switch (*feature_data) {
@@ -2748,7 +2749,7 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 			*pScenarios = 0xff;
 			break;
 		}
-		LOG_INF("SENSOR_FEATURE_GET_SEAMLESS_SCENARIOS %d %d\n",
+		LOG_INF("SENSOR_FEATURE_GET_SEAMLESS_SCENARIOS %llu %d\n",
 			*feature_data, *pScenarios);
 		break;
 	case SENSOR_FEATURE_GET_SEAMLESS_SYSTEM_DELAY:

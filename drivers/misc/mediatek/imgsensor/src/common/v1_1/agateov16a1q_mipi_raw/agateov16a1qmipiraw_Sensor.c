@@ -507,9 +507,9 @@ static kal_uint32 streaming_control(kal_bool enable)
 #define MULTI_WRITE 1
 
 #if MULTI_WRITE
-static const int I2C_BUFFER_LEN = 765; /*trans# max is 255, each 4 bytes*/
+#define I2C_BUFFER_LEN 765 /*trans# max is 255, each 4 bytes*/
 #else
-static const int I2C_BUFFER_LEN = 3;
+#define I2C_BUFFER_LEN 3
 #endif
 
 static kal_uint16 table_write_cmos_sensor(kal_uint16 *para,
@@ -1583,6 +1583,7 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	case SENSOR_FEATURE_GET_AE_FRAME_MODE_FOR_LE:
 		memcpy(feature_return_para_32, &imgsensor.ae_frm_mode, sizeof(struct IMGSENSOR_AE_FRM_MODE));
 		LOG_INF("GET_AE_FRAME_MODE");
+		break;
 	case SENSOR_FEATURE_GET_MIPI_PIXEL_RATE:
 
 		switch (*feature_data) {
