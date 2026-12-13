@@ -2671,7 +2671,12 @@ int battery_update_routine(void *x)
 {
 	battery_update_psd(&battery_main);
 	while (1) {
-		wait_event(gm.wait_que,
+		/*
+		 * Wait idle: the 4.14 driver waited uninterruptibly, which the
+		 * load average counts, so this thread alone kept it 1 higher on
+		 * an idle phone. MediaTek's 6.12 drivers wait interruptibly.
+		 */
+		wait_event_idle(gm.wait_que,
 			(gm.fg_update_flag > 0)
 			|| (gm.tracking_cb_flag > 0)
 			|| (gm.onepercent_cb_flag > 0));

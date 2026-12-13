@@ -491,7 +491,12 @@ static int gauge_coulomb_thread(void *arg)
 	struct timespec64 start, end, duraction;
 
 	while (1) {
-		wait_event(wait_que, (coulomb_thread_timeout == true));
+		/*
+		 * Wait idle: the 4.14 driver waited uninterruptibly, which the
+		 * load average counts, so this thread alone kept it 1 higher on
+		 * an idle phone. MediaTek's 6.12 drivers wait interruptibly.
+		 */
+		wait_event_idle(wait_que, (coulomb_thread_timeout == true));
 		coulomb_thread_timeout = false;
 		ktime_get_boottime_ts64(&start);
 		ft_trace("[%s]=>\n", __func__);

@@ -266,7 +266,12 @@ static int gtimer_thread(void *arg)
 	struct timespec64 stime, endtime, duraction;
 
 	while (1) {
-		wait_event(wait_que, (gtimer_thread_timeout == true));
+		/*
+		 * Wait idle: the 4.14 driver waited uninterruptibly, which the
+		 * load average counts, so this thread alone kept it 1 higher on
+		 * an idle phone. MediaTek's 6.12 drivers wait interruptibly.
+		 */
+		wait_event_idle(wait_que, (gtimer_thread_timeout == true));
 		gtimer_thread_timeout = false;
 		ktime_get_boottime_ts64(&stime);
 		mutex_gtimer_lock();

@@ -3050,7 +3050,12 @@ static int charger_routine_thread(void *arg)
 	int bat_current = 0, chg_current = 0;
 
 	while (1) {
-		wait_event(info->wait_que,
+		/*
+		 * Wait idle: the 4.14 driver waited uninterruptibly, which the
+		 * load average counts, so this thread alone kept it 1 higher on
+		 * an idle phone. MediaTek's 6.12 drivers wait interruptibly.
+		 */
+		wait_event_idle(info->wait_que,
 			(info->charger_thread_timeout == true));
 
 		mutex_lock(&info->charger_lock);
