@@ -6,11 +6,14 @@
 
 #include <linux/err.h>
 #include <linux/kernel.h>
+#include <linux/leds.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include "leds-mtk.h"
+#include "mtk_disp_notify.h"
 #if IS_ENABLED(CONFIG_BACKLIGHT_SGM37604A)
 #include "sgm37604a.h"
 #endif
@@ -65,6 +68,88 @@ static int led_disp_create_fwnode(struct device *dev, struct mt_leds_disp *priv)
 	return 0;
 }
 
+/*
+ * The vendor init selects the "backlight" trigger for lcd-backlight in charger
+ * mode. On 4.14 that was ledtrig-backlight, which follows fbdev blank events:
+ * it turned the backlight off when the charger blanked the display and put
+ * the previous brightness back on unblank. The DRM driver reports panel power
+ * through mtk_disp_notifier and sends no fbdev events, so that trigger is
+ * provided here on top of the notifier. Without it nothing restores the
+ * backlight once the charger turns the display back on, and the screen stays
+ * dark when the power key is pressed.
+ */
+struct led_disp_bl_trig {
+	struct led_classdev *led;
+	struct notifier_block nb;
+	unsigned int brightness;
+};
+
+static int led_disp_bl_trig_notify(struct notifier_block *nb,
+				   unsigned long event, void *data)
+{
+	struct led_disp_bl_trig *n = container_of(nb, struct led_disp_bl_trig, nb);
+
+	if (event != MTK_DISP_EVENT_BLANK || !data)
+		return NOTIFY_DONE;
+
+	switch (*(int *)data) {
+	case MTK_DISP_BLANK_POWERDOWN:
+		if (n->led->brightness)
+			n->brightness = n->led->brightness;
+		led_set_brightness(n->led, LED_OFF);
+		break;
+	case MTK_DISP_BLANK_UNBLANK:
+		/*
+		 * Restore on every unblank rather than on a tracked transition:
+		 * init may select the trigger while the charger has already
+		 * blanked the display.
+		 */
+		if (n->brightness)
+			led_set_brightness(n->led, n->brightness);
+		break;
+	}
+
+	return NOTIFY_OK;
+}
+
+static int led_disp_bl_trig_activate(struct led_classdev *led)
+{
+	struct led_disp_bl_trig *n;
+	int ret;
+
+	n = kzalloc(sizeof(*n), GFP_KERNEL);
+	if (!n)
+		return -ENOMEM;
+
+	n->led = led;
+	n->brightness = led->brightness;
+	n->nb.notifier_call = led_disp_bl_trig_notify;
+
+	ret = mtk_disp_notifier_register("ledtrig-backlight", &n->nb);
+	if (ret) {
+		kfree(n);
+		return ret;
+	}
+
+	led_set_trigger_data(led, n);
+
+	return 0;
+}
+
+static void led_disp_bl_trig_deactivate(struct led_classdev *led)
+{
+	struct led_disp_bl_trig *n = led_get_trigger_data(led);
+
+	mtk_disp_notifier_unregister(&n->nb);
+	kfree(n);
+}
+
+static struct led_trigger led_disp_bl_trigger = {
+	.name = "backlight",
+	.activate = led_disp_bl_trig_activate,
+	.deactivate = led_disp_bl_trig_deactivate,
+};
+
 static int led_disp_probe(struct platform_device *pdev)
 {
 	struct mt_leds_disp *priv;
@@ -93,6 +178,10 @@ static int led_disp_probe(struct platform_device *pdev)
 		goto err;
 
 	platform_set_drvdata(pdev, priv);
+
+	ret = devm_led_trigger_register(&pdev->dev, &led_disp_bl_trigger);
+	if (ret)
+		pr_notice("failed to register the backlight trigger: %d\n", ret);
 
 	pr_info("probe end +++");
 
