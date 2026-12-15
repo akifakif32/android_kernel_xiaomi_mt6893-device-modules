@@ -12,6 +12,7 @@
 #include <linux/fs.h>
 #include <linux/errno.h>
 #include <linux/mm.h>
+#include <linux/mutex.h>
 #include <linux/sched.h>
 #include <linux/init.h>
 #include <linux/cdev.h>
@@ -58,6 +59,36 @@ struct semaphore VFS_wr_sem;
 #else
 DECLARE_COMPLETION(VFS_rd_comp);
 DECLARE_COMPLETION(VFS_wr_comp);
+
+/*
+ * teei_daemon answers the file operations of the TEE through /dev/tz_vfs.
+ * wait_for_vfs_done() waited for an answer forever, so once the daemon was
+ * gone, as at shutdown, a TEE command that needed a file never returned, and
+ * its caller kept the CPU hotplug read lock of teei_forward_call() and the
+ * semaphore of its client. Fail the operation instead when the daemon closes
+ * the device with it pending, or when the daemon has gone before. Operations
+ * that come before the daemon has started still wait for it, as the TEE needs
+ * its storage during boot. Only take an answer for a pending operation, so a
+ * restarted daemon cannot answer the next one with a stale result.
+ */
+static DEFINE_MUTEX(vfs_daemon_lock);
+static int vfs_daemon_open;
+static bool vfs_daemon_seen;
+static bool vfs_pending;
+
+static void vfs_fail_pending_locked(void)
+{
+	union TEEI_vfs_response *resp =
+			(union TEEI_vfs_response *)daulOS_VFS_share_mem;
+
+	if (resp) {
+		resp->value = -1;
+		Flush_Dcache_By_Area((unsigned long)resp,
+				(unsigned long)resp + sizeof(*resp));
+	}
+	vfs_pending = false;
+	complete(&VFS_wr_comp);
+}
 #endif
 
 struct vfs_dev *vfs_devp;
@@ -77,7 +108,16 @@ int notify_vfs_handle(void)
 #ifdef VFS_RDWR_SEM
 	up(&VFS_rd_sem);
 #else
-	complete(&VFS_rd_comp);
+	mutex_lock(&vfs_daemon_lock);
+	reinit_completion(&VFS_wr_comp);
+	vfs_pending = true;
+	if (vfs_daemon_seen && !vfs_daemon_open) {
+		IMSG_ERROR("teei_daemon is gone, failing the file operation\n");
+		vfs_fail_pending_locked();
+	} else {
+		complete(&VFS_rd_comp);
+	}
+	mutex_unlock(&vfs_daemon_lock);
 #endif
 	return 0;
 }
@@ -98,6 +138,13 @@ static int tz_vfs_open(struct inode *inode, struct file *filp)
 
 	filp->private_data = vfs_devp;
 
+#ifndef VFS_RDWR_SEM
+	mutex_lock(&vfs_daemon_lock);
+	vfs_daemon_open++;
+	vfs_daemon_seen = true;
+	mutex_unlock(&vfs_daemon_lock);
+#endif
+
 	sched_setscheduler_nocheck(current, SCHED_FIFO, &param);
 
 	return 0;
@@ -106,6 +153,16 @@ static int tz_vfs_open(struct inode *inode, struct file *filp)
 static int tz_vfs_release(struct inode *inode, struct file *filp)
 {
 	filp->private_data = NULL;
+#ifndef VFS_RDWR_SEM
+	mutex_lock(&vfs_daemon_lock);
+	if (--vfs_daemon_open == 0 && vfs_pending) {
+		IMSG_ERROR("teei_daemon closed tz_vfs with a file operation pending, failing it\n");
+		/* Drop the notification the daemon did not read */
+		reinit_completion(&VFS_rd_comp);
+		vfs_fail_pending_locked();
+	}
+	mutex_unlock(&vfs_daemon_lock);
+#endif
 	return 0;
 }
 
@@ -189,16 +246,33 @@ static ssize_t tz_vfs_write(struct file *filp, const char __user *buf,
 		return -EINVAL;
 
 	/*IMSG_DEBUG("write begin cpu_id[%d]\n",cpu_id);*/
+#ifdef VFS_RDWR_SEM
 	if (copy_from_user((void *)daulOS_VFS_share_mem, buf, size))
 		return -EFAULT;
 
 	Flush_Dcache_By_Area((unsigned long)daulOS_VFS_share_mem,
 				(unsigned long)daulOS_VFS_share_mem + size);
 
-#ifdef VFS_RDWR_SEM
 	up(&VFS_wr_sem);
 #else
+	mutex_lock(&vfs_daemon_lock);
+	if (!vfs_pending) {
+		mutex_unlock(&vfs_daemon_lock);
+		IMSG_ERROR("tz_vfs answer without a pending operation, dropping it\n");
+		return -EINVAL;
+	}
+
+	if (copy_from_user((void *)daulOS_VFS_share_mem, buf, size)) {
+		mutex_unlock(&vfs_daemon_lock);
+		return -EFAULT;
+	}
+
+	Flush_Dcache_By_Area((unsigned long)daulOS_VFS_share_mem,
+				(unsigned long)daulOS_VFS_share_mem + size);
+
+	vfs_pending = false;
 	complete(&VFS_wr_comp);
+	mutex_unlock(&vfs_daemon_lock);
 #endif
 	return 0;
 }
