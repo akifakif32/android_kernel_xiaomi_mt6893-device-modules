@@ -37,6 +37,11 @@ static int ktv_status;
 //#define DEBUG_VERBOSE
 //#define DEBUG_VERBOSE_IRQ
 
+static inline unsigned long long clr_bit(int bit, unsigned long long *addr)
+{
+	return (*addr & ~(1ULL << bit));
+}
+
 static int dsp_primary_default_set(struct snd_kcontrol *kcontrol,
 					  struct snd_ctl_elem_value *ucontrol)
 {
@@ -1653,7 +1658,7 @@ void audio_irq_handler(int irq, void *data, int core_id)
 	struct mtk_base_dsp *dsp = (struct mtk_base_dsp *)data;
 	unsigned long task_value;
 	int dsp_scene, task_id, loop_count;
-	unsigned long *pdtoa;
+	unsigned long long *pdtoa;
 
 	if (!dsp) {
 		pr_info("%s dsp[%p]\n", __func__, dsp);
@@ -1678,15 +1683,19 @@ void audio_irq_handler(int irq, void *data, int core_id)
 	if (get_adsp_semaphore(SEMA_AUDIO))
 		pr_info("%s get semaphore fail\n", __func__);
 
-	pdtoa = (unsigned long *)
+	pdtoa = (unsigned long long *)
 		&dsp->core_share_mem.ap_adsp_core_mem[core_id]->dtoa_flag;
 
 	loop_count = DSP_IRQ_LOOP_COUNT;
-	/* read dram data need mb()  */
-	mb();
+	/* rmb() ensure pdtoa read correct dram data */
+	rmb();
 	do {
 		/* valid bits */
-		task_value = fls(*pdtoa);
+		task_value = fls64(*pdtoa);
+
+		/* rmb() ensure task_value read dram(pdtoa) after fls */
+		rmb();
+
 		if (task_value) {
 			dsp_scene = task_value - 1;
 			task_id = get_dspdaiid_by_dspscene(dsp_scene);
@@ -1694,9 +1703,10 @@ void audio_irq_handler(int irq, void *data, int core_id)
 			pr_info("+%s flag[%llx] task_id[%d] task_value[%lu]\n",
 			__func__, *pdtoa, task_id, task_value);
 #endif
-			clear_bit(dsp_scene, pdtoa);
-			/* read dram data need mb()  */
-			mb();
+			*pdtoa = clr_bit(dsp_scene, pdtoa);
+
+			/* wmb() ensure write data to dram(pdtoa) after clr_bit */
+			wmb();
 			if (task_id >= 0)
 				mtk_dsp_dl_consume_handler(dsp, NULL, task_id);
 		}
