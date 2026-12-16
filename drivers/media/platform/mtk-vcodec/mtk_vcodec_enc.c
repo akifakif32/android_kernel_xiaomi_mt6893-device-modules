@@ -921,6 +921,22 @@ static int vidioc_venc_s_ctrl(struct v4l2_ctrl *ctrl)
 			ctrl->p_new.p_u32[0], ctrl->p_new.p_u32[1]);
 		p->temporal_layer_pcount = ctrl->p_new.p_u32[0];
 		p->temporal_layer_bcount = ctrl->p_new.p_u32[1];
+		/*
+		 * The VCU ignores the layer counts and its H.264 TSVC mode is
+		 * always off; what it offers is non-reference P frames, whose
+		 * frequency selects the distance between reference P frames.
+		 * Express N layers as a base layer every 2^(N - 1) frames with
+		 * non-reference P frames in between, so that a player can drop
+		 * every frame outside the base layer.
+		 */
+		if (mtk_venc_is_vcu() &&
+		    p->temporal_layer_pcount + p->temporal_layer_bcount > 1) {
+			p->nonrefp = 1;
+			p->nonrefpfreq = min_t(u32, p->temporal_layer_pcount +
+					       p->temporal_layer_bcount - 1, 3);
+			ctx->param_change |= MTK_ENCODE_PARAM_NONREFP |
+					     MTK_ENCODE_PARAM_NONREFPFREQ;
+		}
 		break;
 	case V4L2_CID_MPEG_MTK_ENCODE_MAX_LTR_FRAMES:
 		mtk_v4l2_debug(2,
