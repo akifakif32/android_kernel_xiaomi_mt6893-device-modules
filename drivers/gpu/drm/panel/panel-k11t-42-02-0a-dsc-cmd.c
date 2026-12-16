@@ -152,8 +152,12 @@ extern struct panel_package_cmd_set gcmd;
 char gir_on_write_cmd3[5] = {0xB9, 0x00, 0x00, 0x00, 0x3D};
 
 
-/* Initialisation sequence of the panel (from the 4.14 driver). */
-static struct k11t_lcm_cmd init_setting[] = {
+/*
+ * Initialisation sequence of the panel (from the 4.14 driver), in two parts:
+ * the 3D LUT banks, which k11t_load_lut() sends again after the panel is
+ * taken over from LK, then the rest.
+ */
+static struct k11t_lcm_cmd lut_setting[] = {
 
 	//acnormal
 	{0xF0, 05, {0x55, 0xAA, 0x52, 0x08, 0x00} },
@@ -424,6 +428,9 @@ static struct k11t_lcm_cmd init_setting[] = {
 	{0xF0, 05, {0x55, 0xAA, 0x52, 0x08, 0x00} },
 	{0x6F, 01, {0x1A} },
 	{0xD4, 01, {0x00} },
+};
+
+static struct k11t_lcm_cmd init_setting[] = {
 
 	//caliberate round cmds
 	{0xF0, 05, {0x55, 0xAA, 0x52, 0x08, 0x07} },
@@ -648,6 +655,109 @@ static int lcm_disable(struct drm_panel *panel)
 	return 0;
 }
 
+/*
+ * The sRGB and P3 color modes turn on the 3D LUT of the panel. At boot the
+ * panel is taken over from LK without lcm_prepare(), and LK leaves the LUT
+ * banks broken: its table holds 128 parameter bytes per command but sends the
+ * D5 and D6 banks as 240 byte packets, so the end of each bank is the next
+ * table entries, and it turns the LUT off. With the Natural or Boosted mode
+ * the screen turned yellow after the boot logo and stayed so until it was
+ * turned off and on.
+ *
+ * Before such a mode, when the panel has not been powered on by this driver,
+ * send what lcm_prepare() sends for the LUT: the calibration package, then
+ * lut_setting. Send them the way lcm_dcs_write() does, in low power mode and
+ * with DCS packets below 0xB0 and generic ones from 0xB0: the package sent as
+ * high speed DCS long writes did not fix the banks.
+ */
+static bool k11t_lut_loaded;
+
+struct k11t_lut_msg {
+	struct mtk_ddic_dsi_msg msg;
+	u8 buf[MAX_TX_CMD_NUM][129];
+	unsigned int n;
+};
+
+/* the packet type lcm_dcs_write() sends this command with */
+static u8 k11t_lut_type(const u8 *data, size_t len)
+{
+	if (data[0] < 0xB0)
+		return len == 1 ? MIPI_DSI_DCS_SHORT_WRITE :
+		       len == 2 ? MIPI_DSI_DCS_SHORT_WRITE_PARAM :
+				  MIPI_DSI_DCS_LONG_WRITE;
+	return len == 1 ? MIPI_DSI_GENERIC_SHORT_WRITE_1_PARAM :
+	       len == 2 ? MIPI_DSI_GENERIC_SHORT_WRITE_2_PARAM :
+			  MIPI_DSI_GENERIC_LONG_WRITE;
+}
+
+static int k11t_lut_flush(struct k11t_lut_msg *m)
+{
+	int ret;
+
+	if (!m->n)
+		return 0;
+	m->msg.tx_cmd_num = m->n;
+	m->msg.flags = MIPI_DSI_MSG_USE_LPM;
+	ret = mtk_ddic_dsi_send_cmd(&m->msg, true);
+	memset(&m->msg, 0, sizeof(m->msg));
+	m->n = 0;
+	return ret;
+}
+
+static int k11t_lut_queue(struct k11t_lut_msg *m, const u8 *data, size_t len)
+{
+	if (!len || len > sizeof(m->buf[0]))
+		return -EINVAL;
+	memcpy(m->buf[m->n], data, len);
+	m->msg.type[m->n] = k11t_lut_type(data, len);
+	m->msg.tx_buf[m->n] = m->buf[m->n];
+	m->msg.tx_len[m->n] = len;
+	if (++m->n == MAX_TX_CMD_NUM)
+		return k11t_lut_flush(m);
+	return 0;
+}
+
+static void k11t_load_lut(void)
+{
+	struct panel_package_dsi_cmd_desc *cmds = gcmd.cmds;
+	struct k11t_lut_msg *m;
+	u8 temp[129];
+	u32 i;
+	int ret = 0;
+
+	if (READ_ONCE(k11t_lut_loaded))
+		return;
+
+	m = vzalloc(sizeof(*m));
+	if (unlikely(!m))
+		return;
+
+	for (i = 0; i < gcmd.count && !ret; i++) {
+		ret = k11t_lut_queue(m, cmds[i].msg.tx_buf, cmds[i].msg.tx_len);
+		if (!ret && cmds[i].post_wait_ms) {
+			ret = k11t_lut_flush(m);
+			usleep_range(cmds[i].post_wait_ms * 1000,
+				     cmds[i].post_wait_ms * 1000 + 10);
+		}
+	}
+
+	for (i = 0; i < ARRAY_SIZE(lut_setting) && !ret; i++) {
+		temp[0] = lut_setting[i].cmd;
+		memcpy(&temp[1], lut_setting[i].para_list, lut_setting[i].count);
+		ret = k11t_lut_queue(m, temp, lut_setting[i].count + 1);
+	}
+	if (!ret)
+		ret = k11t_lut_flush(m);
+	vfree(m);
+
+	if (ret) {
+		pr_err("%s: loading the 3D LUT failed: %d\n", __func__, ret);
+		return;
+	}
+	WRITE_ONCE(k11t_lut_loaded, true);
+	pr_info("%s: loaded the 3D LUT (%u package commands)\n", __func__, gcmd.count);
+}
+
 static int lcm_unprepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
@@ -661,6 +771,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 	usleep_range(120 * 1000, 120 * 1000 + 10);
 
 	lcm_power_off(ctx);
+	WRITE_ONCE(k11t_lut_loaded, false);
 
 	ctx->error = 0;
 	ctx->prepared = false;
@@ -741,10 +852,13 @@ static int lcm_prepare(struct drm_panel *panel)
 	lcm_panel_reset(ctx);
 	/* stock lcm_panel_init(): calibration package, then the init table */
 	mi_panel_send_package_dsi_cmd(ctx, gcmd);
-	if (ctx->bist_mode_enabled)
+	if (ctx->bist_mode_enabled) {
 		push_table(ctx, bist_init_setting, ARRAY_SIZE(bist_init_setting));
-	else
+	} else {
+		push_table(ctx, lut_setting, ARRAY_SIZE(lut_setting));
 		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
+	}
+	WRITE_ONCE(k11t_lut_loaded, !ctx->bist_mode_enabled);
 	lcm_restore_crc(ctx);
 
 	if (lcm_bl_level) {
@@ -1619,6 +1733,7 @@ static void panel_set_crc_srgb(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_SRGB);
+	k11t_load_lut();
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1679,6 +1794,7 @@ static void panel_set_crc_p3_d65(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_P3_D65);
+	k11t_load_lut();
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1739,6 +1855,7 @@ static void panel_set_crc_p3(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_P3);
+	k11t_load_lut();
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
