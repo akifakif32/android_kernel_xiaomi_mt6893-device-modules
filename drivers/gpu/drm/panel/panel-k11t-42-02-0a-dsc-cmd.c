@@ -758,6 +758,43 @@ static void k11t_load_lut(void)
 	pr_info("%s: loaded the 3D LUT (%u package commands)\n", __func__, gcmd.count);
 }
 
+/*
+ * The panel color mode (CRC) set last through disp_param. The init table
+ * resets it at each power on and leaves the 3D LUT off, and the stock kernel
+ * left setting it again to the Xiaomi display feature HAL, which did so once
+ * the panel was on. Setting it at the end of lcm_prepare() turned the LUT on
+ * before the panel showed its first frame; with the Natural and Boosted modes
+ * some panels then drew the round corner mask too far right, a black wedge in
+ * both left corners that stayed until the screen was turned off and on in a
+ * mode without the LUT.
+ *
+ * Set it again with the first brightness after power on, before sending that
+ * brightness: Android sends it once the first frame is drawn, and the panel is
+ * dark until then, so the colors of the init table never show. A delayed work
+ * covers power ons that get no brightness, and the ones where lcm_prepare()
+ * restores the brightness itself.
+ */
+enum k11t_crc {
+	K11T_CRC_NONE = -1,
+	K11T_CRC_OFF,
+	K11T_CRC_SRGB,
+	K11T_CRC_P3_D65,
+	K11T_CRC_P3,
+};
+
+static int k11t_crc = K11T_CRC_NONE;
+
+/* set by lcm_prepare() until the color mode is set again */
+#define K11T_CRC_PENDING	0
+static unsigned long k11t_crc_flags;
+
+#define K11T_CRC_LIT_DELAY_MS		100
+#define K11T_CRC_FALLBACK_DELAY_MS	1000
+
+static void k11t_crc_apply(void);
+static void k11t_crc_restore(struct work_struct *work);
+static DECLARE_DELAYED_WORK(k11t_crc_work, k11t_crc_restore);
+
 static int lcm_unprepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
@@ -765,6 +802,8 @@ static int lcm_unprepare(struct drm_panel *panel)
 	if (!ctx->prepared)
 		return 0;
 
+	clear_bit(K11T_CRC_PENDING, &k11t_crc_flags);
+	cancel_delayed_work(&k11t_crc_work);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_SET_DISPLAY_OFF);
 	usleep_range(10 * 1000, 10 * 1000 + 10);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_ENTER_SLEEP_MODE);
@@ -787,53 +826,6 @@ static int lcm_unprepare(struct drm_panel *panel)
  * who would set the brightness again.
  */
 static unsigned int lcm_bl_level;
-
-/*
- * The panel color mode (CRC) set last through disp_param. The init table
- * resets it at each power on, and the stock kernel left setting it again
- * to the Xiaomi display feature HAL, which this ROM does not have: set it
- * again after the init table. The CRC sequences differ in three bytes: the
- * round corner (C0 01 x), D4 and 57.
- */
-enum k11t_crc {
-	K11T_CRC_NONE = -1,
-	K11T_CRC_OFF,
-	K11T_CRC_SRGB,
-	K11T_CRC_P3_D65,
-	K11T_CRC_P3,
-};
-
-static const u8 k11t_crc_regs[][3] = {
-	[K11T_CRC_OFF]		= { 0x02, 0x00, 0x02 },
-	[K11T_CRC_SRGB]		= { 0x08, 0x80, 0x00 },
-	[K11T_CRC_P3_D65]	= { 0x08, 0x80, 0x01 },
-	[K11T_CRC_P3]		= { 0x08, 0x80, 0x02 },
-};
-
-static int k11t_crc = K11T_CRC_NONE;
-
-static void lcm_restore_crc(struct lcm *ctx)
-{
-	u8 corner[] = { 0xC0, 0x01, 0x00 };
-	u8 d4[] = { 0xD4, 0x00 };
-	u8 r57[] = { 0x57, 0x00 };
-	int mode = READ_ONCE(k11t_crc);
-
-	if (mode == K11T_CRC_NONE)
-		return;
-
-	corner[2] = k11t_crc_regs[mode][0];
-	d4[1] = k11t_crc_regs[mode][1];
-	r57[1] = k11t_crc_regs[mode][2];
-
-	lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x07);
-	lcm_dcs_write(ctx, corner, ARRAY_SIZE(corner));
-	lcm_dcs_write_seq_static(ctx, 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00);
-	lcm_dcs_write_seq_static(ctx, 0x6F, 0x19);
-	lcm_dcs_write(ctx, d4, ARRAY_SIZE(d4));
-	lcm_dcs_write(ctx, r57, ARRAY_SIZE(r57));
-	dev_info(ctx->dev, "restored color mode (CRC) %d\n", mode);
-}
 
 static int lcm_prepare(struct drm_panel *panel)
 {
@@ -859,7 +851,11 @@ static int lcm_prepare(struct drm_panel *panel)
 		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
 	}
 	WRITE_ONCE(k11t_lut_loaded, !ctx->bist_mode_enabled);
-	lcm_restore_crc(ctx);
+	if (READ_ONCE(k11t_crc) != K11T_CRC_NONE) {
+		set_bit(K11T_CRC_PENDING, &k11t_crc_flags);
+		schedule_delayed_work(&k11t_crc_work, msecs_to_jiffies(lcm_bl_level ?
+				      K11T_CRC_LIT_DELAY_MS : K11T_CRC_FALLBACK_DELAY_MS));
+	}
 
 	if (lcm_bl_level) {
 		u8 bl[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
@@ -979,6 +975,14 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 
 	if (!cb)
 		return -1;
+
+	/*
+	 * The color mode waits for the first brightness, see k11t_crc. This
+	 * runs under the CRTC lock the color mode commands take, so leave
+	 * them to the work.
+	 */
+	if (level && test_bit(K11T_CRC_PENDING, &k11t_crc_flags))
+		mod_delayed_work(system_wq, &k11t_crc_work, 0);
 
 	/* stock: bl_tb0 keeps the last non-zero level for ESD restore */
 	if (level) {
@@ -1107,6 +1111,12 @@ static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
 
 	char bl_tb[] = {0x51, 0x07, 0xff};
 	int ret = 0;
+
+	/* the color mode waits for the first brightness, see k11t_crc */
+	if (level && test_and_clear_bit(K11T_CRC_PENDING, &k11t_crc_flags)) {
+		cancel_delayed_work(&k11t_crc_work);
+		k11t_crc_apply();
+	}
 
 	/* the stock check of panel->connector is gone: drm_panel has none on 6.12 */
 	if (level > 8) {
@@ -1902,6 +1912,35 @@ done:
 	pr_info("%s end -\n", __func__);
 }
 
+static void k11t_crc_restore(struct work_struct *work)
+{
+	if (test_and_clear_bit(K11T_CRC_PENDING, &k11t_crc_flags))
+		k11t_crc_apply();
+}
+
+static void k11t_crc_apply(void)
+{
+	int mode = READ_ONCE(k11t_crc);
+
+	switch (mode) {
+	case K11T_CRC_OFF:
+		panel_set_crc_off(NULL);
+		break;
+	case K11T_CRC_SRGB:
+		panel_set_crc_srgb(NULL);
+		break;
+	case K11T_CRC_P3_D65:
+		panel_set_crc_p3_d65(NULL);
+		break;
+	case K11T_CRC_P3:
+		panel_set_crc_p3(NULL);
+		break;
+	default:
+		return;
+	}
+	pr_info("%s: restored color mode (CRC) %d\n", __func__, mode);
+}
+
 static void panel_set_dc(struct drm_panel *panel, bool enable)
 {
 	int ret = -1;
@@ -2434,6 +2473,7 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 {
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 
+	cancel_delayed_work_sync(&k11t_crc_work);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 	if (ctx->prepared)
