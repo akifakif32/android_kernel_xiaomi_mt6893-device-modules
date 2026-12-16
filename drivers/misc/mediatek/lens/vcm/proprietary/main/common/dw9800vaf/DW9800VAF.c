@@ -368,7 +368,7 @@ int DW9800VAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
 	    if (g_u4CurrPosition > endPos) {
 		if (g_u4CurrPosition > 800) {
 		    nextPosition = 800;
-		    LOG_INF("0:nextPosition = %d g_u4CurrPosition = %d g_u4AF_MACRO = %d", nextPosition, g_u4CurrPosition,g_u4AF_MACRO);
+		    LOG_INF("0:nextPosition = %lu g_u4CurrPosition = %lu g_u4AF_MACRO = %lu", nextPosition, g_u4CurrPosition,g_u4AF_MACRO);
 		    if (s4AF_WriteReg((unsigned short)nextPosition) == 0) {
 			g_u4CurrPosition = nextPosition;
 			ret = 0;
@@ -383,7 +383,7 @@ int DW9800VAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
 			af_step = 50;
 		    }
 		    nextPosition = g_u4CurrPosition - af_step;
-		    LOG_INF("1:af_step = %d g_u4CurrPosition = %d", af_step, g_u4CurrPosition);
+		    LOG_INF("1:af_step = %lu g_u4CurrPosition = %lu", af_step, g_u4CurrPosition);
 		    if (s4AF_WriteReg((unsigned short)nextPosition) == 0) {
 			g_u4CurrPosition = nextPosition;
 			ret = 0;
@@ -397,7 +397,7 @@ int DW9800VAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
 		} else if (g_u4CurrPosition < endPos)
 		    if (g_u4CurrPosition > 300) {
 			nextPosition = 300;
-			LOG_INF("0:nextPosition = %d g_u4CurrPosition = %d g_u4AF_MACRO = %d", nextPosition, g_u4CurrPosition,g_u4AF_MACRO);
+			LOG_INF("0:nextPosition = %lu g_u4CurrPosition = %lu g_u4AF_MACRO = %lu", nextPosition, g_u4CurrPosition,g_u4AF_MACRO);
 			if (s4AF_WriteReg((unsigned short)nextPosition) == 0) {
 			    g_u4CurrPosition = nextPosition;
 			ret = 0;
@@ -412,7 +412,7 @@ int DW9800VAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
 			af_step = 50;
 		    }
 		    nextPosition = g_u4CurrPosition + af_step;
-		    LOG_INF("1:af_step = %d g_u4CurrPosition = %d", af_step, g_u4CurrPosition);
+		    LOG_INF("1:af_step = %lu g_u4CurrPosition = %lu", af_step, g_u4CurrPosition);
 		    if (s4AF_WriteReg((unsigned short)nextPosition) == 0) {
 			g_u4CurrPosition = nextPosition;
 			ret = 0;
