@@ -30,6 +30,8 @@
 #include <linux/if_arp.h>
 #include <linux/ipv6.h>
 #include <net/ipv6.h>
+#include <net/addrconf.h>
+#include <linux/rtnetlink.h>
 #include <net/sch_generic.h>
 #include <net/sock.h>
 #include <linux/skbuff.h>
@@ -1266,6 +1268,28 @@ static int ccmni_get_capability_from_dts(void)
 	return -1;
 }
 
+/*
+ * The modem gives netagent the link-local address of each PDN and uses its
+ * interface identifier for the global address too, including the IMS one
+ * the VT service binds its RTP sockets to. On 4.14 ccmni was ARPHRD_RAWIP,
+ * which had no EUI-64 generator there, so SLAAC inherited that identifier
+ * from the link-local address. addrconf switches an ARPHRD_NONE device that
+ * comes up in EUI-64 mode to random address generation, so the AP got a
+ * different global address than the modem and ViLTE failed to bind
+ * (EADDRNOTAVAIL). Turn kernel address generation off: SLAAC then inherits
+ * the link-local identifier again.
+ */
+static void ccmni_disable_ipv6_addr_gen(struct net_device *dev)
+{
+	struct inet6_dev *idev;
+
+	rtnl_lock();
+	idev = __in6_dev_get(dev);
+	if (idev)
+		WRITE_ONCE(idev->cnf.addr_gen_mode, IN6_ADDR_GEN_MODE_NONE);
+	rtnl_unlock();
+}
+
 static int ccmni_init(void)
 {
 	unsigned int i = 0;
@@ -1345,6 +1369,7 @@ static int ccmni_init(void)
 		ret = register_netdev(dev);
 		if (ret)
 			goto alloc_netdev_fail;
+		ccmni_disable_ipv6_addr_gen(dev);
 		skb_queue_head_init(&ccmni->rx_list);
 	}
 
