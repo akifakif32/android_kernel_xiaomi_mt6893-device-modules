@@ -2439,6 +2439,23 @@ static void tscpu_create_fs(void)
 }
 
 /*must wait until AUXADC initial ready*/
+/* The gpufreq platform module loads after this one: retry until it is there */
+#define TSCPU_GPU_POWER_RETRY_MAX	60
+static int tscpu_gpu_power_retry;
+
+static void tscpu_gpu_power_work_fn(struct work_struct *work)
+{
+	int err = get_gpu_power_info();
+
+	if (err == -EPROBE_DEFER &&
+	    ++tscpu_gpu_power_retry < TSCPU_GPU_POWER_RETRY_MAX)
+		schedule_delayed_work(to_delayed_work(work), HZ);
+	else if (err)
+		tscpu_printk("cannot get gpu power table (%d)\n", err);
+}
+
+static DECLARE_DELAYED_WORK(tscpu_gpu_power_work, tscpu_gpu_power_work_fn);
+
 static int tscpu_thermal_probe(struct platform_device *dev)
 {
 	int err = 0;
@@ -2472,7 +2489,9 @@ static int tscpu_thermal_probe(struct platform_device *dev)
 
 	/* get gpufreq info*/
 	err = get_gpu_power_info();
-	if (err)
+	if (err == -EPROBE_DEFER)
+		schedule_delayed_work(&tscpu_gpu_power_work, HZ);
+	else if (err)
 		tscpu_printk("cannot get gpu power table\n");
 
 	/* let mtk_tc.c to use pdev pointer to access DT */
@@ -2635,6 +2654,33 @@ static int get_gpu_power_info(void)
 		gpu_max_opp = 0;
 		Num_of_GPU_OPP = num;
 	}
+#elif IS_ENABLED(CONFIG_MTK_GPU_MT6893_SUPPORT)
+	/*
+	 * MT6893 runs the v2_legacy gpufreq: take the working OPPs, which
+	 * start at the top OPP of the segment, so that ATM can budget the GPU.
+	 */
+	struct mt_gpufreq_power_table_info *table;
+	int num, i;
+
+	num = gpufreq_get_opp_num(TARGET_DEFAULT);
+	if (num <= 0)
+		return -EPROBE_DEFER;
+
+	table = kcalloc(num, sizeof(*table), GFP_KERNEL);
+	if (!table)
+		return -ENOMEM;
+
+	for (i = 0; i < num; i++) {
+		table[i].gpufreq_khz = gpufreq_get_freq_by_idx(TARGET_DEFAULT, i);
+		table[i].gpufreq_power =
+			gpufreq_get_power_by_idx(TARGET_DEFAULT, i);
+	}
+
+	mtk_gpu_power = table;
+	gpu_max_opp = 0;
+	/* ATM reads the table without a lock: publish it before its size */
+	smp_wmb();
+	WRITE_ONCE(Num_of_GPU_OPP, num);
 #endif
 	return 0;
 }
@@ -2662,6 +2708,8 @@ void tscpu_exit(void)
 {
 
 	tscpu_dprintk("%s\n", __func__);
+
+	cancel_delayed_work_sync(&tscpu_gpu_power_work);
 
 #if MTK_TS_CPU_RT
 	if (ktp_thread_handle)
