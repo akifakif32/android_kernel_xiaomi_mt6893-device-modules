@@ -56,10 +56,11 @@
 #include <linux/of_irq.h>
 #include <linux/kthread.h>
 #include <linux/sched/types.h>
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#include <linux/pinctrl/consumer.h>
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 #include "scp_helper.h"
 #include "scp_excep.h"
-#endif  /* #ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT */
+#endif  /* IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT) */
 #include "vow.h"
 #include "vow_assert.h"
 
@@ -72,8 +73,8 @@ static DECLARE_WAIT_QUEUE_HEAD(VowDrv_Wait_Queue);
 static DECLARE_WAIT_QUEUE_HEAD(VoiceData_Wait_Queue);
 static DEFINE_SPINLOCK(vowdrv_lock);
 static DEFINE_SPINLOCK(vowdrv_dump_lock);
-static struct wakeup_source VOW_suspend_lock;
-static struct wakeup_source VOW_ipi_suspend_lock;
+static struct wakeup_source *VOW_suspend_lock;
+static struct wakeup_source *VOW_ipi_suspend_lock;
 static struct dump_package_t dump_package;
 static int init_flag = -1;
 static const uint32_t kReadVowDumpSize = 0xA00 * 2; // 320(10ms) x 8 x 2ch= 5120 = 0x1400
@@ -296,8 +297,8 @@ void vow_ipi_rx_internal(unsigned int msg_id,
 			}
 			if (bypass_flag == false) {
 				/* toggle wakelock for abort suspend flow */
-				__pm_stay_awake(&VOW_ipi_suspend_lock);
-				__pm_relax(&VOW_ipi_suspend_lock);
+				__pm_stay_awake(VOW_ipi_suspend_lock);
+				__pm_relax(VOW_ipi_suspend_lock);
 				VOWDRV_DEBUG("%s(), receive recog_ok_ipi\n",
 					__func__);
 				vowserv.ap_received_ipi_cycle =
@@ -341,8 +342,8 @@ void vow_ipi_rx_internal(unsigned int msg_id,
 		break;
 	}
 	case IPIMSG_VOW_ALEXA_ENGINE_VER: {
-		VOWDRV_DEBUG("%s(), IPIMSG_VOW_ALEXA_ENGINE_VER %s\r",
-			__func__, msg_data);
+		//VOWDRV_DEBUG("%s(), IPIMSG_VOW_ALEXA_ENGINE_VER %s\r",
+			//__func__, msg_data);
 		memcpy(vowserv.alexa_engine_version, msg_data,
 				 sizeof(vowserv.alexa_engine_version));
 		}
@@ -356,8 +357,8 @@ void vow_ipi_rx_internal(unsigned int msg_id,
 		}
 		break;
 	case IPIMSG_VOW_GOOGLE_ARCH: {
-		VOWDRV_DEBUG("%s(), IPIMSG_VOW_GOOGLE_ARCH %s\r",
-			__func__, msg_data);
+		//VOWDRV_DEBUG("%s(), IPIMSG_VOW_GOOGLE_ARCH %s\r",
+			//__func__, msg_data);
 		memcpy(vowserv.google_engine_arch, msg_data,
 				 sizeof(vowserv.google_engine_arch));
 		}
@@ -429,7 +430,7 @@ static void vow_ipi_reg_ok(short keyword,
 
 static void vow_register_feature(enum feature_id id)
 {
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	if (!vow_check_scp_status()) {
 		VOWDRV_DEBUG("SCP is off, bypass register id(%d)\n", id);
 		return;
@@ -443,7 +444,7 @@ static void vow_register_feature(enum feature_id id)
 
 static void vow_deregister_feature(enum feature_id id)
 {
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	if (!vow_check_scp_status()) {
 		VOWDRV_DEBUG("SCP is off, bypass deregister id(%d)\n", id);
 		return;
@@ -503,11 +504,11 @@ static void vow_service_Init(void)
 		scp_get_reserve_mem_phys(VOW_MEM_ID)
 		+ VOW_VOICEDATA_OFFSET + VOW_VOICEDATA_SIZE;
 #endif
-	vow_ipi_send(IPIMSG_VOW_GET_ALEXA_ENGINE_VER, 0, NULL,
+	vow_scp_ipi_send(IPIMSG_VOW_GET_ALEXA_ENGINE_VER, 0, NULL,
 			 VOW_IPI_BYPASS_ACK);
-	vow_ipi_send(IPIMSG_VOW_GET_GOOGLE_ENGINE_VER, 0, NULL,
+	vow_scp_ipi_send(IPIMSG_VOW_GET_GOOGLE_ENGINE_VER, 0, NULL,
 			 VOW_IPI_BYPASS_ACK);
-	vow_ipi_send(IPIMSG_VOW_GET_GOOGLE_ARCH, 0, NULL,
+	vow_scp_ipi_send(IPIMSG_VOW_GET_GOOGLE_ARCH, 0, NULL,
 			 VOW_IPI_BYPASS_ACK);
 
 	//audio_load_task(TASK_SCENE_VOW);
@@ -559,8 +560,8 @@ static void vow_service_Init(void)
 		vowserv.kernel_voicedata_idx = 0;
 		mutex_unlock(&voicedata_mutex);
 		memset((void *)vow_dump_info, 0, sizeof(vow_dump_info));
-		wakeup_source_init(&VOW_suspend_lock, "VOW wakelock");
-		wakeup_source_init(&VOW_ipi_suspend_lock, "VOW ipi wakelock");
+		VOW_suspend_lock = wakeup_source_register(NULL, "VOW wakelock");
+		VOW_ipi_suspend_lock = wakeup_source_register(NULL, "VOW ipi wakelock");
 		init_flag = 1;
 		vowserv.dump_pcm_flag = false;
 		vowserv.split_dumpfile_flag = false;
@@ -600,7 +601,7 @@ static void vow_service_Init(void)
 		vow_ipi_buf[3] = vowserv.payloaddump_scp_addr;
 		ipi_size = 4;
 #endif
-		ret = vow_ipi_send(IPIMSG_VOW_APREGDATA_ADDR,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_APREGDATA_ADDR,
 				   ipi_size,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_BYPASS_ACK);
@@ -614,32 +615,59 @@ static void vow_service_Init(void)
 	}
 }
 
+/*
+ * The ioctl arguments are arrays of longs and pointers. On 4.14 the compat
+ * ioctl widened those of 32-bit callers into a copy on their stack with
+ * compat_alloc_user_space(), which 6.12 does not have, so widen the 32-bit
+ * words here while copying them in.
+ */
+static int vow_copy_args_from_user(void *dst, unsigned long arg,
+				   unsigned int count)
+{
+	unsigned long *d = dst;
+#ifdef CONFIG_COMPAT
+	if (in_compat_syscall()) {
+		compat_ulong_t __user *s = compat_ptr(arg);
+		compat_ulong_t v;
+		unsigned int i;
+
+		for (i = 0; i < count; i++) {
+			if (get_user(v, &s[i]))
+				return -EFAULT;
+			d[i] = v;
+		}
+		return 0;
+	}
+#endif
+	if (copy_from_user(d, (const void __user *)arg, count * sizeof(*d)))
+		return -EFAULT;
+	return 0;
+}
+
 static int vow_service_GetParameter(unsigned long arg)
 {
 	unsigned long vow_info_ap[MAX_VOW_INFO_LEN];
 
-	if (copy_from_user((void *)(&vow_info_ap[0]),
-			   (const void __user *)(arg),
-			   sizeof(vow_info_ap))) {
+	if (vow_copy_args_from_user(vow_info_ap, arg, MAX_VOW_INFO_LEN)) {
 		VOWDRV_DEBUG("vow get parameter fail\n");
 		return -EFAULT;
 	}
 	if (vow_info_ap[3] > VOW_MODEL_SIZE ||
 	    vow_info_ap[3] < VOW_MODEL_SIZE_THRES) {
-		VOWDRV_DEBUG("vow Modle Size is incorrect %d\n",
+		VOWDRV_DEBUG("vow Modle Size is incorrect %lu\n",
 			     vow_info_ap[3]);
 		return -EFAULT;
 	}
 	memcpy(vowserv.vow_info_apuser, vow_info_ap,
 				 sizeof(vow_info_ap));
 	VOWDRV_DEBUG(
-	"vow get parameter: id %lu, keyword %lu, mdl_ptr 0x%x, mdl_sz %lu\n",
+	"vow get parameter: id %lu, keyword %lu, mdl_ptr 0x%lx, mdl_sz %lu\n",
 		     vowserv.vow_info_apuser[0],
 		     vowserv.vow_info_apuser[1],
 		     vowserv.vow_info_apuser[2],
 		     vowserv.vow_info_apuser[3]);
 	VOWDRV_DEBUG(
-	"vow get parameter: return size addr 0x%x, uuid %d, data 0x%x\n",
+	"vow get parameter: return size addr 0x%lx, uuid %ld, data 0x%lx\n",
 		     vowserv.vow_info_apuser[4],
 		     vowserv.vow_info_apuser[5],
 		     vowserv.vow_info_apuser[6]);
@@ -647,7 +675,7 @@ static int vow_service_GetParameter(unsigned long arg)
 	return 0;
 }
 
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 static int vow_service_CopyModel(int slot)
 {
 	if (slot >= MAX_VOW_SPEAKER_MODEL || slot < 0) {
@@ -670,7 +698,7 @@ static int vow_service_CopyModel(int slot)
 
 	return 0;
 }
-#endif  /* #ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT */
+#endif  /* IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT) */
 
 static int vow_service_FindFreeSpeakerModel(void)
 {
@@ -774,7 +802,7 @@ static bool vow_service_SendSpeakerModel(int slot, bool release_flag)
 		      vow_ipi_buf[3],
 		      vow_ipi_buf[4]);
 
-	ret = vow_ipi_send(IPIMSG_VOW_SET_MODEL,
+	ret = vow_scp_ipi_send(IPIMSG_VOW_SET_MODEL,
 			   5,
 			   &vow_ipi_buf[0],
 			   VOW_IPI_BYPASS_ACK);
@@ -810,7 +838,7 @@ static bool vow_service_SetSpeakerModel(unsigned long arg)
 {
 	bool ret = false;
 	int I;
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	char *ptr8;
 #endif
 
@@ -820,7 +848,7 @@ static bool vow_service_SetSpeakerModel(unsigned long arg)
 
 	if (vow_service_GetParameter(arg) != 0)
 		return false;
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	vowserv.vow_speaker_model[I].model_ptr =
 	   (void *)(scp_get_reserve_mem_virt(VOW_MEM_ID))
 	   + (VOW_MODEL_SIZE * I);
@@ -829,7 +857,7 @@ static bool vow_service_SetSpeakerModel(unsigned long arg)
 		return false;
 
 	ptr8 = (char *)vowserv.vow_speaker_model[I].model_ptr;
-	VOWDRV_DEBUG("SetSPKModel:slot: %d, ID: %x, UUID: %x, flag: %x\n",
+	VOWDRV_DEBUG("SetSPKModel:slot: %d, ID: %x, keyword: %x, UUID: %x, flag: %x\n",
 		      I,
 		      vowserv.vow_speaker_model[I].id,
 		      vowserv.vow_speaker_model[I].keyword,
@@ -852,7 +880,7 @@ static bool vow_service_SetCustomModel(unsigned long arg)
 	bool ret = false;
 	struct vow_engine_info_t info;
 	struct vow_engine_info_t *p_info = &info;
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	phys_addr_t p_virt;
 	phys_addr_t p_phys;
 	phys_addr_t p_mdl_v;
@@ -861,13 +889,11 @@ static bool vow_service_SetCustomModel(unsigned long arg)
 	unsigned int vow_ipi_buf[2];
 #endif
 
-	if (copy_from_user((void *)&info,
-			   (const void __user *)arg,
-			   sizeof(struct vow_engine_info_t))) {
+	if (vow_copy_args_from_user(&info, arg, sizeof(info) / sizeof(long))) {
 		VOWDRV_DEBUG("vow get cust info fail\n");
 		return false;
 	}
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	p_virt = scp_get_reserve_mem_virt(VOW_MEM_ID);
 	p_phys = scp_get_reserve_mem_phys(VOW_MEM_ID);
 	p_mdl_v = p_virt + VOW_CUSTOM_MODEL_OFFSET;
@@ -879,7 +905,7 @@ static bool vow_service_SetCustomModel(unsigned long arg)
 		return false;
 	}
 	if (data_size > VOW_MAX_CUST_MODEL_SIZE || data_size == 0) {
-		VOWDRV_DEBUG("vow set cust model fail, invalid size %ld\n", data_size);
+		VOWDRV_DEBUG("vow set cust model fail, invalid size %u\n", data_size);
 		return false;
 	}
 	VOWDRV_DEBUG("vow set cust model, size %d\n", data_size);
@@ -893,7 +919,7 @@ static bool vow_service_SetCustomModel(unsigned long arg)
 	vowserv.custom_model_size = (unsigned long)data_size;
 	vow_ipi_buf[0] = (unsigned int)p_mdl_p;
 	vow_ipi_buf[1] = (unsigned long)data_size;
-	ret = vow_ipi_send(IPIMSG_VOW_SET_CUSTOM_MODEL,
+	ret = vow_scp_ipi_send(IPIMSG_VOW_SET_CUSTOM_MODEL,
 			   2,
 			   &vow_ipi_buf[0],
 			   VOW_IPI_BYPASS_ACK);
@@ -920,12 +946,12 @@ static bool vow_service_SendModelStatus(int slot, bool enable)
 	vow_ipi_buf[1] = vowserv.vow_speaker_model[slot].confidence_lv;
 
 	if (enable == VOW_MODEL_STATUS_START) {
-		ret = vow_ipi_send(IPIMSG_VOW_MODEL_START,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_MODEL_START,
 				   2,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_BYPASS_ACK);
 	} else {  /* VOW_MODEL_STATUS_STOP */
-		ret = vow_ipi_send(IPIMSG_VOW_MODEL_STOP,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_MODEL_STOP,
 				   2,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_BYPASS_ACK);
@@ -976,9 +1002,8 @@ static bool vow_service_SetModelStatus(bool enable, unsigned long arg)
 	int slot;
 	struct vow_model_start_t model_start;
 
-	if (copy_from_user((void *)&model_start,
-			   (const void __user *)(arg),
-			   sizeof(struct vow_model_start_t))) {
+	if (vow_copy_args_from_user(&model_start, arg,
+				    sizeof(model_start) / sizeof(long))) {
 		VOWDRV_DEBUG("vow get vow_model_start data fail\n");
 		return false;
 	}
@@ -1044,8 +1069,7 @@ static bool vow_service_SetApDumpAddr(unsigned long arg)
 	unsigned long vow_info[MAX_VOW_INFO_LEN];
 	unsigned long id, flags;
 
-	if (copy_from_user((void *)(&vow_info[0]), (const void __user *)(arg),
-			   sizeof(vowserv.vow_info_apuser))) {
+	if (vow_copy_args_from_user(vow_info, arg, MAX_VOW_INFO_LEN)) {
 		VOWDRV_DEBUG("%s()check Ap dump parameter fail\n", __func__);
 		return false;
 	}
@@ -1082,8 +1106,7 @@ static bool vow_service_SetApAddr(unsigned long arg)
 {
 	unsigned long vow_info[MAX_VOW_INFO_LEN];
 
-	if (copy_from_user((void *)(&vow_info[0]), (const void __user *)(arg),
-			   sizeof(vow_info))) {
+	if (vow_copy_args_from_user(vow_info, arg, MAX_VOW_INFO_LEN)) {
 		VOWDRV_DEBUG("vow check parameter fail\n");
 		return false;
 	}
@@ -1109,8 +1132,7 @@ static bool vow_service_SetVBufAddr(unsigned long arg)
 {
 	unsigned long vow_info[MAX_VOW_INFO_LEN];
 
-	if (copy_from_user((void *)(&vow_info[0]), (const void __user *)(arg),
-			   sizeof(vowserv.vow_info_apuser))) {
+	if (vow_copy_args_from_user(vow_info, arg, MAX_VOW_INFO_LEN)) {
 		VOWDRV_DEBUG("vow check parameter fail\n");
 		return false;
 	}
@@ -1154,7 +1176,7 @@ static bool vow_service_Enable(void)
 		    vmalloc(VOW_EXTRA_DATA_SIZE);
 	}
 	mutex_unlock(&vow_extradata_mutex);
-	ret = vow_ipi_send(IPIMSG_VOW_ENABLE,
+	ret = vow_scp_ipi_send(IPIMSG_VOW_ENABLE,
 			   0,
 			   NULL,
 			   VOW_IPI_BYPASS_ACK);
@@ -1169,7 +1191,7 @@ static bool vow_service_Disable(void)
 
 	VOWDRV_DEBUG("+%s()\n", __func__);
 
-	ret = vow_ipi_send(IPIMSG_VOW_DISABLE,
+	ret = vow_scp_ipi_send(IPIMSG_VOW_DISABLE,
 			   0,
 			   NULL,
 			   VOW_IPI_BYPASS_ACK);
@@ -1186,9 +1208,9 @@ static bool vow_service_Disable(void)
 	if (vowserv.suspend_lock == 1) {
 		vowserv.suspend_lock = 0;
 		/* Let AP will suspend */
-		__pm_relax(&VOW_suspend_lock);
+		__pm_relax(VOW_suspend_lock);
 	}
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	vow_deregister_feature(VOW_FEATURE_ID);
 #else
 	VOWDRV_DEBUG("%s(), vow: SCP no support\n\r", __func__);
@@ -1618,7 +1640,7 @@ static int vow_pcm_dump_notify(bool enable)
 
 	/* if scp reset happened, need re-send PCM dump IPI to SCP again */
 	if (enable == true) {
-		ret = vow_ipi_send(IPIMSG_VOW_PCM_DUMP_ON,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_PCM_DUMP_ON,
 				   7,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_BYPASS_ACK);
@@ -1626,7 +1648,7 @@ static int vow_pcm_dump_notify(bool enable)
 		if (ret == 0)
 			VOWDRV_DEBUG("PCM_DUMP_ON ipi send error\n");
 	} else {
-		ret = vow_ipi_send(IPIMSG_VOW_PCM_DUMP_OFF,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_PCM_DUMP_OFF,
 				   7,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_BYPASS_ACK);
@@ -1647,7 +1669,7 @@ static bool vow_service_AllocKernelDumpBuffer(void)
 			vow_dump_info[I].kernel_dump_addr = NULL;
 		}
 		vow_dump_info[I].kernel_dump_addr = vmalloc(kReadVowDumpSize);
-		VOWDRV_DEBUG("%s vow_dump_info[%d].kernel_dump_addr = 0x%x\n",
+		VOWDRV_DEBUG("%s vow_dump_info[%d].kernel_dump_addr = %p\n",
 			     __func__, I,
 			     vow_dump_info[I].kernel_dump_addr);
 		VOW_ASSERT(vow_dump_info[I].kernel_dump_addr != NULL);
@@ -1829,7 +1851,7 @@ void VowDrv_SetSmartDevice(bool enable)
 	unsigned int eint_num;
 	unsigned int ints[2] = {0, 0};
 	unsigned int vow_ipi_buf[2];
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	bool ret;
 #endif
 
@@ -1858,7 +1880,7 @@ void VowDrv_SetSmartDevice(bool enable)
 
 		vow_ipi_buf[0] = enable;
 		vow_ipi_buf[1] = eint_num;
-		ret = vow_ipi_send(IPIMSG_VOW_SET_SMART_DEVICE,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_SET_SMART_DEVICE,
 				   2,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_BYPASS_ACK);
@@ -1911,7 +1933,7 @@ static bool VowDrv_SetFlag(int type, unsigned int set)
 	vow_ipi_buf[0] = type;
 	vow_ipi_buf[1] = set;
 
-	ret = vow_ipi_send(IPIMSG_VOW_SET_FLAG,
+	ret = vow_scp_ipi_send(IPIMSG_VOW_SET_FLAG,
 			   2,
 			   &vow_ipi_buf[0],
 			   VOW_IPI_BYPASS_ACK);
@@ -2128,13 +2150,13 @@ static bool VowDrv_SetBargeIn(unsigned int set, unsigned int irq_id)
 	if (set == 1) {
 		vow_register_feature(VOW_BARGEIN_FEATURE_ID);
 
-		ret = vow_ipi_send(IPIMSG_VOW_SET_BARGEIN_ON,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_SET_BARGEIN_ON,
 				   1,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_NEED_ACK);
 	} else if (set == 0) {
 
-		ret = vow_ipi_send(IPIMSG_VOW_SET_BARGEIN_OFF,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_SET_BARGEIN_OFF,
 				   1,
 				   &vow_ipi_buf[0],
 				   VOW_IPI_NEED_ACK);
@@ -2369,7 +2391,7 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 			if (vowserv.suspend_lock == 0) {
 				vowserv.suspend_lock = 1;
 				/* Let AP will not suspend */
-				__pm_stay_awake(&VOW_suspend_lock);
+				__pm_stay_awake(VOW_suspend_lock);
 				VOWDRV_DEBUG("==VOW DEBUG MODE START==\n");
 			}
 			break;
@@ -2382,10 +2404,10 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 			if (vowserv.suspend_lock == 1) {
 				vowserv.suspend_lock = 0;
 				/* Let AP will suspend */
-				__pm_relax(&VOW_suspend_lock);
+				__pm_relax(VOW_suspend_lock);
 				/* lock 1sec for screen on */
 				VOWDRV_DEBUG("==VOW DEBUG MODE STOP==\n");
-				__pm_wakeup_event(&VOW_suspend_lock,
+				__pm_wakeup_event(VOW_suspend_lock,
 						  jiffies_to_msecs(HZ));
 			}
 			vow_deregister_feature(VOW_DUMP_FEATURE_ID);
@@ -2509,9 +2531,8 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 		struct vow_engine_info_t engine_ver_temp;
 		unsigned int length = VOW_ENGINE_INFO_LENGTH_BYTE;
 
-		if (copy_from_user((void *)&engine_ver_temp,
-				 (const void __user *)arg,
-				 sizeof(struct vow_engine_info_t))) {
+		if (vow_copy_args_from_user(&engine_ver_temp, arg,
+					    sizeof(engine_ver_temp) / sizeof(long))) {
 			VOWDRV_DEBUG("%s(), copy_from_user fail", __func__);
 		}
 		if ((unsigned int)cmd == VOW_GET_ALEXA_ENGINE_VER) {
@@ -2548,9 +2569,8 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 	case VOW_SET_PAYLOADDUMP_INFO: {
 		struct vow_payloaddump_info_t payloaddump_temp;
 
-		copy_from_user((void *)&payloaddump_temp,
-				 (const void __user *)arg,
-				 sizeof(struct vow_payloaddump_info_t));
+		vow_copy_args_from_user(&payloaddump_temp, arg,
+				sizeof(payloaddump_temp) / sizeof(long));
 		vowserv.payloaddump_user_addr =
 		    payloaddump_temp.return_payloaddump_addr;
 		vowserv.payloaddump_user_max_size =
@@ -2605,95 +2625,18 @@ static long VowDrv_compat_ioctl(struct file *fp,
 		ret = fp->f_op->unlocked_ioctl(fp, cmd, arg);
 		break;
 	case VOW_MODEL_START:
-	case VOW_MODEL_STOP: {
-		struct vow_model_start_kernel_t __user *data32;
-		struct vow_model_start_t __user *data;
-		int err;
-		compat_size_t l;
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-
-		err  = get_user(l, &data32->handle);
-		err |= put_user(l, &data->handle);
-		err |= get_user(l, &data32->confidence_level);
-		err |= put_user(l, &data->confidence_level);
-		err |= get_user(l, &data32->dsp_inform_addr);
-		err |= put_user(l, &data->dsp_inform_addr);
-		err |= get_user(l, &data32->dsp_inform_size_addr);
-		err |= put_user(l, &data->dsp_inform_size_addr);
-
-		ret = fp->f_op->unlocked_ioctl(fp, cmd, (unsigned long)data);
-	}
-		break;
+	case VOW_MODEL_STOP:
 	case VOW_READ_VOICE_DATA:
 	case VOW_SET_SPEAKER_MODEL:
 	case VOW_READ_VOW_DUMP_DATA:
-	case VOW_SET_APREG_INFO: {
-		struct vow_model_info_kernel_t __user *data32;
-		struct vow_model_info_t __user *data;
-		int err;
-		compat_size_t l;
-		compat_uptr_t p;
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-
-		err  = get_user(l, &data32->id);
-		err |= put_user(l, &data->id);
-		err |= get_user(l, &data32->keyword);
-		err |= put_user(l, &data->keyword);
-		err |= get_user(l, &data32->addr);
-		err |= put_user(l, &data->addr);
-		err |= get_user(l, &data32->size);
-		err |= put_user(l, &data->size);
-		err |= get_user(l, &data32->return_size_addr);
-		err |= put_user(l, &data->return_size_addr);
-		err |= get_user(l, &data32->uuid);
-		err |= put_user(l, &data->uuid);
-		err |= get_user(p, (compat_uptr_t *)&data32->data);
-		err |= put_user(p, (compat_uptr_t *)&data->data);
-
-		ret = fp->f_op->unlocked_ioctl(fp, cmd, (unsigned long)data);
-	}
-		break;
+	case VOW_SET_APREG_INFO:
 	case VOW_SET_DSP_AEC_PARAMETER:
 	case VOW_GET_GOOGLE_ARCH:
-	case VOW_GET_ALEXA_ENGINE_VER: {
-		struct vow_engine_info_kernel_t __user *data32;
-		struct vow_engine_info_t __user *data;
-		int err;
-		compat_size_t l;
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-
-		err  = get_user(l, &data32->return_size_addr);
-		err |= put_user(l, &data->return_size_addr);
-		err |= get_user(l, &data32->data_addr);
-		err |= put_user(l, &data->data_addr);
-
-		ret = fp->f_op->unlocked_ioctl(fp, cmd, (unsigned long)data);
-	}
-		break;
-	case VOW_SET_PAYLOADDUMP_INFO: {
-		struct vow_payloaddump_info_kernel_t __user *data32;
-		struct vow_payloaddump_info_t __user *data;
-		int err;
-		compat_size_t l;
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-
-		err  = get_user(l, &data32->return_payloaddump_addr);
-		err |= put_user(l, &data->return_payloaddump_addr);
-		err |= get_user(l, &data32->return_payloaddump_size_addr);
-		err |= put_user(l, &data->return_payloaddump_size_addr);
-		err |= get_user(l, &data32->max_payloaddump_size);
-		err |= put_user(l, &data->max_payloaddump_size);
-
-		ret = fp->f_op->unlocked_ioctl(fp, cmd, (unsigned long)data);
-	}
+	case VOW_GET_ALEXA_ENGINE_VER:
+	case VOW_SET_PAYLOADDUMP_INFO:
+		/* vow_copy_args_from_user() reads the 32-bit layout */
+		ret = fp->f_op->unlocked_ioctl(fp, cmd,
+					       (unsigned long)compat_ptr(arg));
 		break;
 	default:
 		break;
@@ -2729,7 +2672,7 @@ static ssize_t VowDrv_read(struct file *fp,
 	VOWDRV_DEBUG("+%s()+\n", __func__);
 	if (count != sizeof(struct vow_eint_data_struct_t)) {
 		VOWDRV_DEBUG(
-			"%s(), cpy incorrect size to user, size=%d, correct size=%d, exit\n",
+			"%s(), cpy incorrect size to user, size=%zu, correct size=%zu, exit\n",
 			__func__,
 			count,
 			sizeof(struct vow_eint_data_struct_t));
@@ -2765,7 +2708,7 @@ static ssize_t VowDrv_read(struct file *fp,
 					     time_diff_ipi_read);
 				if (vowserv.suspend_lock == 0) {
 					/* lock 1sec for screen on */
-					__pm_wakeup_event(&VOW_suspend_lock,
+					__pm_wakeup_event(VOW_suspend_lock,
 							  jiffies_to_msecs(HZ));
 				}
 				vowserv.scp_command_flag = false;
@@ -2938,7 +2881,7 @@ bool vow_service_GetVowRecoverStatus(void)
 /*****************************************************************************
  * SCP Recovery Register
  *****************************************************************************/
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 static int vow_scp_recover_event(struct notifier_block *this,
 				 unsigned long event,
 				 void *ptr)
@@ -2974,7 +2917,7 @@ static int vow_scp_recover_event(struct notifier_block *this,
 		// send AEC custom model
 		vow_ipi_buf[0] = vowserv.custom_model_addr;
 		vow_ipi_buf[1] = vowserv.custom_model_size;
-		ret = vow_ipi_send(IPIMSG_VOW_SET_CUSTOM_MODEL,
+		ret = vow_scp_ipi_send(IPIMSG_VOW_SET_CUSTOM_MODEL,
 				   2, &vow_ipi_buf[0], VOW_IPI_BYPASS_ACK);
 		if (!ret)
 			VOWDRV_DEBUG("fail: vow_service_SetCustomModel\n");
@@ -3033,7 +2976,7 @@ static int vow_scp_recover_event(struct notifier_block *this,
 static struct notifier_block vow_scp_recover_notifier = {
 	.notifier_call = vow_scp_recover_event,
 };
-#endif  /* #ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT */
+#endif  /* IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT) */
 
 /*****************************************************************************
  * VOW platform driver Registration
@@ -3045,11 +2988,10 @@ static int VowDrv_probe(struct platform_device *dev)
 	return 0;
 }
 
-static int VowDrv_remove(struct platform_device *dev)
+static void VowDrv_remove(struct platform_device *dev)
 {
 	VOWDRV_DEBUG("%s()\n", __func__);
 	/*[Todo]Add opearations*/
-	return 0;
 }
 
 static void VowDrv_shutdown(struct platform_device *dev)
@@ -3191,7 +3133,7 @@ static int VowDrv_mod_init(void)
 	vow_ipi_register(vow_ipi_rx_internal, vow_ipi_rceive_ack);
 
 	vow_service_Init();
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	scp_A_register_notify(&vow_scp_recover_notifier);
 #endif
 	VOWDRV_DEBUG("-%s(): Init Audio WakeLock\n", __func__);
@@ -3203,6 +3145,8 @@ static void  VowDrv_mod_exit(void)
 {
 	VOWDRV_DEBUG("+%s()\n", __func__);
 	vow_pcm_dump_deinit();
+	wakeup_source_unregister(VOW_suspend_lock);
+	wakeup_source_unregister(VOW_ipi_suspend_lock);
 	VOWDRV_DEBUG("-%s()\n", __func__);
 }
 module_init(VowDrv_mod_init);

@@ -15,6 +15,8 @@
 
 #define VOW_IPI_HEADER_LENGTH         2  /* 2 * 4byte = 8 */
 #define VOW_IPI_SEND_BUFFER_LENGTH    7  /* 7 * 4byte = 28 */
+/* the AP to SCP VoW pin of the 4.14 SCP firmware holds header + payload */
+#define VOW_IPI_SEND_LENGTH           (VOW_IPI_HEADER_LENGTH + VOW_IPI_SEND_BUFFER_LENGTH)
 #define VOW_IPI_RECEIVE_LENGTH        24 /* 24 * 4byte = 96 */
 #define VOW_IPI_ACK_LENGTH            2  /* 2 * 4byte = 8 */
 
@@ -28,6 +30,15 @@ enum {
 };
 
 /* AP -> SCP ipi structure */
+/* results of vow_ipi_send(), as in the ver02 driver of this tree */
+enum {
+	IPI_SCP_DIE = -1,
+	IPI_SCP_SEND_FAIL = -2,
+	IPI_SCP_NO_SUPPORT = -3,
+	IPI_SCP_SEND_PASS = 0,
+	IPI_SCP_RECOVERING = 1
+};
+
 struct vow_ipi_send_info {
 	unsigned char msg_id;
 	unsigned char msg_need_ack;
@@ -62,9 +73,14 @@ unsigned int vow_check_scp_status(void);
 void vow_ipi_register(void (*ipi_rx_call)(unsigned int, void *),
 		      bool (*ipi_tx_ack_call)(unsigned int, unsigned int));
 
-bool vow_ipi_send(unsigned int msg_id,
-		  unsigned int payload_len,
-		  unsigned int *payload,
-		  unsigned int need_ack);
+bool vow_scp_ipi_send(unsigned int msg_id,
+		      unsigned int payload_len,
+		      unsigned int *payload,
+		      unsigned int need_ack);
+
+int vow_ipi_send(unsigned int msg_id,
+		 unsigned int payload_len,
+		 unsigned int *payload,
+		 unsigned int need_ack);
 
 #endif /*__VOW_SCP_H__ */
