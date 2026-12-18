@@ -188,6 +188,7 @@ struct chg_type_info {
 	struct tcpc_device *tcpc_dev;
 	struct notifier_block pd_nb;
 	struct notifier_block otg_nb;
+	bool otg_vbus_on;
 	bool tcpc_kpoc;
 	/* Charger Detection */
 	struct mutex chgdet_lock;
@@ -1371,8 +1372,27 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 	struct tcp_notify *noti = data;
 	struct chg_type_info *cti = container_of(nb,
 		struct chg_type_info, otg_nb);
+	struct charger_device *chg2_dev;
+	bool otg_vbus;
 
 	switch (event) {
+	case TCP_NOTIFY_SOURCE_VBUS:
+		/*
+		 * The phone supplies VBUS. As the 4.14 boost manager did with the
+		 * OTG VBUS, put xmusb350 in OTG mode: it then keeps D+/D- on the
+		 * SoC PHY instead of switching them to its charger detection,
+		 * which left the host port with no data lines.
+		 */
+		otg_vbus = noti->vbus_state.mv ? true : false;
+		if (otg_vbus == cti->otg_vbus_on)
+			break;
+		chg2_dev = get_charger_by_name("secondary_chg");
+		if (!chg2_dev)
+			break;
+		pr_info("%s, OTG VBUS %s\n", __func__, otg_vbus ? "on" : "off");
+		charger_dev_enable_otg(chg2_dev, otg_vbus);
+		cti->otg_vbus_on = otg_vbus;
+		break;
 	case TCP_NOTIFY_TYPEC_STATE:
 		pr_info("%s, TCP_NOTIFY_TYPEC_STATE, old_state=%d, new_state=%d\n",
 				__func__, noti->typec_state.old_state,
