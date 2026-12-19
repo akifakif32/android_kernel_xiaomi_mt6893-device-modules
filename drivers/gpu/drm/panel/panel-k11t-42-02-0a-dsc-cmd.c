@@ -672,11 +672,25 @@ static int lcm_disable(struct drm_panel *panel)
  */
 static bool k11t_lut_loaded;
 
+#define K11T_LUT_TRIES		3
+/* the bank in use up to full normal brightness, and the writes it takes */
+#define K11T_LUT_MAIN		0xC0
+#define K11T_LUT_MAIN_WRITES	20
+
 struct k11t_lut_msg {
 	struct mtk_ddic_dsi_msg msg;
 	u8 buf[MAX_TX_CMD_NUM][129];
 	unsigned int n;
 	u8 page[6];
+	/* where the next command writes to */
+	u8 bank;
+	u8 offset;
+	/* the start of each write to the main bank, to read back */
+	struct {
+		u8 offset;
+		u8 data[1 + 10];
+	} check[K11T_LUT_MAIN_WRITES];
+	unsigned int checks;
 };
 
 /* the packet type lcm_dcs_write() sends this command with */
@@ -714,6 +728,25 @@ static void k11t_lut_add(struct k11t_lut_msg *m, const u8 *data, size_t len)
 	m->n++;
 }
 
+/* Keep what goes to the main bank for k11t_lut_check() */
+static void k11t_lut_track(struct k11t_lut_msg *m, const u8 *data, size_t len)
+{
+	if (data[0] == 0x6F) {
+		m->offset = data[1];
+		return;
+	}
+
+	if (data[0] == 0xD4 && m->offset == 0x19) {
+		m->bank = data[1];
+	} else if ((data[0] == 0xD5 || data[0] == 0xD6) && m->bank == K11T_LUT_MAIN &&
+		   m->checks < K11T_LUT_MAIN_WRITES && len >= sizeof(m->check[0].data)) {
+		m->check[m->checks].offset = m->offset;
+		memcpy(m->check[m->checks].data, data, sizeof(m->check[0].data));
+		m->checks++;
+	}
+	m->offset = 0;
+}
+
 /*
  * A frame, the ESD check, a brightness or a refresh rate switch can go out
  * between two messages. Any of them can use up the offset a 6F sets for the
@@ -739,30 +772,76 @@ static int k11t_lut_queue(struct k11t_lut_msg *m, const u8 *data, size_t len)
 	if (!m->n && m->page[0] && data[0] != 0xF0)
 		k11t_lut_add(m, m->page, sizeof(m->page));
 	k11t_lut_add(m, data, len);
+	k11t_lut_track(m, data, len);
 
 	return 0;
 }
 
-/* Returns whether the 3D LUT can be turned on */
-static bool k11t_load_lut(void)
+/* Select a bank, which also turns the LUT on, or turn the LUT off with 0 */
+static void k11t_lut_add_bank(struct k11t_lut_msg *m, u8 bank)
+{
+	const u8 offset[] = { 0x6F, 0x19 };
+	const u8 select[] = { 0xD4, bank };
+
+	k11t_lut_add(m, m->page, sizeof(m->page));
+	k11t_lut_add(m, offset, sizeof(offset));
+	k11t_lut_add(m, select, sizeof(select));
+}
+
+/*
+ * Sending reports no error when the panel misses a message, and the white and
+ * the greys then stay what LK left in the main bank, which is yellow. Read the
+ * bank back before it is used.
+ */
+static int k11t_lut_check(struct k11t_lut_msg *m)
+{
+	unsigned int i, try;
+	int ret;
+
+	for (i = 0; i < m->checks; i++) {
+		const u8 offset[] = { 0x6F, m->check[i].offset };
+		const u8 *data = m->check[i].data;
+		u8 rx[10];
+
+		/* something else can use up the offset before the read */
+		for (try = 0; try < K11T_LUT_TRIES; try++) {
+			k11t_lut_add_bank(m, K11T_LUT_MAIN);
+			k11t_lut_add(m, offset, sizeof(offset));
+			ret = k11t_lut_flush(m);
+			if (ret)
+				return ret;
+
+			memset(rx, 0, sizeof(rx));
+			m->msg.tx_cmd_num = 1;
+			m->msg.type[0] = MIPI_DSI_DCS_READ;
+			m->msg.tx_buf[0] = data;
+			m->msg.tx_len[0] = 1;
+			m->msg.rx_cmd_num = 1;
+			m->msg.rx_buf[0] = rx;
+			m->msg.rx_len[0] = sizeof(rx);
+			ret = mtk_ddic_dsi_read_cmd(&m->msg);
+			memset(&m->msg, 0, sizeof(m->msg));
+			if (ret)
+				return ret;
+			if (!memcmp(rx, &data[1], sizeof(rx)))
+				break;
+		}
+		if (try == K11T_LUT_TRIES) {
+			pr_err("%s: %02X+%02X is %*ph, not %*ph\n", __func__, data[0], offset[1],
+			       (int)sizeof(rx), rx, (int)sizeof(rx), &data[1]);
+			return -EIO;
+		}
+	}
+
+	return 0;
+}
+
+static int k11t_send_lut(struct k11t_lut_msg *m)
 {
 	struct panel_package_dsi_cmd_desc *cmds = gcmd.cmds;
-	struct k11t_lut_msg *m;
 	u8 temp[129];
 	u32 i;
 	int ret = 0;
-
-	if (READ_ONCE(k11t_lut_loaded))
-		return true;
-
-	if (!gcmd.count) {
-		pr_err("%s: no calibration package, leaving the 3D LUT off\n", __func__);
-		return false;
-	}
-
-	m = vzalloc(sizeof(*m));
-	if (unlikely(!m))
-		return false;
 
 	for (i = 0; i < gcmd.count && !ret; i++) {
 		ret = k11t_lut_queue(m, cmds[i].msg.tx_buf, cmds[i].msg.tx_len);
@@ -778,16 +857,51 @@ static bool k11t_load_lut(void)
 		memcpy(&temp[1], lut_setting[i].para_list, lut_setting[i].count);
 		ret = k11t_lut_queue(m, temp, lut_setting[i].count + 1);
 	}
-	if (!ret)
-		ret = k11t_lut_flush(m);
-	vfree(m);
 
-	if (ret) {
-		pr_err("%s: loading the 3D LUT failed: %d\n", __func__, ret);
+	return ret ? ret : k11t_lut_flush(m);
+}
+
+/* Returns whether the 3D LUT can be turned on */
+static bool k11t_load_lut(void)
+{
+	struct k11t_lut_msg *m;
+	unsigned int try;
+	int ret = 0;
+
+	if (READ_ONCE(k11t_lut_loaded))
+		return true;
+
+	if (!gcmd.count) {
+		pr_err("%s: no calibration package, leaving the 3D LUT off\n", __func__);
 		return false;
 	}
+
+	m = vzalloc(sizeof(*m));
+	if (unlikely(!m))
+		return false;
+
+	for (try = 1; try <= K11T_LUT_TRIES; try++) {
+		memset(m, 0, sizeof(*m));
+		ret = k11t_send_lut(m);
+		if (!ret)
+			ret = k11t_lut_check(m);
+		if (!ret)
+			break;
+		pr_err("%s: loading the 3D LUT failed: %d\n", __func__, ret);
+	}
+
+	if (ret && m->page[0]) {
+		m->n = 0;
+		k11t_lut_add_bank(m, 0);
+		k11t_lut_flush(m);
+	}
+	vfree(m);
+	if (ret)
+		return false;
+
 	WRITE_ONCE(k11t_lut_loaded, true);
-	pr_info("%s: loaded the 3D LUT (%u package commands)\n", __func__, gcmd.count);
+	pr_info("%s: loaded the 3D LUT (%u package commands, try %u)\n", __func__,
+		gcmd.count, try);
 
 	return true;
 }
