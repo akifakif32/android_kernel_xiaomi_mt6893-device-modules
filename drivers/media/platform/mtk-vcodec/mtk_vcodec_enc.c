@@ -2885,6 +2885,19 @@ static int vb2ops_venc_start_streaming(struct vb2_queue *q, unsigned int count)
 		goto err_set_param;
 	}
 
+	/*
+	 * The camera HAL passes the HEIF quality as the bitrate, and leaves
+	 * turning it into a QP to the VCU. This VCU only takes the QP, as the
+	 * Codec2 HAL sends it.
+	 */
+	if (ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEIF &&
+	    ctx->enc_params.bitratemode == V4L2_MPEG_VIDEO_BITRATE_MODE_CQ &&
+	    ctx->enc_params.bitrate <= 100) {
+		ctx->enc_params.i_qp = 51 - ctx->enc_params.bitrate / 3;
+		ctx->enc_params.p_qp = ctx->enc_params.i_qp;
+		ctx->enc_params.b_qp = ctx->enc_params.i_qp;
+	}
+
 	memset(&param, 0, sizeof(param));
 	mtk_venc_set_param(ctx, &param);
 	ret = venc_if_set_param(ctx, VENC_SET_PARAM_ENC, &param);
