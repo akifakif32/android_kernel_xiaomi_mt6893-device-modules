@@ -1985,6 +1985,8 @@ static unsigned int __gpufreq_settle_time_vsram(unsigned int mode, int deltaV)
 
 /*
  * API: scale vgpu and vsram via PMIC
+ * A failed set is returned: the callers raise the voltage before the frequency
+ * and lower it after, so stopping there leaves the GPU with enough voltage.
  */
 static int __gpufreq_volt_scale_gpu(
 	unsigned int vgpu_old, unsigned int vgpu_new,
@@ -2015,18 +2017,20 @@ static int __gpufreq_volt_scale_gpu(
 				vsram_new * 10,
 				VSRAM_MAX_VOLT * 10 + 125);
 		if (unlikely(ret)) {
-			__gpufreq_abort("fail to set VSRAM (%d)", ret);
-			goto done;
+			GPUFREQ_LOGE("fail to set VSRAM (%d)", ret);
+			goto restore;
 		}
+		g_gpu.cur_vsram = vsram_new;
 
 		ret = regulator_set_voltage(
 				g_pmic->reg_vgpu,
 				vgpu_new * 10,
 				VGPU_MAX_VOLT * 10 + 125);
 		if (unlikely(ret)) {
-			__gpufreq_abort("fail to set VGPU (%d)", ret);
-			goto done;
+			GPUFREQ_LOGE("fail to set VGPU (%d)", ret);
+			goto restore;
 		}
+		g_gpu.cur_volt = vgpu_new;
 	} else if (vgpu_new < vgpu_old) {
 		/* scale-down volt */
 		t_settle_vgpu =
@@ -2041,18 +2045,20 @@ static int __gpufreq_volt_scale_gpu(
 				vgpu_new * 10,
 				VGPU_MAX_VOLT * 10 + 125);
 		if (unlikely(ret)) {
-			__gpufreq_abort("fail to set VGPU (%d)", ret);
-			goto done;
+			GPUFREQ_LOGE("fail to set VGPU (%d)", ret);
+			goto restore;
 		}
+		g_gpu.cur_volt = vgpu_new;
 
 		ret = regulator_set_voltage(
 				g_pmic->reg_vsram,
 				vsram_new * 10,
 				VSRAM_MAX_VOLT * 10 + 125);
 		if (unlikely(ret)) {
-			__gpufreq_abort("fail to set VSRAM (%d)", ret);
-			goto done;
+			GPUFREQ_LOGE("fail to set VSRAM (%d)", ret);
+			goto restore;
 		}
+		g_gpu.cur_vsram = vsram_new;
 	} else {
 		/* keep volt */
 		ret = GPUFREQ_SUCCESS;
@@ -2082,6 +2088,14 @@ done:
 	GPUFREQ_TRACE_END();
 
 	return ret;
+
+restore:
+	/* the failed set may have got through: go back to the last good voltages */
+	if (regulator_sync_voltage(g_pmic->reg_vgpu) ||
+	    regulator_sync_voltage(g_pmic->reg_vsram))
+		__gpufreq_abort("fail to restore Vgpu: %d, Vsram: %d",
+			g_gpu.cur_volt, g_gpu.cur_vsram);
+	goto done;
 }
 
 /*
@@ -2218,14 +2232,18 @@ static unsigned int __gpufreq_get_real_fgpu(void)
  */
 static unsigned int __gpufreq_get_real_vsram(void)
 {
-	unsigned int volt = 0;
+	int volt = 0;
 
 	if (regulator_is_enabled(g_pmic->reg_vsram)) {
 		/* regulator_get_voltage prints volt with uV */
-		volt = regulator_get_voltage(g_pmic->reg_vsram) / 10;
+		volt = regulator_get_voltage(g_pmic->reg_vsram);
+		if (unlikely(volt < 0)) {
+			GPUFREQ_LOGE("fail to read VSRAM (%d)", volt);
+			return g_gpu.cur_vsram;
+		}
 	}
 
-	return volt;
+	return volt / 10;
 }
 
 /*
@@ -2233,14 +2251,18 @@ static unsigned int __gpufreq_get_real_vsram(void)
  */
 static unsigned int __gpufreq_get_real_vgpu(void)
 {
-	unsigned int volt = 0;
+	int volt = 0;
 
 	if (regulator_is_enabled(g_pmic->reg_vgpu)) {
 		/* regulator_get_voltage prints volt with uV */
-		volt = regulator_get_voltage(g_pmic->reg_vgpu) / 10;
+		volt = regulator_get_voltage(g_pmic->reg_vgpu);
+		if (unlikely(volt < 0)) {
+			GPUFREQ_LOGE("fail to read VGPU (%d)", volt);
+			return g_gpu.cur_volt;
+		}
 	}
 
-	return volt;
+	return volt / 10;
 }
 
 static void __gpufreq_external_cg_control(void)
