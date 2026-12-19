@@ -2926,7 +2926,15 @@ static int vb2ops_venc_start_streaming(struct vb2_queue *q, unsigned int count)
 		mtk_venc_error_handle(ctx);
 		goto err_set_param;
 	}
-	ctx->param_change = MTK_ENCODE_PARAM_NONE;
+	/*
+	 * The VCU only takes the HEIF grid size with a frame, and without it a
+	 * HEIF with the header prepended is never encoded. Keep it for the first
+	 * frame, which the camera HAL queues after stream on.
+	 */
+	if (ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEIF)
+		ctx->param_change = MTK_ENCODE_PARAM_GRID_SIZE;
+	else
+		ctx->param_change = MTK_ENCODE_PARAM_NONE;
 
 	if ((ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_H264 ||
 	     ctx->q_data[MTK_Q_DATA_DST].fmt->fourcc == V4L2_PIX_FMT_HEVC ||
