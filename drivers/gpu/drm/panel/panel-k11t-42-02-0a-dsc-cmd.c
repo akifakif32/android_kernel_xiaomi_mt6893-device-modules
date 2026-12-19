@@ -676,6 +676,7 @@ struct k11t_lut_msg {
 	struct mtk_ddic_dsi_msg msg;
 	u8 buf[MAX_TX_CMD_NUM][129];
 	unsigned int n;
+	u8 page[6];
 };
 
 /* the packet type lcm_dcs_write() sends this command with */
@@ -704,20 +705,46 @@ static int k11t_lut_flush(struct k11t_lut_msg *m)
 	return ret;
 }
 
-static int k11t_lut_queue(struct k11t_lut_msg *m, const u8 *data, size_t len)
+static void k11t_lut_add(struct k11t_lut_msg *m, const u8 *data, size_t len)
 {
-	if (!len || len > sizeof(m->buf[0]))
-		return -EINVAL;
 	memcpy(m->buf[m->n], data, len);
 	m->msg.type[m->n] = k11t_lut_type(data, len);
 	m->msg.tx_buf[m->n] = m->buf[m->n];
 	m->msg.tx_len[m->n] = len;
-	if (++m->n == MAX_TX_CMD_NUM)
-		return k11t_lut_flush(m);
+	m->n++;
+}
+
+/*
+ * A frame, the ESD check, a brightness or a refresh rate switch can go out
+ * between two messages. Any of them can use up the offset a 6F sets for the
+ * write after it, or select another page, and the rest of the bank then goes to
+ * the wrong place: start each message with the page, and never end one between
+ * a 6F and its write.
+ */
+static int k11t_lut_queue(struct k11t_lut_msg *m, const u8 *data, size_t len)
+{
+	int ret;
+
+	if (!len || len > sizeof(m->buf[0]))
+		return -EINVAL;
+	if (data[0] == 0xF0 && len == sizeof(m->page))
+		memcpy(m->page, data, len);
+
+	if (m->n == MAX_TX_CMD_NUM ||
+	    (data[0] == 0x6F && m->n == MAX_TX_CMD_NUM - 1)) {
+		ret = k11t_lut_flush(m);
+		if (ret)
+			return ret;
+	}
+	if (!m->n && m->page[0] && data[0] != 0xF0)
+		k11t_lut_add(m, m->page, sizeof(m->page));
+	k11t_lut_add(m, data, len);
+
 	return 0;
 }
 
-static void k11t_load_lut(void)
+/* Returns whether the 3D LUT can be turned on */
+static bool k11t_load_lut(void)
 {
 	struct panel_package_dsi_cmd_desc *cmds = gcmd.cmds;
 	struct k11t_lut_msg *m;
@@ -726,11 +753,16 @@ static void k11t_load_lut(void)
 	int ret = 0;
 
 	if (READ_ONCE(k11t_lut_loaded))
-		return;
+		return true;
+
+	if (!gcmd.count) {
+		pr_err("%s: no calibration package, leaving the 3D LUT off\n", __func__);
+		return false;
+	}
 
 	m = vzalloc(sizeof(*m));
 	if (unlikely(!m))
-		return;
+		return false;
 
 	for (i = 0; i < gcmd.count && !ret; i++) {
 		ret = k11t_lut_queue(m, cmds[i].msg.tx_buf, cmds[i].msg.tx_len);
@@ -752,10 +784,12 @@ static void k11t_load_lut(void)
 
 	if (ret) {
 		pr_err("%s: loading the 3D LUT failed: %d\n", __func__, ret);
-		return;
+		return false;
 	}
 	WRITE_ONCE(k11t_lut_loaded, true);
 	pr_info("%s: loaded the 3D LUT (%u package commands)\n", __func__, gcmd.count);
+
+	return true;
 }
 
 /*
@@ -850,7 +884,7 @@ static int lcm_prepare(struct drm_panel *panel)
 		push_table(ctx, lut_setting, ARRAY_SIZE(lut_setting));
 		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
 	}
-	WRITE_ONCE(k11t_lut_loaded, !ctx->bist_mode_enabled);
+	WRITE_ONCE(k11t_lut_loaded, gcmd.count && !ctx->bist_mode_enabled);
 	if (READ_ONCE(k11t_crc) != K11T_CRC_NONE) {
 		set_bit(K11T_CRC_PENDING, &k11t_crc_flags);
 		schedule_delayed_work(&k11t_crc_work, msecs_to_jiffies(lcm_bl_level ?
@@ -1743,7 +1777,10 @@ static void panel_set_crc_srgb(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_SRGB);
-	k11t_load_lut();
+	if (!k11t_load_lut()) {
+		vfree(cmd_msg);
+		return;
+	}
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1804,7 +1841,10 @@ static void panel_set_crc_p3_d65(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_P3_D65);
-	k11t_load_lut();
+	if (!k11t_load_lut()) {
+		vfree(cmd_msg);
+		return;
+	}
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
@@ -1865,7 +1905,10 @@ static void panel_set_crc_p3(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_P3);
-	k11t_load_lut();
+	if (!k11t_load_lut()) {
+		vfree(cmd_msg);
+		return;
+	}
 	pr_info("%s begin +\n", __func__);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
