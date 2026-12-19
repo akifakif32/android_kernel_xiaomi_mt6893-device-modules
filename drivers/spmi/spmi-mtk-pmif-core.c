@@ -51,6 +51,7 @@
 #define PMIF_TIMEOUT    (100 * 1000)
 
 #define PMIF_CHAN_OFFSET 0x5
+#define PMIF_ERR_RETRY	3
 
 #define SPMI_OP_ST_BUSY 1
 
@@ -962,6 +963,46 @@ static int pmif_spmi_write_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid,
 	raw_spin_unlock_irqrestore(&arb->lock_m, flags_m);
 
 	return 0;
+}
+
+/*
+ * Send a transfer that the bus reports as failed again. The regulators pass the
+ * error on, and gpufreq stops the kernel when it cannot switch its supply.
+ */
+static int pmif_spmi_read_cmd_retry(struct spmi_controller *ctrl, u8 opc, u8 sid,
+				    u16 addr, u8 *buf, size_t len)
+{
+	int ret, fails;
+
+	for (fails = 0; fails <= PMIF_ERR_RETRY; fails++) {
+		ret = pmif_spmi_read_cmd(ctrl, opc, sid, addr, buf, len);
+		if (ret != -EIO)
+			break;
+		udelay(PMIF_DELAY_US << fails);
+	}
+	if (fails)
+		dev_notice_ratelimited(&ctrl->dev, "read 0x%x of slave %u failed %d time(s), ret %d\n",
+				       addr, sid, fails, ret);
+
+	return ret;
+}
+
+static int pmif_spmi_write_cmd_retry(struct spmi_controller *ctrl, u8 opc, u8 sid,
+				     u16 addr, const u8 *buf, size_t len)
+{
+	int ret, fails;
+
+	for (fails = 0; fails <= PMIF_ERR_RETRY; fails++) {
+		ret = pmif_spmi_write_cmd(ctrl, opc, sid, addr, buf, len);
+		if (ret != -EIO)
+			break;
+		udelay(PMIF_DELAY_US << fails);
+	}
+	if (fails)
+		dev_notice_ratelimited(&ctrl->dev, "write 0x%x of slave %u failed %d time(s), ret %d\n",
+				       addr, sid, fails, ret);
+
+	return ret;
 }
 
 static struct platform_driver mtk_spmi_driver;
@@ -2452,8 +2493,8 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ctrl->cmd = pmif_arb_cmd;
-	ctrl->read_cmd = pmif_spmi_read_cmd;
-	ctrl->write_cmd = pmif_spmi_write_cmd;
+	ctrl->read_cmd = pmif_spmi_read_cmd_retry;
+	ctrl->write_cmd = pmif_spmi_write_cmd_retry;
 
 	/* re-assign of_id->data */
 	spmi_controller_set_drvdata(ctrl, (void *)of_device_get_match_data(&pdev->dev));
