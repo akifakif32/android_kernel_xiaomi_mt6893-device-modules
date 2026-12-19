@@ -516,8 +516,11 @@ ssize_t mi_dsi_panel_write_mipi_reg(char *buf)
 	char tx[10] = {0};
 	char temp_read_buffer[10] = {0};
 	struct mtk_ddic_dsi_msg *cmd_msg =
-		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
+		vzalloc(sizeof(struct mtk_ddic_dsi_msg));
 	struct dsi_cmd_desc *cmds = NULL;
+
+	if (!cmd_msg)
+		return -ENOMEM;
 
 	DISP_INFO("input buffer:{%s}\n", buf);
 
@@ -594,6 +597,12 @@ ssize_t mi_dsi_panel_write_mipi_reg(char *buf)
 	}
 
 	if (lcm_mipi_read_write.read_enable) {
+		/* the register follows a 7 byte packet header */
+		if (buf_size < 8) {
+			DISP_ERROR("read request too short: %u bytes\n", buf_size);
+			rc = -EINVAL;
+			goto exit_free1;
+		}
 		cmd_msg->channel = 0;
 		cmd_msg->tx_cmd_num = 1;
 		cmd_msg->type[0] = 0x06;
@@ -634,7 +643,7 @@ ssize_t mi_dsi_panel_write_mipi_reg(char *buf)
 					&(*(char *)(cmd_msg->rx_buf[0] + j)));
 			}
 		}
-		goto exit;
+		goto exit_free1;
 	} else {
 		rc = mi_dsi_panel_get_cmd_pkt_count(buffer, buf_size, &packet_count);
 			if (!packet_count) {
@@ -667,7 +676,7 @@ ssize_t mi_dsi_panel_write_mipi_reg(char *buf)
 			cmd_msg->type[j] = cmds[i].msg.type;
 			cmd_msg->tx_len[j] = cmds[i].msg.tx_len;
 			cmd_msg->tx_buf[j] = cmds[i].msg.tx_buf;
-			if (cmds[i].last_command) {
+			if (cmds[i].last_command || j == MAX_TX_CMD_NUM - 1) {
 				cmd_msg->tx_cmd_num = j + 1;
 				mtk_ddic_dsi_send_cmd(cmd_msg, true);
 				j = 0;
