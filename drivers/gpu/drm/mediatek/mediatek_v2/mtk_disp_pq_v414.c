@@ -360,7 +360,16 @@ long mtk_drm_pq_ioctl_v414(struct drm_file *file_priv, unsigned int cmd,
 			.data = &req,
 		};
 
-		ret = disp_pq_helper_frame_config_kdata(crtc, &ctl);
+		/*
+		 * 4.14 ran SET_PARAM through mtk_crtc_user_cmd(), which returned
+		 * 0 while the CRTC slept. The AAL service sends its parameters
+		 * again once the screen is on; failing it made the service log
+		 * and retry the call for as long as the screen stayed off.
+		 */
+		if (c->conv == PQ_V414_AAL_PARAM && !to_mtk_crtc(crtc)->enabled)
+			ret = 0;
+		else
+			ret = disp_pq_helper_frame_config_kdata(crtc, &ctl);
 	} else {
 		ret = mtk_drm_pq_proxy_kdata(crtc, dev, file_priv,
 					     PQ_V414_CMD(c->pq_type, c->pq_cmd),
