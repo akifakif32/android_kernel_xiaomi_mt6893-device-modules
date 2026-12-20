@@ -934,12 +934,24 @@ static int k11t_crc = K11T_CRC_NONE;
 
 /* set by lcm_prepare() until the color mode is set again */
 #define K11T_CRC_PENDING	0
+/* set by lcm_prepare() until DC dimming is set again */
+#define K11T_DC_PENDING		1
 static unsigned long k11t_crc_flags;
 
 #define K11T_CRC_LIT_DELAY_MS		100
 #define K11T_CRC_FALLBACK_DELAY_MS	1000
 
+/*
+ * DC dimming is lost with the panel reset in lcm_prepare() too. The stock
+ * displayfeature service set it again after each power on, once the panel
+ * was lit; keep it here and restore it after the first brightness. Sent
+ * just before that brightness, it left the panel at brightness 0.
+ */
+static bool k11t_dc;
+
 static void k11t_crc_apply(void);
+static void k11t_dc_restore(void);
+static void panel_set_dc(struct drm_panel *panel, bool enable);
 static void k11t_crc_restore(struct work_struct *work);
 static DECLARE_DELAYED_WORK(k11t_crc_work, k11t_crc_restore);
 
@@ -951,6 +963,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 		return 0;
 
 	clear_bit(K11T_CRC_PENDING, &k11t_crc_flags);
+	clear_bit(K11T_DC_PENDING, &k11t_crc_flags);
 	cancel_delayed_work(&k11t_crc_work);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_SET_DISPLAY_OFF);
 	usleep_range(10 * 1000, 10 * 1000 + 10);
@@ -999,6 +1012,8 @@ static int lcm_prepare(struct drm_panel *panel)
 		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
 	}
 	WRITE_ONCE(k11t_lut_loaded, gcmd.count && !ctx->bist_mode_enabled);
+	if (READ_ONCE(k11t_dc))
+		set_bit(K11T_DC_PENDING, &k11t_crc_flags);
 	if (READ_ONCE(k11t_crc) != K11T_CRC_NONE) {
 		set_bit(K11T_CRC_PENDING, &k11t_crc_flags);
 		schedule_delayed_work(&k11t_crc_work, msecs_to_jiffies(lcm_bl_level ?
@@ -1129,7 +1144,8 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 	 * runs under the CRTC lock the color mode commands take, so leave
 	 * them to the work.
 	 */
-	if (level && test_bit(K11T_CRC_PENDING, &k11t_crc_flags))
+	if (level && (test_bit(K11T_CRC_PENDING, &k11t_crc_flags) ||
+		      test_bit(K11T_DC_PENDING, &k11t_crc_flags)))
 		mod_delayed_work(system_wq, &k11t_crc_work, 0);
 
 	/* stock: bl_tb0 keeps the last non-zero level for ESD restore */
@@ -1288,6 +1304,8 @@ static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
 	} else {
 		/* 6.12: restored after the init sequence (lcm_prepare) */
 		lcm_bl_level = level;
+		if (level && test_and_clear_bit(K11T_DC_PENDING, &k11t_crc_flags))
+			k11t_dc_restore();
 	}
 
 	pr_info("%s level = %d, high_bl = 0x%x, low_bl = 0x%x \n", __func__, level, bl_tb[1], bl_tb[2]);
@@ -1465,6 +1483,12 @@ static int panel_doze_disable(struct drm_panel *panel,
 	cb(dsi, handle, doze_brightness_cmd5, ARRAY_SIZE(doze_brightness_cmd5));
 
 	ctx->doze_brightness_state = DOZE_TO_NORMAL;
+	/* B2 0x18 leaves DC dimming too: restore it after the brightness, see k11t_dc */
+	if (READ_ONCE(k11t_dc)) {
+		set_bit(K11T_DC_PENDING, &k11t_crc_flags);
+		mod_delayed_work(system_wq, &k11t_crc_work,
+				 msecs_to_jiffies(K11T_CRC_LIT_DELAY_MS));
+	}
 
 	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
 	g_notify_data.data = &fps;
@@ -2073,6 +2097,10 @@ static void k11t_crc_restore(struct work_struct *work)
 {
 	if (test_and_clear_bit(K11T_CRC_PENDING, &k11t_crc_flags))
 		k11t_crc_apply();
+	/* only once the brightness is out, see k11t_dc */
+	if (READ_ONCE(lcm_bl_level) &&
+	    test_and_clear_bit(K11T_DC_PENDING, &k11t_crc_flags))
+		k11t_dc_restore();
 }
 
 static void k11t_crc_apply(void)
@@ -2096,6 +2124,14 @@ static void k11t_crc_apply(void)
 		return;
 	}
 	pr_info("%s: restored color mode (CRC) %d\n", __func__, mode);
+}
+
+static void k11t_dc_restore(void)
+{
+	if (READ_ONCE(k11t_dc)) {
+		panel_set_dc(NULL, true);
+		pr_info("%s: restored DC mode\n", __func__);
+	}
 }
 
 static void panel_set_dc(struct drm_panel *panel, bool enable)
@@ -2165,6 +2201,7 @@ static void panel_set_dc(struct drm_panel *panel, bool enable)
 	struct mtk_ddic_dsi_msg *cmd_msg =
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
+	WRITE_ONCE(k11t_dc, enable);
 	if (unlikely(!cmd_msg)) {
 		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
 		return;
