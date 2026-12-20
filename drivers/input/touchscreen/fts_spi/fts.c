@@ -5635,6 +5635,13 @@ static void fts_init_touchmode_data(void)
 	xiaomi_touch_interfaces.touch_mode[Touch_Panel_Orientation][SET_CUR_VALUE] = 0;
 	xiaomi_touch_interfaces.touch_mode[Touch_Panel_Orientation][GET_CUR_VALUE] = 0;
 
+	/*	Report rate: 0 for 240 Hz, 1 for 480 Hz */
+	xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_MAX_VALUE] = 1;
+	xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_MIN_VALUE] = 0;
+	xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_DEF_VALUE] = 0;
+	xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][SET_CUR_VALUE] = 0;
+	xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_CUR_VALUE] = 0;
+
 	for (i = 0; i < Touch_Mode_NUM; i++) {
 		logError(1,
 			 "%s %s: mode:%d, set cur:%d, get cur:%d, def:%d min:%d max:%d\n",
@@ -5910,7 +5917,7 @@ static void fts_update_grip_mode(void)
 
 static void fts_update_touchmode_data(void)
 {
-	bool update = false;
+	bool update = false, grip = false;
 	int i, j, ret = 0;
 	u8 set_cmd[10] = {0xc0, 0x05, 0x01, 0x00, 0x78, 0x0f, 0x06, 0x0f, 0x01, 0x06};
 	u8 get_cmd[2] = {0xc0, 0x13};
@@ -5923,6 +5930,10 @@ static void fts_update_touchmode_data(void)
 
 	if (ret <= 0) {
 		logError(1, "%s %s: wait touch finger up timeout\n", tag, __func__);
+		/* e.g. a long swipe as the screen turns on */
+		if (xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_CUR_VALUE] !=
+		    xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][SET_CUR_VALUE])
+			queue_work(fts_info->touch_feature_wq, &fts_info->cmd_update_work);
 		return;
 	}
 	if (fts_info->tp_pm_suspend) {
@@ -5939,6 +5950,7 @@ static void fts_update_touchmode_data(void)
 			logError(1, "%s %s: mode:%d changed, value:%d\n", tag, __func__, i,
 				xiaomi_touch_interfaces.touch_mode[i][SET_CUR_VALUE]);
 			update = true;
+			grip |= i != Touch_Report_Rate;
 			if (update && (i == Touch_Game_Mode))
 				fts_update_enter_idle_time();
 			if (update && (i == Touch_Expert_Mode)) {
@@ -5957,7 +5969,9 @@ static void fts_update_touchmode_data(void)
 			temp_value = (xiaomi_touch_interfaces.touch_mode[j][GET_CUR_VALUE]);
 			switch (j) {
 				case Touch_Game_Mode:
-					set_cmd[2] = (u8)temp_value;
+					/* this byte alone takes the chip from 240 to 480 Hz */
+					set_cmd[2] = temp_value ||
+						xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_CUR_VALUE];
 					break;
 				case Touch_Active_MODE:
 					set_cmd[3] = 0;
@@ -6029,7 +6043,8 @@ static void fts_update_touchmode_data(void)
 				 tag, __func__, ret);
 			goto end;
 		}
-		fts_update_grip_mode();
+		if (grip)
+			fts_update_grip_mode();
 	} else {
 		logError(1, "%s %s: no update\n", tag, __func__);
 	}
@@ -6126,6 +6141,14 @@ static int fts_set_cur_value(int mode, int value)
 	if (mode == Touch_Nonui_Mode && fts_info && value >= 0) {
 		fts_info->nonui_status = value;
 		schedule_work(&fts_info->switch_mode_work);
+		return 0;
+	}
+
+	if (mode == Touch_Report_Rate && fts_info && value >= 0) {
+		xiaomi_touch_interfaces.touch_mode[mode][SET_CUR_VALUE] = !!value;
+		/* fts_resume_work() applies it when the screen is off */
+		if (!fts_info->sensor_sleep)
+			queue_work(fts_info->touch_feature_wq, &fts_info->cmd_update_work);
 		return 0;
 	}
 
@@ -6490,6 +6513,11 @@ static void fts_resume_work(struct work_struct *work)
 		fts_palm_sensor_cmd(info->palm_sensor_switch);
 		info->palm_sensor_changed = true;
 	}
+
+	/* the reset put the chip back to its default report rate */
+	xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][GET_CUR_VALUE] = 0;
+	if (xiaomi_touch_interfaces.touch_mode[Touch_Report_Rate][SET_CUR_VALUE])
+		queue_work(info->touch_feature_wq, &info->cmd_update_work);
 #endif
 
 	if (info->enable_touch_raw) {

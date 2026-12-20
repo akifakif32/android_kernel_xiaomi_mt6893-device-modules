@@ -362,6 +362,38 @@ struct device_attribute *attr, const char *buf, size_t count)
 	return count;
 }
 
+/* Named after the node LineageOS's Xiaomi touch HAL switches on other devices. */
+static ssize_t bump_sample_rate_show(struct device *dev,
+struct device_attribute *attr, char *buf)
+{
+	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+
+	if (!pdata->touch_data[0]->getModeValue)
+		return -ENODEV;
+
+	return snprintf(buf, PAGE_SIZE, "%d\n",
+			pdata->touch_data[0]->getModeValue(Touch_Report_Rate, SET_CUR_VALUE));
+}
+
+static ssize_t bump_sample_rate_store(struct device *dev,
+struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+	bool enable;
+
+	if (kstrtobool(buf, &enable))
+		return -EINVAL;
+
+	if (!pdata->touch_data[0]->setModeValue)
+		return -ENODEV;
+
+	mutex_lock(&xiaomi_touch_dev.mutex);
+	pdata->touch_data[0]->setModeValue(Touch_Report_Rate, enable);
+	mutex_unlock(&xiaomi_touch_dev.mutex);
+
+	return count;
+}
+
 static ssize_t panel_vendor_show(struct device *dev,
 struct device_attribute *attr, char *buf)
 {
@@ -847,6 +879,9 @@ static DEVICE_ATTR(palm_sensor, (S_IRUGO | S_IWUSR | S_IWGRP),
 static DEVICE_ATTR(prox_sensor, (S_IRUGO | S_IWUSR | S_IWGRP),
 		   prox_sensor_show, prox_sensor_store);
 
+static DEVICE_ATTR(bump_sample_rate, (S_IRUGO | S_IWUSR | S_IWGRP),
+		   bump_sample_rate_show, bump_sample_rate_store);
+
 static DEVICE_ATTR(clicktouch_raw, (S_IRUGO | S_IWUSR | S_IWGRP),
 		   enable_clicktouch_show, enable_clicktouch_store);
 
@@ -886,6 +921,7 @@ static struct attribute *touch_attr_group[] = {
 	&dev_attr_touch_thp_noisefilter.attr,
 	&dev_attr_palm_sensor.attr,
 	&dev_attr_prox_sensor.attr,
+	&dev_attr_bump_sample_rate.attr,
 	&dev_attr_panel_vendor.attr,
 	&dev_attr_panel_color.attr,
 	&dev_attr_panel_display.attr,
