@@ -988,6 +988,102 @@ static int lcm_unprepare(struct drm_panel *panel)
  */
 static unsigned int lcm_bl_level;
 
+extern bool get_dsi_doze_state(void);
+
+/*
+ * High brightness: DCS 0x51 goes on from 0x7FF, the top of the normal range,
+ * to 0xFFF. The stock driver sent 0xFFF once and the next brightness Android
+ * set ended it. Keep the request instead and let it stand in for every level
+ * until it is taken back. The level Android dims to before the screen goes off
+ * (2 of 255) and a dozing panel keep their own, and the thermal daemon can veto
+ * it, see thermal_hbm_disabled.
+ */
+#define K11T_BL_HBM	0xFFF
+#define K11T_BL_DIM	16
+static bool k11t_hbm;
+static bool k11t_hbm_hot;
+static unsigned int k11t_bl_sent;
+
+static unsigned int k11t_bl_level(unsigned int level)
+{
+	if (level <= K11T_BL_DIM || !READ_ONCE(k11t_hbm) ||
+	    READ_ONCE(k11t_hbm_hot) || get_dsi_doze_state())
+		return level;
+	return K11T_BL_HBM;
+}
+
+/* Sends the level in force again when HBM or the heat has changed it. */
+static void k11t_bl_refresh(void)
+{
+	struct mtk_ddic_dsi_msg *msg;
+	char bl_tb[] = {0x51, 0x00, 0x00};
+	unsigned int level;
+
+	/* off and doze: the next brightness takes the change into account */
+	level = READ_ONCE(lcm_bl_level);
+	if (!level || get_dsi_doze_state() ||
+	    k11t_bl_level(level) == READ_ONCE(k11t_bl_sent))
+		return;
+
+	msg = vzalloc(sizeof(*msg));
+	if (!msg)
+		return;
+	msg->tx_cmd_num = 1;
+	msg->type[0] = 0x39;
+	msg->tx_buf[0] = bl_tb;
+	msg->tx_len[0] = ARRAY_SIZE(bl_tb);
+
+	/* again if a new brightness came in meanwhile */
+	while ((level = k11t_bl_level(READ_ONCE(lcm_bl_level))) !=
+	       READ_ONCE(k11t_bl_sent)) {
+		bl_tb[1] = (level >> 8) & 0xFF;
+		bl_tb[2] = level & 0xFF;
+		if (mtk_ddic_dsi_send_cmd(msg, false)) {
+			pr_err("%s: failed to send level %u\n", __func__, level);
+			break;
+		}
+		WRITE_ONCE(k11t_bl_sent, level);
+		pr_info("%s: level %u\n", __func__, level);
+	}
+	vfree(msg);
+}
+
+/*
+ * The thermal profiles of mi_thermald turn HBM off at 40 C and allow it again
+ * at 38 C through a node of this name, which the stock agate kernel lacks and
+ * those of other Xiaomi phones have.
+ */
+static ssize_t thermal_hbm_disabled_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", READ_ONCE(k11t_hbm_hot));
+}
+
+static ssize_t thermal_hbm_disabled_store(struct device *dev,
+					  struct device_attribute *attr,
+					  const char *buf, size_t count)
+{
+	bool hot;
+
+	if (kstrtobool(buf, &hot))
+		return -EINVAL;
+
+	if (hot != READ_ONCE(k11t_hbm_hot)) {
+		WRITE_ONCE(k11t_hbm_hot, hot);
+		dev_info(dev, "HBM %s\n", hot ? "off, too hot" : "allowed again");
+		k11t_bl_refresh();
+	}
+
+	return count;
+}
+static DEVICE_ATTR_RW(thermal_hbm_disabled);
+
+static struct attribute *lcm_attrs[] = {
+	&dev_attr_thermal_hbm_disabled.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(lcm);
+
 static int lcm_prepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
@@ -1021,11 +1117,13 @@ static int lcm_prepare(struct drm_panel *panel)
 	}
 
 	if (lcm_bl_level) {
+		unsigned int level = k11t_bl_level(lcm_bl_level);
 		u8 bl[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
-			    (lcm_bl_level >> 8) & 0xff, lcm_bl_level & 0xff };
+			    (level >> 8) & 0xff, level & 0xff };
 
 		lcm_dcs_write(ctx, bl, ARRAY_SIZE(bl));
-		dev_info(ctx->dev, "restored brightness %u\n", lcm_bl_level);
+		k11t_bl_sent = level;
+		dev_info(ctx->dev, "restored brightness %u\n", level);
 	}
 
 	ret = ctx->error;
@@ -1153,10 +1251,12 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 		bl_tb0[1] = (level >> 8) & 0xFF;
 		bl_tb0[2] = level & 0xFF;
 	}
+	lcm_bl_level = level;
+	level = k11t_bl_level(level);
 	bl_tb[1] = (level >> 8) & 0xFF;
 	bl_tb[2] = level & 0xFF;
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
-	lcm_bl_level = level;
+	k11t_bl_sent = level;
 
 	return 0;
 }
@@ -1268,12 +1368,11 @@ static int mode_switch(struct drm_panel *panel, struct drm_connector *connector,
 	return 0;
 }
 
-extern bool get_dsi_doze_state(void);
-
 static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
 {
 
 	char bl_tb[] = {0x51, 0x07, 0xff};
+	unsigned int last = lcm_bl_level;
 	int ret = 0;
 
 	/* the color mode waits for the first brightness, see k11t_crc */
@@ -1287,6 +1386,9 @@ static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
 		bl_tb0[1] = (level >> 8) & 0xFF;
 		bl_tb0[2] = level & 0xFF;
 	}
+	/* 6.12: restored after the init sequence (lcm_prepare) */
+	lcm_bl_level = level;
+	level = k11t_bl_level(level);
 	bl_tb[1] = (level >> 8) & 0xFF;
 	bl_tb[2] = level & 0xFF;
 
@@ -1301,9 +1403,10 @@ static int lcm_setbacklight_control(struct drm_panel *panel, unsigned int level)
 	ret = mtk_ddic_dsi_send_cmd(&cmd_msg, false);
 	if (ret != 0) {
 		pr_err("%s mtk_ddic_dsi_send_cmd error\n", __func__);
+		lcm_bl_level = last;
 	} else {
-		/* 6.12: restored after the init sequence (lcm_prepare) */
-		lcm_bl_level = level;
+		WRITE_ONCE(k11t_bl_sent, level);
+		k11t_bl_refresh();
 		if (level && test_and_clear_bit(K11T_DC_PENDING, &k11t_crc_flags))
 			k11t_dc_restore();
 	}
@@ -1332,42 +1435,9 @@ static int lcm_fps_switch_mode_set_cmdq(struct drm_panel *panel, void *dsi,
 
 static int panel_hbm_fod_control(struct drm_panel *panel, bool en)
 {
-	struct mtk_ddic_dsi_msg *cmd_msg =
-			vmalloc(sizeof(struct mtk_ddic_dsi_msg));
-	int ret;
-	char bl_tb[] = {0x51, 0x07, 0xff};
-
-	if (unlikely(!cmd_msg)) {
-		pr_err("%s vmalloc mtk_ddic_dsi_msg is failed, return\n", __func__);
-		return -ENOMEM;
-	}
-	memset(cmd_msg, 0, sizeof(struct mtk_ddic_dsi_msg));
-
-	if (en) {
-		bl_tb[1] = 0x0F;
-		bl_tb[2] = 0xFF;
-	} else {
-		bl_tb[1] = bl_tb0[1];
-		bl_tb[2] = bl_tb0[2];
-	}
-
-	cmd_msg->channel = 0;
-	cmd_msg->flags = 0;
-	cmd_msg->tx_cmd_num = 1;
-
-	cmd_msg->type[0] = 0x39;
-	cmd_msg->tx_buf[0] = bl_tb;
-	cmd_msg->tx_len[0] = 3;
-
-	pr_info("%s+,high_bl = 0x%x, low_bl = 0x%x \n", __func__, bl_tb[1], bl_tb[2]);
-
-	ret = mtk_ddic_dsi_send_cmd(cmd_msg, false);
-	if (ret != 0) {
-		pr_err("%s mtk_ddic_dsi_send_cmd error:%d\n", __func__, ret);
-	}
-
-	vfree(cmd_msg);
-	pr_info("%s-\n", __func__);
+	pr_info("%s: %d\n", __func__, en);
+	WRITE_ONCE(k11t_hbm, en);
+	k11t_bl_refresh();
 
 	return 0;
 }
@@ -1441,6 +1511,7 @@ static int panel_doze_enable(struct drm_panel *panel,
 	cb(dsi, handle, doze_brightness_cmd4, ARRAY_SIZE(doze_brightness_cmd4));
 	cb(dsi, handle, doze_brightness_cmd5, ARRAY_SIZE(doze_brightness_cmd5));
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	k11t_bl_sent = 0x7FF;
 
 	ctx->doze_brightness_state = DOZE_BRIGHTNESS_LBM;
 
@@ -1479,6 +1550,7 @@ static int panel_doze_disable(struct drm_panel *panel,
 	cb(dsi, handle, fps_tb, ARRAY_SIZE(fps_tb));
 	usleep_range(20 * 1000, 20 * 1000 + 10);
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	k11t_bl_sent = bl_tb[1] << 8 | bl_tb[2];
 	cb(dsi, handle, page_tb1, ARRAY_SIZE(page_tb1));
 	cb(dsi, handle, doze_brightness_cmd5, ARRAY_SIZE(doze_brightness_cmd5));
 
@@ -1552,6 +1624,8 @@ int panel_set_doze_brightness(struct drm_panel *panel, int doze_brightness)
 	ret = mtk_ddic_dsi_send_cmd(cmd_msg, false);
 	if (ret != 0) {
 		DDPPR_ERR("%s error\n", __func__);
+	} else {
+		k11t_bl_sent = bl_tb[1] << 8 | bl_tb[2];
 	}
 
 	vfree(cmd_msg);
@@ -1577,10 +1651,13 @@ int panel_get_doze_brightness(struct drm_panel *panel, u32 *doze_brightness)
 static void lcm_esd_restore_backlight(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
+	unsigned int level = k11t_bl_level(bl_tb0[1] << 8 | bl_tb0[2]);
+	char bl_tb[] = {0x51, (level >> 8) & 0xFF, level & 0xFF};
 
-	lcm_dcs_write(ctx, bl_tb0, ARRAY_SIZE(bl_tb0));
+	lcm_dcs_write(ctx, bl_tb, ARRAY_SIZE(bl_tb));
+	k11t_bl_sent = level;
 
-	pr_info("%s high_bl = 0x%x, low_bl = 0x%x \n", __func__, bl_tb0[1], bl_tb0[2]);
+	pr_info("%s high_bl = 0x%x, low_bl = 0x%x \n", __func__, bl_tb[1], bl_tb[2]);
 
 	return;
 }
@@ -2686,6 +2763,7 @@ static struct mipi_dsi_driver lcm_driver = {
 	.driver = {
 		.name = "panel-k11t-42-02-0a-dsc-cmd",
 		.of_match_table = lcm_of_match,
+		.dev_groups = lcm_groups,
 	},
 };
 module_mipi_dsi_driver(lcm_driver);
