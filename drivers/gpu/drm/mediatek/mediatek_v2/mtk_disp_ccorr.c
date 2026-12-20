@@ -980,6 +980,13 @@ static void disp_ccorr_get_property_value(struct mtk_ddp_comp *comp, struct devi
 	ret = of_property_read_u32(node, "ccorr-linear", &(ccorr_data->is_linear));
 	if (ret)
 		PQ_ERR("read ccorr-linear failed\n");
+
+	/*
+	 * Reported by GET_PQ_CAPS as on 4.14, where bit 0 stands for CCORR0; the
+	 * 4.14 PQ service skips its colour matrix when the bit is clear.
+	 */
+	of_property_read_u32(node, "ccorr-linear-per-pipe",
+			     &primary_data->disp_ccorr_caps.ccorr_linear);
 	DDPINFO("%s(%s):ccorr_bit:%d,ccorr_number:%d, is_linear: %d\n",
 		__func__, mtk_dump_comp_str(comp), primary_data->disp_ccorr_caps.ccorr_bit,
 		primary_data->disp_ccorr_caps.ccorr_number, ccorr_data->is_linear);
