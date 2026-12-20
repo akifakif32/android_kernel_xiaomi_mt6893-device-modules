@@ -4538,8 +4538,45 @@ static const struct file_operations adc_cali_fops = {
 
 /*************************************/
 static struct wakeup_source *battery_lock;
+/*
+ * Android's health HAL reads the battery state of health from the
+ * state_of_health file of the battery supply. The TI gauge keeps it as the
+ * SOH of the bms supply, so pass that through.
+ */
+static ssize_t state_of_health_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct battery_data *data =
+		container_of(psy->desc, struct battery_data, psd);
+	union power_supply_propval val = {0};
+	int ret;
+
+	if (!data->ti_bms_psy)
+		data->ti_bms_psy = power_supply_get_by_name("bms");
+	if (!data->ti_bms_psy)
+		return -ENODATA;
+
+	ret = power_supply_get_property(data->ti_bms_psy,
+					POWER_SUPPLY_PROP_SOH, &val);
+	if (ret < 0)
+		return ret;
+
+	return sysfs_emit(buf, "%d\n", val.intval);
+}
+static DEVICE_ATTR_RO(state_of_health);
+
+static struct attribute *battery_health_attrs[] = {
+	&dev_attr_state_of_health.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(battery_health);
+
 static int __init battery_probe(struct platform_device *dev)
 {
+	struct power_supply_config psy_cfg = {
+		.attr_grp = battery_health_groups,
+	};
 	int ret_device_file = 0;
 	int ret;
 	struct class_device *class_dev = NULL;
@@ -4591,7 +4628,7 @@ static int __init battery_probe(struct platform_device *dev)
 #if !defined(CONFIG_MTK_DISABLE_GAUGE) || defined(CONFIG_FUEL_GAUGE_BQ27Z561)
 	battery_main.psy =
 		power_supply_register(
-			&(dev->dev), &battery_main.psd, NULL);
+			&(dev->dev), &battery_main.psd, &psy_cfg);
 	if (IS_ERR(battery_main.psy)) {
 		bm_err("[BAT_probe] power_supply_register Battery Fail !!\n");
 		ret = PTR_ERR(battery_main.psy);
