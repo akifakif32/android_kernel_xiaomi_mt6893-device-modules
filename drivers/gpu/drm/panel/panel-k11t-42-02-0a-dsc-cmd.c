@@ -861,6 +861,23 @@ static int k11t_send_lut(struct k11t_lut_msg *m)
 	return ret ? ret : k11t_lut_flush(m);
 }
 
+/*
+ * Selecting a bank turns the LUT on, so the panel showed each bank while it
+ * was written and checked: the first switch to a mode with the LUT after a
+ * boot drew garbled colors for most of a second. Keep the panel dark meanwhile.
+ */
+static void k11t_lut_display(struct k11t_lut_msg *m, bool on)
+{
+	const u8 cmd = on ? MIPI_DCS_SET_DISPLAY_ON : MIPI_DCS_SET_DISPLAY_OFF;
+
+	m->n = 0;
+	k11t_lut_add(m, &cmd, 1);
+	k11t_lut_flush(m);
+	/* the frame on its way still has the old colors */
+	if (!on)
+		msleep(20);
+}
+
 /* Returns whether the 3D LUT can be turned on */
 static bool k11t_load_lut(void)
 {
@@ -880,6 +897,7 @@ static bool k11t_load_lut(void)
 	if (unlikely(!m))
 		return false;
 
+	k11t_lut_display(m, false);
 	for (try = 1; try <= K11T_LUT_TRIES; try++) {
 		memset(m, 0, sizeof(*m));
 		ret = k11t_send_lut(m);
@@ -890,11 +908,13 @@ static bool k11t_load_lut(void)
 		pr_err("%s: loading the 3D LUT failed: %d\n", __func__, ret);
 	}
 
-	if (ret && m->page[0]) {
+	/* light the panel with the LUT off, the color mode turns it on */
+	if (m->page[0]) {
 		m->n = 0;
 		k11t_lut_add_bank(m, 0);
 		k11t_lut_flush(m);
 	}
+	k11t_lut_display(m, true);
 	vfree(m);
 	if (ret)
 		return false;
