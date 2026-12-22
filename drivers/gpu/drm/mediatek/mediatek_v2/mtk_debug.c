@@ -1700,6 +1700,52 @@ static void mtk_ddic_send_cb(struct cmdq_cb_data data)
 	CRTC_MMP_MARK(0, ddic_send_cmd, 1, 1);
 }
 
+static void mtk_ddic_wait_te(struct mtk_drm_crtc *mtk_crtc,
+			     struct cmdq_pkt *cmdq_handle)
+{
+	cmdq_pkt_clear_event(cmdq_handle, mtk_crtc->gce_obj.event[EVENT_TE]);
+	if (mtk_drm_lcm_is_connect(mtk_crtc))
+		cmdq_pkt_wfe(cmdq_handle, mtk_crtc->gce_obj.event[EVENT_TE]);
+}
+
+/*
+ * A packed message holds the link while it waits for the TE. When it times out,
+ * give the link back to the frames.
+ */
+static void mtk_ddic_release_link(struct mtk_drm_crtc *mtk_crtc,
+				  struct cmdq_client *client)
+{
+	struct cmdq_pkt *cmdq_handle;
+
+	mtk_crtc_pkt_create(&cmdq_handle, &mtk_crtc->base, client);
+	cmdq_pkt_set_event(cmdq_handle, mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
+	cmdq_pkt_set_event(cmdq_handle, mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
+	cmdq_pkt_flush(cmdq_handle);
+	cmdq_pkt_destroy(cmdq_handle);
+}
+
+/* The answer to the read of a packed message */
+static int mtk_ddic_pack_answer(struct mtk_drm_crtc *mtk_crtc,
+				struct mtk_ddic_dsi_msg *cmd_msg)
+{
+	u32 data[4];
+	unsigned int i, type, len;
+
+	for (i = 0; i < ARRAY_SIZE(data); i++)
+		data[i] = readl(mtk_get_gce_backup_slot_va(mtk_crtc,
+				DISP_SLOT_READ_DDIC_BASE + i * 4));
+
+	/* the header of a long read response, then up to 12 bytes */
+	type = data[0] & 0xff;
+	len = (data[0] >> 8) & 0xffff;
+	if ((type != 0x1A && type != 0x1C) || len < cmd_msg->rx_len[0] ||
+	    cmd_msg->rx_len[0] > sizeof(data) - sizeof(data[0]))
+		return -EIO;
+	memcpy(cmd_msg->rx_buf[0], &data[1], cmd_msg->rx_len[0]);
+
+	return 0;
+}
+
 static int __mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 			bool blocking, bool wait_te)
 {
@@ -1711,6 +1757,7 @@ static int __mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 	struct cmdq_client *gce_client;
 	bool is_frame_mode;
 	bool use_lpm = false;
+	bool pack = false;
 	struct mtk_cmdq_cb_data *cb_data;
 	int index = 0;
 	int ret = 0;
@@ -1767,8 +1814,10 @@ static int __mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 	}
 
 	is_frame_mode = mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base);
-	if (cmd_msg)
+	if (cmd_msg) {
 		use_lpm = cmd_msg->flags & MIPI_DSI_MSG_USE_LPM;
+		pack = cmd_msg->flags & MTK_DDIC_DSI_MSG_PACK;
+	}
 
 	CRTC_MMP_MARK(index, ddic_send_cmd, 1, 0);
 
@@ -1794,13 +1843,9 @@ static int __mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 			DDP_FIRST_PATH, 0);
 
 	/* Xiaomi (stock mtk_ddic_dsi_wait_te_send_cmd): send right after a TE */
-	if (wait_te && is_frame_mode) {
-		cmdq_pkt_clear_event(cmdq_handle,
-			mtk_crtc->gce_obj.event[EVENT_TE]);
-		if (mtk_drm_lcm_is_connect(mtk_crtc))
-			cmdq_pkt_wfe(cmdq_handle,
-				mtk_crtc->gce_obj.event[EVENT_TE]);
-	}
+	wait_te &= is_frame_mode;
+	if (wait_te && !pack)
+		mtk_ddic_wait_te(mtk_crtc, cmdq_handle);
 
 	if (is_frame_mode) {
 		cmdq_pkt_clear_event(cmdq_handle,
@@ -1808,6 +1853,14 @@ static int __mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 		cmdq_pkt_wfe(cmdq_handle,
 			mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
 	}
+
+	/*
+	 * The trigger loop waits for the TE with CABC_EOF taken, and what waits
+	 * for the same TE first goes out after that frame. Take CABC_EOF first
+	 * for what has to go out in the vertical blanking.
+	 */
+	if (wait_te && pack)
+		mtk_ddic_wait_te(mtk_crtc, cmdq_handle);
 
 	/* DSI_SEND_DDIC_CMD */
 	if (output_comp)
@@ -1822,8 +1875,17 @@ static int __mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 	}
 
 	if (blocking) {
-		cmdq_pkt_flush(cmdq_handle);
+		int err = cmdq_pkt_flush(cmdq_handle);
+
 		cmdq_pkt_destroy(cmdq_handle);
+		if (err < 0) {
+			DDPPR_ERR("%s: flush failed %d\n", __func__, err);
+			if (pack && is_frame_mode)
+				mtk_ddic_release_link(mtk_crtc, gce_client);
+			ret = err;
+		} else if (!ret && pack && cmd_msg->rx_cmd_num) {
+			ret = mtk_ddic_pack_answer(mtk_crtc, cmd_msg);
+		}
 	} else {
 		cb_data = kmalloc(sizeof(*cb_data), GFP_KERNEL);
 		if (!cb_data) {

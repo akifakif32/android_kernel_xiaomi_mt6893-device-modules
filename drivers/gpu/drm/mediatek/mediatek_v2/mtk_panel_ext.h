@@ -110,6 +110,15 @@ struct lcm_sample_cust_data {
 	unsigned int type;
 };
 
+/*
+ * Send the commands of a message in as few bursts as the command queue of the
+ * DSI takes, instead of one by one. mtk_ddic_dsi_wait_te_send_cmd() then starts
+ * with the vertical blanking of the panel, with no frame in between. One of the
+ * commands can be a read, whose answer goes to the first receive buffer when
+ * the call is blocking.
+ */
+#define MTK_DDIC_DSI_MSG_PACK	BIT(8)
+
 /**
  * struct mtk_ddic_dsi_msg - MTK write/read DDIC RG cmd buffer
  * @channel: virtual channel id

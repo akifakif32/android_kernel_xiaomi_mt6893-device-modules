@@ -10503,6 +10503,84 @@ int mtk_mipi_dsi_write_gce_block(struct mtk_dsi *dsi,
 	return 0;
 }
 
+static int _mtk_mipi_dsi_grp_write_gce(struct mtk_dsi *dsi,
+				struct cmdq_pkt *handle,
+				unsigned int idx,
+				const struct mipi_dsi_msg *msg);
+static void _mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
+				struct cmdq_pkt *handle,
+				struct mipi_dsi_msg *msg);
+
+/* the size of the command queue in 32 bit words */
+#define DSI_CMDQ_WORDS 128
+
+static void mtk_mipi_dsi_send_burst_gce(struct mtk_dsi *dsi,
+				struct cmdq_pkt *handle, unsigned int words)
+{
+	struct mtk_ddp_comp *comp = &dsi->ddp_comp;
+
+	mtk_ddp_write_mask(comp, words | CMDQ_SIZE_SEL,
+			   DSI_CMDQ_CON(dsi->driver_data),
+			   CMDQ_SIZE | CMDQ_SIZE_SEL, handle);
+	mtk_ddp_write_relaxed(comp, 0x0, DSI_START, handle);
+	mtk_ddp_write_relaxed(comp, 0x1, DSI_START, handle);
+	mtk_ddp_write_relaxed(comp, 0x0, DSI_START, handle);
+	mtk_dsi_poll_for_idle(dsi, handle);
+}
+
+/* MTK_DDIC_DSI_MSG_PACK: fill the command queue before each start */
+static int mtk_mipi_dsi_write_pack_gce(struct mtk_dsi *dsi,
+				struct cmdq_pkt *handle,
+				struct mtk_ddic_dsi_msg *cmd_msg)
+{
+	struct mipi_dsi_msg msg = { .channel = cmd_msg->channel };
+	unsigned int i, words, used = 0;
+	int ret = 0;
+
+	mtk_dsi_poll_for_idle(dsi, handle);
+	if (dsi->driver_data->require_phy_reset)
+		mtk_dsi_runtime_phy_reset_gce(dsi, handle);
+
+	for (i = 0; i < cmd_msg->tx_cmd_num; i++) {
+		msg.type = cmd_msg->type[i];
+		msg.tx_len = cmd_msg->tx_len[i];
+		msg.tx_buf = cmd_msg->tx_buf[i];
+		/* a read ignores an offset that was not sent like the read itself */
+		msg.flags = cmd_msg->flags;
+		if (i + 1 < cmd_msg->tx_cmd_num &&
+		    MTK_DSI_HOST_IS_READ(cmd_msg->type[i + 1]))
+			msg.flags |= MIPI_DSI_MSG_USE_LPM;
+
+		if (MTK_DSI_HOST_IS_READ(msg.type)) {
+			if (used)
+				mtk_mipi_dsi_send_burst_gce(dsi, handle, used);
+			used = 0;
+			msg.rx_len = cmd_msg->rx_len[0];
+			msg.rx_buf = cmd_msg->rx_buf[0];
+			_mtk_mipi_dsi_read_gce(dsi, handle, &msg);
+			continue;
+		}
+
+		words = msg.tx_len > 2 ? 1 + DIV_ROUND_UP(msg.tx_len, 4) : 1;
+		if (words > DSI_CMDQ_WORDS) {
+			ret = -EINVAL;
+			break;
+		}
+		if (used + words > DSI_CMDQ_WORDS) {
+			mtk_mipi_dsi_send_burst_gce(dsi, handle, used);
+			used = 0;
+		}
+		ret = _mtk_mipi_dsi_grp_write_gce(dsi, handle, used, &msg);
+		if (ret < 0)
+			break;
+		used += ret;
+	}
+	if (used)
+		mtk_mipi_dsi_send_burst_gce(dsi, handle, used);
+
+	return min(ret, 0);
+}
+
 int mtk_mipi_dsi_write_gce(struct mtk_dsi *dsi,
 			struct cmdq_pkt *handle,
 			struct mtk_drm_crtc *mtk_crtc,
@@ -10513,6 +10591,7 @@ int mtk_mipi_dsi_write_gce(struct mtk_dsi *dsi,
 	struct mipi_dsi_msg msg;
 	unsigned int use_lpm = cmd_msg->flags & MIPI_DSI_MSG_USE_LPM;
 	struct mtk_ddp_comp *comp = &dsi->ddp_comp;
+	int ret = 0;
 
 	DDPINFO("%s +\n", __func__);
 
@@ -10551,7 +10630,10 @@ int mtk_mipi_dsi_write_gce(struct mtk_dsi *dsi,
 	msg.flags = cmd_msg->flags;
 
 	mtk_dsi_power_keep_gce(dsi, handle, true);
-	if (dsi_mode == 0) { /* CMD mode HS/LP */
+	if (dsi_mode == 0 && !dsi->slave_dsi &&
+	    (cmd_msg->flags & MTK_DDIC_DSI_MSG_PACK)) {
+		ret = mtk_mipi_dsi_write_pack_gce(dsi, handle, cmd_msg);
+	} else if (dsi_mode == 0) { /* CMD mode HS/LP */
 		/* Record Vblank start timestamp */
 		mtk_vblank_config_rec_start(mtk_crtc, handle, WRITE_DDIC);
 
@@ -10680,7 +10762,7 @@ int mtk_mipi_dsi_write_gce(struct mtk_dsi *dsi,
 
 	mtk_dsi_power_keep_gce(dsi, handle, false);
 	DDPINFO("%s -\n", __func__);
-	return 0;
+	return ret;
 }
 
 struct mtk_dsi *pm_get_mtk_dsi(struct drm_crtc *crtc)
