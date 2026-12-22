@@ -3704,6 +3704,41 @@ static int krtatm_thread(void *arg)
 }
 #endif	/* FAST_RESPONSE_ATM */
 
+#if CONTINUOUS_TM && defined(CLCTM_TARGET_TJ)
+/* 4.14: the start values of the platform, until a thermal config sets others */
+static void init_ctm_param(void)
+{
+	MAX_TARGET_TJ = CLCTM_TARGET_TJ;
+	STEADY_TARGET_TJ = CLCTM_TARGET_TJ;
+	TRIP_TPCB = CLCTM_TPCB_1;
+	STEADY_TARGET_TPCB = CLCTM_TPCB_2;
+	MAX_EXIT_TJ = CLCTM_EXIT_TJ;
+	STEADY_EXIT_TJ = CLCTM_EXIT_TJ;
+
+	COEF_AE = CLCTM_AE;
+	COEF_BE = CLCTM_BE;
+	COEF_AX = CLCTM_AX;
+	COEF_BX = CLCTM_BX;
+
+	if (ctm_on == 2) {
+		K_SUM_TT_HIGH = CLCTM_TT_HIGH;
+		K_SUM_TT_LOW = CLCTM_TT_LOW;
+		CATMP_STEADY_TTJ_DELTA = CLCTM_STEADY_TTJ_DELTA;
+		catmplus_update_params();
+	}
+
+	thermal_spa_t.t_spa_Tpolicy_info.steady_target_tj = STEADY_TARGET_TJ;
+	thermal_spa_t.t_spa_Tpolicy_info.steady_exit_tj = STEADY_EXIT_TJ;
+
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_SUPPORT)
+#if THERMAL_ENABLE_TINYSYS_SSPM && CPT_ADAPTIVE_AP_COOLER &&	\
+	PRECISE_HYBRID_POWER_BUDGET && CONTINUOUS_TM
+	atm_update_catm_param_to_sspm();
+#endif
+#endif
+}
+#endif
+
 int mtk_cooler_atm_init(void)
 {
 	int err = 0;
@@ -3774,6 +3809,9 @@ int mtk_cooler_atm_init(void)
 		wake_up_process(krtatm_thread_handle);
 #endif
 	tscpu_dprintk("%s: end\n", __func__);
+#if CONTINUOUS_TM && defined(CLCTM_TARGET_TJ)
+	init_ctm_param();
+#endif
 	return 0;
 }
 
