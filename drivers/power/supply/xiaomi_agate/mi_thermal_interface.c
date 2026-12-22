@@ -27,7 +27,9 @@
  * CPU instead, which caps the prime core together with the medium cluster
  * (1632 MHz under a sustained load, where 4.14 kept 2600). The 4.14 routing
  * is kept, with a frequency QoS request on the cluster's policy in place of
- * the PPM sysboost limit.
+ * the PPM sysboost limit. A value above the top frequency lifts the limit
+ * though: with PPM dropping it, the little cores kept the last limit of the
+ * medium ones below 2 GHz until the next boot.
  */
 
 #include <linux/atomic.h>
@@ -227,8 +229,12 @@ static ssize_t cpu_limits_store(struct device *dev,
 	if (sscanf(buf, "cpu%u %u", &cpu, &max) != 2)
 		return -EINVAL;
 
-	/* 4.14: cpu0-5 -> cluster 0, cpu6-7 -> cluster 1, else PPM refused */
-	if (cpu > 7)
+	/*
+	 * 4.14: cpu0-5 -> cluster 0, cpu6-7 -> cluster 1, else PPM refused. The
+	 * limits of cpu7 end on the same OPP of cluster 1 as those of cpu6, and
+	 * its top frequency must not lift them.
+	 */
+	if (cpu > 6)
 		return len;
 	cluster = cpu <= 5 ? 0 : 1;
 
@@ -236,18 +242,17 @@ static ssize_t cpu_limits_store(struct device *dev,
 	if (!policy)
 		return -ENODEV;
 
-	/* PPM sysboost kept the old limit for a value above the top OPP */
-	if (max <= policy->cpuinfo.max_freq) {
-		mutex_lock(&cpu_limits_lock);
-		if (freq_qos_request_active(&cpu_limits_req[cluster]))
-			ret = freq_qos_update_request(&cpu_limits_req[cluster],
-						      max);
-		else
-			ret = freq_qos_add_request(&policy->constraints,
-						   &cpu_limits_req[cluster],
-						   FREQ_QOS_MAX, max);
-		mutex_unlock(&cpu_limits_lock);
-	}
+	if (max > policy->cpuinfo.max_freq)
+		max = FREQ_QOS_MAX_DEFAULT_VALUE;
+
+	mutex_lock(&cpu_limits_lock);
+	if (freq_qos_request_active(&cpu_limits_req[cluster]))
+		ret = freq_qos_update_request(&cpu_limits_req[cluster], max);
+	else
+		ret = freq_qos_add_request(&policy->constraints,
+					   &cpu_limits_req[cluster],
+					   FREQ_QOS_MAX, max);
+	mutex_unlock(&cpu_limits_lock);
 	cpufreq_cpu_put(policy);
 
 	return ret < 0 ? ret : len;
