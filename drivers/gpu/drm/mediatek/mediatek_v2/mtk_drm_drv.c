@@ -1118,6 +1118,9 @@ static void mtk_atomic_doze_update_pq(struct drm_crtc *crtc, unsigned int stage,
 		return;
 	}
 
+	/* an idle path never sends the frame that the packet waits for */
+	mtk_drm_idlemgr_kick(__func__, crtc, 0);
+
 #ifndef DRM_CMDQ_DISABLE
 	if (bypass)
 		cmdq_mbox_enable(client->chan); /* GCE clk refcnt + 1 */
