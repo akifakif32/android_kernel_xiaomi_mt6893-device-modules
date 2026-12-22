@@ -132,6 +132,7 @@ obj-$(CONFIG_MTK_ION_LEGACY_ABI) += ion_legacy/
 obj-$(CONFIG_MTK_PWM) += pwm/
 # /dev/irtx of the 4.14 kernel, for the stock consumer IR HAL.
 obj-$(CONFIG_MTK_IRTX_LEGACY) += irtx_legacy/
+obj-$(CONFIG_USB_SWITCH_ET7480) += et7480/
 obj-$(CONFIG_MTK_PGBOOST) += pgboost/
 obj-$(CONFIG_MTK_ZRAM) += mtk_zram/
 obj-$(CONFIG_MTK_MBRAINK)      += mbraink/

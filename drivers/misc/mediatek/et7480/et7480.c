@@ -8,6 +8,7 @@
 #include <linux/regmap.h>
 #include <linux/i2c.h>
 #include <linux/mutex.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/printk.h>
 #include <linux/timer.h>
@@ -16,19 +17,12 @@
 /*
  * use tcpc dev to detect audio plug in
  */
-#include "mediatek/typec/tcpc/inc/tcpci_core.h"
-#include "mediatek/typec/tcpc/inc/tcpm.h"
+#include "tcpci_core.h"
+#include "tcpm.h"
+#include "et7480.h"
 
 #define USE_POWER_SUPPLY_NOTIFIER    0
 #define USE_TCPC_NOTIFIER            1
-
-enum et_function {
-	ET_MIC_GND_SWAP,
-	ET_USBC_ORIENTATION_CC1,
-	ET_USBC_ORIENTATION_CC2,
-	ET_USBC_DISPLAYPORT_DISCONNECTED,
-	ET_EVENT_MAX,
-};
 
 enum SWITCH_STATUS {
 	SWITCH_STATUS_INVALID = 0,
@@ -38,7 +32,7 @@ enum SWITCH_STATUS {
 	SWITCH_STATUS_MAX
 };
 
-char *switch_status_string[SWITCH_STATUS_MAX] = {
+static char *switch_status_string[SWITCH_STATUS_MAX] = {
 	"switch invalid",
 	"switch not connected",
 	"switch usb mode",
@@ -128,10 +122,36 @@ static const struct et7480_reg_val et_reg_i2c_defaults[] = {
 	{ET7480_CURRENT_SOURCE, 0x07},
 };
 
-enum SWITCH_STATUS et7480_get_switch_mode(void);
-
-extern void accdet_eint_callback_wrapper(unsigned int plug_status);
+static enum SWITCH_STATUS et7480_get_switch_mode(void);
 static void dump_register(void);
+
+/*
+ * The accdet driver needs et7480_switch_event(). Both are modules, so it
+ * registers its plug handler here instead of being called by name. It does
+ * so when it is initialized; the headset may have been there before.
+ */
+static DEFINE_MUTEX(et7480_plug_lock);
+static void (*et7480_plug_handler)(unsigned int plug_status);
+static unsigned int et7480_plug_status;
+
+void et7480_set_plug_handler(void (*handler)(unsigned int plug_status))
+{
+	mutex_lock(&et7480_plug_lock);
+	et7480_plug_handler = handler;
+	if (handler && et7480_plug_status)
+		handler(et7480_plug_status);
+	mutex_unlock(&et7480_plug_lock);
+}
+EXPORT_SYMBOL(et7480_set_plug_handler);
+
+static void accdet_eint_callback_wrapper(unsigned int plug_status)
+{
+	mutex_lock(&et7480_plug_lock);
+	et7480_plug_status = plug_status;
+	if (et7480_plug_handler)
+		et7480_plug_handler(plug_status);
+	mutex_unlock(&et7480_plug_lock);
+}
 
 static void et7480_usbc_update_settings(struct et7480_priv *et_priv,
 		u32 switch_control, u32 switch_enable)
@@ -244,7 +264,7 @@ static int et7480_tcpc_event_changed(struct notifier_block *nb,
 				mod_timer(&et7480_enable_timer, jiffies + (int)(1 * HZ));
 				pr_info("%s: dio4480 delay 1000ms \n", __func__);
 			} else {
-				mod_timer(&et7480_enable_timer, jiffies + (int)(0.2 * HZ));
+				mod_timer(&et7480_enable_timer, jiffies + HZ / 5);
 				pr_info("%s: et7480 delay 200ms \n", __func__);
 				accdet_eint_callback_wrapper(1);
 			}
@@ -487,7 +507,7 @@ static void et7480_update_reg_defaults(struct regmap *regmap)
 }
 
 /* add et7480 info node */
-enum SWITCH_STATUS et7480_get_switch_mode(void)
+static enum SWITCH_STATUS et7480_get_switch_mode(void)
 {
 	uint val = 0;
 	enum SWITCH_STATUS state = SWITCH_STATUS_INVALID;
@@ -511,7 +531,7 @@ enum SWITCH_STATUS et7480_get_switch_mode(void)
 	return state;
 }
 
-int et7480_switch_mode(enum SWITCH_STATUS val)
+static int et7480_switch_mode(enum SWITCH_STATUS val)
 {
 	if (val == SWITCH_STATUS_HEADSET_MODE) {
 		et7480_usbc_update_settings(global_et7480_data, 0x00, 0x9F); // switch to headset
@@ -640,13 +660,11 @@ static int et7480_gpio_pinctrl_init(struct et7480_priv *et_priv)
 
 gpio_err_handle:
 	pr_info("%s: init failed \n", __func__);
-	devm_pinctrl_put(et_priv->uart_en_gpio_pinctrl);
-	et_priv->uart_en_gpio_pinctrl = NULL;
 
 	return retval;
 }
 
-static void et7480_enable_switch_handler(unsigned long data)
+static void et7480_enable_switch_handler(struct timer_list *t)
 {
 	int ret = 0;
 
@@ -689,7 +707,7 @@ static void et7480_enable_switch_work_callback(struct work_struct *work)
 	dump_register();
 }
 
-static void delay_init_timer_callback(unsigned long data)
+static void delay_init_timer_callback(struct timer_list *t)
 {
 	int ret = 0;
 
@@ -724,7 +742,7 @@ static void et7480_delay_init_work_callback(struct work_struct *work)
 			regmap_write(global_et7480_data->regmap, ET7480_SWITCH_SETTINGS, 0x9F);
 			regmap_write(global_et7480_data->regmap, ET7480_SWITCH_CONTROL, 0x00);
 			regmap_write(global_et7480_data->regmap, ET7480_FUNCTION_ENABLE, 0x49);
-			mod_timer(&et7480_enable_timer, jiffies + (int)(0.2 * HZ));
+			mod_timer(&et7480_enable_timer, jiffies + HZ / 5);
 			accdet_eint_callback_wrapper(1);
 			}
 		}
@@ -752,14 +770,17 @@ static void dump_register(void)
 
 int get_type_c_hph_direction(void)
 {
-	u32 jack_status;
+	u32 jack_status = 0;
+
+	if (!global_et7480_data)
+		return 0;
 	regmap_read(global_et7480_data->regmap, ET7480_JACK_STATUS, &jack_status);
 	pr_info("%s:jack status is 0x%x\n",__func__,jack_status);
 	return jack_status == 0x04;
 }
+EXPORT_SYMBOL(get_type_c_hph_direction);
 
-static int et7480_probe(struct i2c_client *i2c,
-			 const struct i2c_device_id *id)
+static int et7480_probe(struct i2c_client *i2c)
 {
 	struct et7480_priv *et_priv;
 	int rc = 0;
@@ -770,7 +791,6 @@ static int et7480_probe(struct i2c_client *i2c,
 	if (!et_priv)
 		return -ENOMEM;
 
-	global_et7480_data = et_priv; // add for debug
 	et_priv->dev = &i2c->dev;
 
 	et_priv->usb_psy = power_supply_get_by_name("usb");
@@ -801,14 +821,22 @@ static int et7480_probe(struct i2c_client *i2c,
 		goto err_supply;
 	}
 
-	et7480_gpio_pinctrl_init(et_priv);
-	if (et_priv->uart_en_gpio_pinctrl) {
-		rc = pinctrl_select_state(et_priv->uart_en_gpio_pinctrl,
-					et_priv->pinctrl_state_enable);
-		if (rc < 0) {
-			pr_err("Failed to select enable pinstate %d\n", rc);
-		}
+	rc = regmap_read(et_priv->regmap, ET7480_ID, &reg_val);
+	if (rc) {
+		dev_err(et_priv->dev, "%s: the audio switch does not answer: %d\n",
+			__func__, rc);
+		goto err_supply;
 	}
+	rc = et7480_gpio_pinctrl_init(et_priv);
+	if (rc)
+		goto err_supply;
+	rc = pinctrl_select_state(et_priv->uart_en_gpio_pinctrl,
+				et_priv->pinctrl_state_enable);
+	if (rc < 0) {
+		pr_err("Failed to select enable pinstate %d\n", rc);
+	}
+	/* the sysfs nodes, the timers and the sound card use it from here on */
+	global_et7480_data = et_priv;
 
 	et7480_update_reg_defaults(et_priv->regmap);
 
@@ -848,16 +876,15 @@ static int et7480_probe(struct i2c_client *i2c,
 	}
 
 	pr_info("%s(), setup enable timer", __func__);
-	setup_timer(&et7480_enable_timer, et7480_enable_switch_handler, (unsigned long)et_priv);
+	timer_setup(&et7480_enable_timer, et7480_enable_switch_handler, 0);
 
 	et7480_delay_init_workqueue = create_singlethread_workqueue("delayInitQueue");
 	INIT_WORK(&et7480_delay_init_work, et7480_delay_init_work_callback);
 
 	/* delay 2s to register tcpc event change, after accdet init done */
-	setup_timer(&et7480_delay_init_timer, delay_init_timer_callback, 0);
+	timer_setup(&et7480_delay_init_timer, delay_init_timer_callback, 0);
 	mod_timer(&et7480_delay_init_timer, jiffies + ET7480_DELAY_INIT_TIME);
 
-	regmap_read(et_priv->regmap, ET7480_ID, &reg_val);
 	if (reg_val == DIO4480_ID_VALUE) {
 		et_priv->dio4480 = true;
 		pr_info("%s audio switch use dio4480 reg_val is %x", __func__, reg_val);
@@ -872,17 +899,28 @@ err_supply:
 	power_supply_put(et_priv->usb_psy);
 #endif
 err_data:
+	global_et7480_data = NULL;
 	devm_kfree(&i2c->dev, et_priv);
 	return rc;
 }
 
-static int et7480_remove(struct i2c_client *i2c)
+static void et7480_remove(struct i2c_client *i2c)
 {
 	struct et7480_priv *et_priv =
 			(struct et7480_priv *)i2c_get_clientdata(i2c);
 
 	if (!et_priv)
-		return -EINVAL;
+		return;
+
+	del_timer_sync(&et7480_delay_init_timer);
+	destroy_workqueue(et7480_delay_init_workqueue);
+	if (et_priv->psy_nb.notifier_call)
+		unregister_tcp_dev_notifier(et_priv->tcpc_dev, &et_priv->psy_nb,
+					    TCP_NOTIFY_TYPE_USB);
+	del_timer_sync(&et7480_enable_timer);
+	destroy_workqueue(et7480_enable_switch_workqueue);
+	sysfs_remove_group(&i2c->dev.kobj, &et7480_group);
+	global_et7480_data = NULL;
 
 	et7480_usbc_update_settings(et_priv, 0x18, 0x98);
 
@@ -896,8 +934,6 @@ static int et7480_remove(struct i2c_client *i2c)
 
 	mutex_destroy(&et_priv->notification_lock);
 	dev_set_drvdata(&i2c->dev, NULL);
-
-	return 0;
 }
 
 static const struct of_device_id et7480_i2c_dt_match[] = {
@@ -906,6 +942,7 @@ static const struct of_device_id et7480_i2c_dt_match[] = {
 	},
 	{}
 };
+MODULE_DEVICE_TABLE(of, et7480_i2c_dt_match);
 
 static struct i2c_driver et7480_i2c_driver = {
 	.driver = {

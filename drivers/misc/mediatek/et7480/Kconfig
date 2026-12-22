@@ -1,0 +1,9 @@
+config USB_SWITCH_ET7480
+	tristate "ET7480/DIO4480 Type-C audio switch"
+	depends on TCPC_CLASS && I2C
+	select REGMAP_I2C
+	help
+	  Support for the ET7480 and DIO4480, controlled through I2C. They
+	  connect the headphone outputs and the microphone of the codec to
+	  the pins of the Type-C port when the port controller sees an
+	  analog headset, and the USB data lines otherwise.
