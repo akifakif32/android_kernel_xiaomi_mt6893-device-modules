@@ -844,7 +844,7 @@ int mtk_drm_pq_proxy_kdata(struct drm_crtc *crtc, struct drm_device *dev,
 			if (disp_pq_is_comp_for_pq_type(pq_type, comp)) {
 				ret = mtk_ddp_comp_pq_ioctl_transact(comp, cmd, kdata,
 									usize);
-				if (ret < 0)
+				if (ret < 0 && ret != -ERESTARTSYS)
 					PQ_ERR("%s:%d, ioctl transact failed, comp:%d,%d\n",
 						__func__, __LINE__, comp->id, cmd);
 			}

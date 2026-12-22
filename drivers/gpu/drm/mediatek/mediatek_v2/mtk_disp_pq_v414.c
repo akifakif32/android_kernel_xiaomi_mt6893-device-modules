@@ -385,11 +385,13 @@ long mtk_drm_pq_ioctl_v414(struct drm_file *file_priv, unsigned int cmd,
 			ret = -EFAULT;
 	}
 out:
-	if (ret < 0)
+	if (ret < 0 && ret != -ERESTARTSYS)
 		pr_info_ratelimited("pq v414: ioctl 0x%x (type %u cmd %u) failed: %ld\n",
 				    _IOC_NR(cmd) - DRM_COMMAND_BASE, c->pq_type,
 				    c->pq_cmd, ret);
 	kfree(kbuf);
 	kfree(ubuf);
+	if (ret == -ERESTARTSYS)
+		return ret;
 	return ret < 0 ? -EINVAL : 0;
 }

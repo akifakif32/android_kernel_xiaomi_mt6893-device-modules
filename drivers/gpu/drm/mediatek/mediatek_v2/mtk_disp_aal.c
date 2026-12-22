@@ -2318,7 +2318,7 @@ static int disp_aal_act_eventctl(struct mtk_ddp_comp *comp, void *data)
 	return ret;
 }
 
-static void disp_aal_wait_hist(struct mtk_ddp_comp *comp)
+static int disp_aal_wait_hist(struct mtk_ddp_comp *comp)
 {
 	int ret = 0;
 	struct mtk_disp_aal *aal_data = comp_to_aal(comp);
@@ -2333,8 +2333,6 @@ static void disp_aal_wait_hist(struct mtk_ddp_comp *comp)
 					(atomic_read(&aal1_data->hist_available) == 1) &&
 					comp->mtk_crtc->enabled &&
 					!atomic_read(&aal_data->primary_data->should_stop));
-			if (ret == -ERESTARTSYS)
-				DDPMSG("%s: interrupted unexpected by signal\n", __func__);
 		}
 		AALFLOW_LOG("aal0 and aal1 hist_available = 1, waken up, ret = %d\n", ret);
 	} else if (atomic_read(&aal_data->hist_available) == 0) {
@@ -2343,11 +2341,11 @@ static void disp_aal_wait_hist(struct mtk_ddp_comp *comp)
 				atomic_read(&aal_data->hist_available) == 1 &&
 				comp->mtk_crtc->enabled &&
 				!atomic_read(&aal_data->primary_data->should_stop));
-		if (ret == -ERESTARTSYS)
-			DDPMSG("%s: interrupted unexpected by signal\n", __func__);
 		AALFLOW_LOG("hist_available = 1, waken up, ret = %d\n", ret);
 	} else
 		AALFLOW_LOG("hist_available = 0\n");
+
+	return ret;
 }
 
 static int disp_aal_copy_hist_to_user(struct mtk_ddp_comp *comp,
@@ -2413,7 +2411,13 @@ static int disp_aal_copy_hist_to_user(struct mtk_ddp_comp *comp,
 
 int disp_aal_act_get_hist(struct mtk_ddp_comp *comp, void *data)
 {
-	disp_aal_wait_hist(comp);
+	int ret;
+
+	/* interrupted for the system sleep: go on waiting, there is no histogram */
+	ret = disp_aal_wait_hist(comp);
+	if (ret)
+		return ret;
+
 	if (disp_aal_copy_hist_to_user(comp, (struct DISP_AAL_HIST *) data) < 0)
 		return -EFAULT;
 	if (debug_dump_aal_hist)

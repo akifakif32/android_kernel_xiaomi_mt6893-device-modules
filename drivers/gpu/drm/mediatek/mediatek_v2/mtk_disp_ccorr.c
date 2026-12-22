@@ -255,6 +255,8 @@ static int disp_ccorr_wait_irq(struct mtk_ddp_comp *comp)
 		DDPDBG("%s: wait_event_interruptible -- ", __func__);
 		DDPINFO("%s: get_irq = 1, waken up", __func__);
 		DDPINFO("%s: get_irq = 1, ret = %d", __func__, ret);
+		if (ret)
+			return ret;
 	} else {
 		/* If primary_data->ccorr_get_irq is already set, */
 		/* means PQService was delayed */
@@ -760,7 +762,10 @@ int disp_ccorr_act_get_irq(struct mtk_ddp_comp *comp, void *data)
 
 	atomic_set(&primary_data->ccorr_is_init_valid, 1);
 
-	disp_ccorr_wait_irq(comp);
+	/* interrupted for the system sleep: go on waiting, there was no IRQ */
+	ret = disp_ccorr_wait_irq(comp);
+	if (ret)
+		return ret;
 
 #ifdef CONFIG_LEDS_BRIGHTNESS_CHANGED
 	if (disp_ccorr_copy_backlight_to_user(comp, (struct mtk_pq_disp_info *) data) < 0) {
