@@ -34,6 +34,8 @@
 #include <linux/pm_domain.h>
 #include <linux/pm_opp.h>
 #include <linux/interconnect.h>
+#include <linux/workqueue.h>
+#include <trace/hooks/sched.h>
 #if IS_ENABLED(CONFIG_MTK_DVFSRC)
 #include "dvfsrc-exp.h"
 #endif /* CONFIG_MTK_DVFSRC */
@@ -320,6 +322,139 @@ void check_cm_mgr_status_mt6893(unsigned int cluster, unsigned int freq,
 }
 EXPORT_SYMBOL_GPL(check_cm_mgr_status_mt6893);
 
+/*
+ * The CM of the SSPM raises the DRAM for a little core that waits for memory,
+ * but hardly for a big or the prime one: the same pointer chase had the DRAM
+ * at its top speed on a little core, and at 1200-1600 Mbps on the other two
+ * clusters, where an access took twice as long. Look at the stall ratio of
+ * these cores on their scheduler tick, so no idle core wakes up for it, and
+ * ask for the top speed while they wait for memory. Like the CM, only while
+ * the screen is on.
+ *
+ * Count only a core that is busy most of the time: raising the DRAM for the few
+ * ms each frame takes kept it at the top speed through a whole video, for 6%
+ * more power. A tick with work fills the core by one and one without empties it
+ * by two, so the core has to be more than two thirds busy to fill up.
+ */
+#define CM_MGR_STALL_CPU	4	/* the first big core */
+#define CM_MGR_STALL_FULL	5	/* ticks */
+#define CM_MGR_STALL_FULL_MAX	10
+#define CM_MGR_STALL_UP		15	/* percent, on two ticks in a row */
+#define CM_MGR_STALL_HOLD	8	/* percent, as the ratio falls with the raise */
+#define CM_MGR_STALL_HOLD_MS	40
+
+static bool big_stall = true;
+module_param(big_stall, bool, 0644);
+MODULE_PARM_DESC(big_stall, "Raise the DRAM while a big or prime core waits for memory");
+
+static struct icc_path *cm_mgr_stall_path;
+static void __iomem *cm_mgr_stall_base;
+/* the last tick that saw a core wait for memory */
+static unsigned long cm_mgr_stall_jiffies;
+#define CM_MGR_STALL_RAISED	0
+static unsigned long cm_mgr_stall_flags;
+
+struct cm_mgr_stall {
+	/* the last tick of this core */
+	unsigned long jiffies;
+	unsigned int full;
+	/* the last one was at CM_MGR_STALL_UP */
+	bool seen;
+};
+static DEFINE_PER_CPU(struct cm_mgr_stall, cm_mgr_stall);
+
+static void cm_mgr_stall_process(struct work_struct *work);
+static DECLARE_DELAYED_WORK(cm_mgr_stall_work, cm_mgr_stall_process);
+
+static void cm_mgr_stall_process(struct work_struct *work)
+{
+	unsigned long end = READ_ONCE(cm_mgr_stall_jiffies) +
+			    msecs_to_jiffies(CM_MGR_STALL_HOLD_MS);
+
+	if (time_before(jiffies, end)) {
+		icc_set_bw(cm_mgr_stall_path, 0, cm_mgr_perfs[0]);
+		queue_delayed_work(system_highpri_wq, &cm_mgr_stall_work,
+				   end - jiffies);
+		return;
+	}
+
+	icc_set_bw(cm_mgr_stall_path, 0, 0);
+	clear_bit(CM_MGR_STALL_RAISED, &cm_mgr_stall_flags);
+}
+
+static void cm_mgr_stall_tick(void *data, struct rq *rq)
+{
+	struct cm_mgr_stall *stall = this_cpu_ptr(&cm_mgr_stall);
+	unsigned long idle = is_idle_task(current);
+	int cpu = smp_processor_id();
+	unsigned int ratio;
+
+	if (cpu < CM_MGR_STALL_CPU || !READ_ONCE(big_stall) ||
+	    cm_mgr_get_blank_status())
+		return;
+
+	/* the tick of an idle core stops, or finds the idle task */
+	if (time_after(jiffies, stall->jiffies + 1))
+		idle += min(jiffies - stall->jiffies - 1, CM_MGR_STALL_FULL_MAX);
+	stall->jiffies = jiffies;
+	stall->full -= min(stall->full, 2 * idle);
+	if (is_idle_task(current))
+		return;
+	stall->full = min(stall->full + 1, CM_MGR_STALL_FULL_MAX);
+	if (stall->full < CM_MGR_STALL_FULL)
+		return;
+
+	/* the average of the last ms */
+	ratio = readl_relaxed(cm_mgr_stall_base + 0x800 * cpu + 0x700) & 0x7f;
+	if (test_bit(CM_MGR_STALL_RAISED, &cm_mgr_stall_flags)) {
+		if (ratio >= CM_MGR_STALL_HOLD)
+			WRITE_ONCE(cm_mgr_stall_jiffies, jiffies);
+		return;
+	}
+
+	if (ratio < CM_MGR_STALL_UP || !stall->seen) {
+		stall->seen = ratio >= CM_MGR_STALL_UP;
+		return;
+	}
+	stall->seen = false;
+	WRITE_ONCE(cm_mgr_stall_jiffies, jiffies);
+	if (!test_and_set_bit(CM_MGR_STALL_RAISED, &cm_mgr_stall_flags))
+		queue_delayed_work(system_highpri_wq, &cm_mgr_stall_work, 0);
+}
+
+static void cm_mgr_stall_init(struct device *dev)
+{
+	struct icc_path *path = of_icc_get(dev, "cm-perf-bw");
+
+	cm_mgr_stall_base = of_iomap(dev->of_node, 0);
+	if (IS_ERR_OR_NULL(path) || !cm_mgr_stall_base || !cm_mgr_perfs)
+		goto err;
+
+	cm_mgr_stall_path = path;
+	if (!register_trace_android_vh_scheduler_tick(cm_mgr_stall_tick, NULL))
+		return;
+
+	cm_mgr_stall_path = NULL;
+err:
+	dev_info(dev, "not watching the stalls of the big cores\n");
+	if (!IS_ERR_OR_NULL(path))
+		icc_put(path);
+	if (cm_mgr_stall_base)
+		iounmap(cm_mgr_stall_base);
+}
+
+static void cm_mgr_stall_exit(void)
+{
+	if (!cm_mgr_stall_path)
+		return;
+
+	unregister_trace_android_vh_scheduler_tick(cm_mgr_stall_tick, NULL);
+	tracepoint_synchronize_unregister();
+	cancel_delayed_work_sync(&cm_mgr_stall_work);
+	icc_put(cm_mgr_stall_path);
+	iounmap(cm_mgr_stall_base);
+}
+
 static int platform_cm_mgr_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -395,6 +530,8 @@ static int platform_cm_mgr_probe(struct platform_device *pdev)
 
 	dev_pm_genpd_set_performance_state(&pdev->dev, 0);
 
+	cm_mgr_stall_init(&pdev->dev);
+
 	cm_mgr_init_done = 1;
 
 	pr_info("[CM_MGR] platform-cm_mgr_probe Done.\n");
@@ -404,6 +541,7 @@ static int platform_cm_mgr_probe(struct platform_device *pdev)
 
 static void platform_cm_mgr_remove(struct platform_device *pdev)
 {
+	cm_mgr_stall_exit();
 	cm_mgr_unregister_hook(&local_hk);
 	cm_mgr_common_exit();
 	icc_put(cm_mgr_get_bw_path());
