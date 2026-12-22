@@ -24,6 +24,7 @@
 #include "../../codecs/mt6359p-accdet.h"
 #endif
 #include "../common/mtk-sp-spk-amp.h"
+#include "et7480.h"
 
 /*
  * if need additional control for the ext spk amp that is connected
@@ -96,6 +97,13 @@ static int mt6885_spk_i2s_in_type_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+static int type_c_hph_direction_get(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = get_type_c_hph_direction();
+	return 0;
+}
+
 static int mt6885_mt6359p_spk_amp_event(struct snd_soc_dapm_widget *w,
 					struct snd_kcontrol *kcontrol,
 					int event)
@@ -137,6 +145,8 @@ static const struct snd_kcontrol_new mt6885_mt6359p_controls[] = {
 		     mt6885_spk_i2s_out_type_get, NULL),
 	SOC_ENUM_EXT("MTK_SPK_I2S_IN_TYPE_GET", mt6885_spk_type_enum[1],
 		     mt6885_spk_i2s_in_type_get, NULL),
+	SOC_SINGLE_EXT("USB Headset Direction", SND_SOC_NOPM, 0, 1, 0,
+		       type_c_hph_direction_get, NULL),
 };
 
 /*

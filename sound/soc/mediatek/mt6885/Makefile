@@ -42,4 +42,5 @@ snd-soc-mt6885-afe-objs += \
 	mt6885-misc-control.o
 
 # machine driver
+CFLAGS_mt6885-mt6359p.o += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/et7480
 obj-$(CONFIG_SND_SOC_MT6885_MT6359P) += mt6885-mt6359p.o
