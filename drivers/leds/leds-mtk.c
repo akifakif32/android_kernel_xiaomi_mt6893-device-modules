@@ -752,7 +752,10 @@ int mt_leds_classdev_register(struct device *parent,
 {
 	int ret = 0;
 
-	led_dat->conf.cdev.flags = LED_CORE_SUSPENDRESUME;
+	/*
+	 * No LED_CORE_SUSPENDRESUME: the panel stays lit while the system sleeps
+	 * behind the AOD, and is off already in any other sleep.
+	 */
 	led_dat->conf.flags = LED_MT_BRIGHTNESS_CHANGED;
 	led_dat->conf.cdev.brightness_set_blocking = mtk_set_brightness;
 #ifdef OPLUS_FEATURE_DISPLAY_APOLLO
