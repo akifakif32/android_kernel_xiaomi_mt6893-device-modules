@@ -1599,6 +1599,10 @@ void mtk_drm_idlemgr_kick(const char *source, struct drm_crtc *crtc,
 		DDPINFO("[LP] kick idle from [%s] time[%llu]\n", source,
 			local_clock() - idlemgr_ctx->enter_idle_ts);
 
+		if (idlemgr_ctx->doze_idle) {
+			mtk_drm_crtc_wk_lock(crtc, true, __func__, __LINE__);
+			idlemgr_ctx->doze_idle = false;
+		}
 		mtk_drm_idlemgr_leave_idle_nolock(crtc);
 		mtk_vidle_hint_update(VIDLE_HINT_HSIDLE_LEAVE);
 
@@ -1965,6 +1969,8 @@ static int mtk_drm_idlemgr_monitor_thread(void *data)
 
 	msleep(16000);
 	while (1) {
+		bool doze = false;
+
 		ret = wait_event_interruptible(
 			idlemgr->idlemgr_wq,
 			atomic_read(&idlemgr->idlemgr_task_active));
@@ -2002,7 +2008,9 @@ static int mtk_drm_idlemgr_monitor_thread(void *data)
 
 		if (crtc->state) {
 			mtk_state = to_mtk_crtc_state(crtc->state);
-			if (mtk_state->prop_val[CRTC_PROP_DOZE_ACTIVE]) {
+			doze = mtk_state->prop_val[CRTC_PROP_DOZE_ACTIVE];
+			/* a command mode panel shows its own memory, in doze too */
+			if (doze && !mtk_crtc_is_frame_trigger_mode(crtc)) {
 				DDP_MUTEX_UNLOCK_CONDITION(&mtk_crtc->lock, __func__,
 						__LINE__, false);
 				continue;
@@ -2059,6 +2067,12 @@ static int mtk_drm_idlemgr_monitor_thread(void *data)
 				mtk_drm_idlemgr_enter_idle_nolock(crtc);
 				idlemgr_ctx->is_idle = 1;
 				idlemgr_ctx->enter_idle_ts = local_clock();
+				/* let the system sleep until the AOD changes */
+				if (doze) {
+					idlemgr_ctx->doze_idle = true;
+					mtk_drm_crtc_wk_lock(crtc, false, __func__,
+							     __LINE__);
+				}
 			} else {
 				idlemgr_ctx->idlemgr_last_kick_time =
 					sched_clock();

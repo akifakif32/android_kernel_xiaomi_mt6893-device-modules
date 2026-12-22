@@ -13577,6 +13577,10 @@ static void mtk_drm_shutdown(struct platform_device *pdev)
 	DDPMSG("%s status(%d) top_clk_ref(%d) wakelock_cnt(%d)\n", __func__, atomic_read(&private->kernel_pm.status),
 		atomic_read(&top_clk_ref), atomic_read(&private->kernel_pm.wakelock_cnt));
 
+	/* an idle doze does not hold the wakelock, but the panel is on */
+	if (private->crtc[0] && mtk_drm_is_idle(private->crtc[0]))
+		mtk_drm_idlemgr_kick(__func__, private->crtc[0], true);
+
 	/* skip shutdown flow if already suspended */
 	if (atomic_read(&private->kernel_pm.wakelock_cnt) == 0) {
 #ifdef OPLUS_FEATURE_DISPLAY
@@ -13662,8 +13666,12 @@ static int mtk_drm_sys_suspend(struct device *dev)
 		wake_state |= mtk_crtc->wk_lock->active;
 	}
 
-	if (wake_state == false)
+	if (wake_state == false) {
+		/* in doze the panel still shows the last frame */
+		if (private->crtc[0] && mtk_drm_is_idle(private->crtc[0]))
+			return 0;
 		goto OUT;
+	}
 
 	//DDPMSG("%s\n");
 	drm_kms_helper_poll_disable(drm);

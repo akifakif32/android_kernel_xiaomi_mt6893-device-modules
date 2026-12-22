@@ -51,6 +51,8 @@ struct mtk_drm_idlemgr_context {
 	unsigned int enterulps;
 	int session_mode_before_enter_idle;
 	int is_idle;
+	/* idle in doze, without the wakelock of the CRTC */
+	bool doze_idle;
 	int cur_lp_cust_mode;
 	bool wb_entered;
 	struct mtk_idle_private_data priv;

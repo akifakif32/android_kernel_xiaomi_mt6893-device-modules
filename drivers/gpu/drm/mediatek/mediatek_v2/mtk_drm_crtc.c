@@ -4015,14 +4015,6 @@ int mtk_drm_setbacklight_grp(struct drm_crtc *crtc, unsigned int level,
 	return 0;
 }
 
-#ifdef OPLUS_FEATURE_DISPLAY
-void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
-	const char *func, int line);
-#else
-static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
-	const char *func, int line);
-#endif
-
 int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 {
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
@@ -4062,7 +4054,10 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 
 	client = mtk_crtc->gce_obj.client[CLIENT_CFG];
 
-	if (!mtk_crtc->enabled) {
+	if (mtk_crtc->enabled) {
+		/* the path can be idle in doze */
+		mtk_drm_idlemgr_kick(__func__, crtc, 0);
+	} else {
 		mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
 		/* 1. power on mtcmos */
 		mtk_drm_top_clk_prepare_enable(crtc);
@@ -16791,13 +16786,8 @@ end:
 	DDP_PROFILE("[PROFILE] %s-\n", __func__);
 }
 
-#ifdef OPLUS_FEATURE_DISPLAY
 void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 	const char *func, int line)
-#else
-static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
-	const char *func, int line)
-#endif
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
