@@ -656,274 +656,312 @@ static int lcm_disable(struct drm_panel *panel)
 }
 
 /*
- * The sRGB and P3 color modes turn on the 3D LUT of the panel. At boot the
- * panel is taken over from LK without lcm_prepare(), and LK leaves the LUT
- * banks broken: its table holds 128 parameter bytes per command but sends the
- * D5 and D6 banks as 240 byte packets, so the end of each bank is the next
- * table entries, and it turns the LUT off. With the Natural or Boosted mode
- * the screen turned yellow after the boot logo and stayed so until it was
- * turned off and on.
+ * The sRGB and P3 color modes turn on the 3D LUT of the panel. It has a bank of
+ * 480 bytes, D5 and D6, for each of six brightness ranges in each of the color
+ * sets of register 57: C0-C5 for sRGB, C6-CB for P3 D65 and CC-D1 for P3.
  *
- * Before such a mode, when the panel has not been powered on by this driver,
- * send what lcm_prepare() sends for the LUT: the calibration package, then
- * lut_setting. Send them the way lcm_dcs_write() does, in low power mode and
- * with DCS packets below 0xB0 and generic ones from 0xB0: the package sent as
- * high speed DCS long writes did not fix the banks.
+ * At boot the panel is taken over from LK without lcm_prepare(), and LK leaves
+ * the banks broken: its table holds 128 parameter bytes per command but sends
+ * D5 and D6 as 240 byte packets, so the end of its only bank is the next table
+ * entries, and that is yellow. Before a mode with the LUT, when the panel has
+ * not been powered on by this driver, load what lcm_prepare() sends: the
+ * calibration package, then lut_setting.
+ *
+ * The panel takes and returns a bank only while the LUT is on, and then it shows
+ * the image through the LUT too. So write and read each bank with one message
+ * in the vertical blanking, which turns the LUT on just for that long: nothing
+ * of the loading is seen. A frame, the ESD check, a brightness or a refresh rate
+ * switch can go out between two messages and leave another page selected, so
+ * each message selects the page and the bank again.
+ *
+ * Sending reports no error when the panel misses a message. Read the banks back
+ * before they are used, and leave the LUT off when they are not right.
  */
-static bool k11t_lut_loaded;
+#define K11T_LUT_SETS		3
+#define K11T_LUT_RANGES		6
+#define K11T_LUT_BANK		0xC0
+#define K11T_LUT_BANKS		(K11T_LUT_SETS * K11T_LUT_RANGES)
+#define K11T_LUT_HALF		240
+#define K11T_LUT_REGS		4
+#define K11T_LUT_READ		10
 
-#define K11T_LUT_TRIES		3
-/* the bank in use up to full normal brightness, and the writes it takes */
-#define K11T_LUT_MAIN		0xC0
-#define K11T_LUT_MAIN_WRITES	20
+/* the color sets whose banks are in the panel, one bit each */
+static unsigned long k11t_lut_loaded;
 
-struct k11t_lut_msg {
+struct k11t_lut {
 	struct mtk_ddic_dsi_msg msg;
-	u8 buf[MAX_TX_CMD_NUM][129];
-	unsigned int n;
-	u8 page[6];
-	/* where the next command writes to */
-	u8 bank;
-	u8 offset;
-	/* the start of each write to the main bank, to read back */
+	/* the short commands and the long one of the message */
+	u8 small[MAX_TX_CMD_NUM][6];
+	u8 data[1 + K11T_LUT_HALF];
+	/* D5 and D6 of each bank, and how much of them there is */
+	u8 bank[K11T_LUT_BANKS][2][K11T_LUT_HALF];
+	unsigned int size[K11T_LUT_BANKS];
+	/* the other parameters of D4, with the command in front */
 	struct {
 		u8 offset;
-		u8 data[1 + 10];
-	} check[K11T_LUT_MAIN_WRITES];
-	unsigned int checks;
+		u8 len;
+		u8 data[1 + 12];
+	} reg[K11T_LUT_REGS];
+	unsigned int regs;
+	/* where the next command writes to */
+	u8 page;
+	u8 sel;
+	u8 offset;
 };
 
-/* the packet type lcm_dcs_write() sends this command with */
-static u8 k11t_lut_type(const u8 *data, size_t len)
+/*
+ * Follow a command of the package or the table as the panel does. Returns
+ * whether it is one for the LUT, all of which are on page 0.
+ */
+static bool k11t_lut_store(struct k11t_lut *lut, const u8 *data, size_t len)
 {
-	if (data[0] < 0xB0)
-		return len == 1 ? MIPI_DSI_DCS_SHORT_WRITE :
-		       len == 2 ? MIPI_DSI_DCS_SHORT_WRITE_PARAM :
-				  MIPI_DSI_DCS_LONG_WRITE;
-	return len == 1 ? MIPI_DSI_GENERIC_SHORT_WRITE_1_PARAM :
-	       len == 2 ? MIPI_DSI_GENERIC_SHORT_WRITE_2_PARAM :
-			  MIPI_DSI_GENERIC_LONG_WRITE;
+	unsigned int bank = lut->sel - K11T_LUT_BANK;
+	unsigned int i, offset = lut->offset;
+
+	if (data[0] == 0xF0 && len == 6) {
+		lut->page = data[5];
+		lut->offset = 0;
+		return true;
+	}
+	if (lut->page || len < 2)
+		return false;
+	if (data[0] == 0x6F) {
+		lut->offset = data[1];
+		return true;
+	}
+	lut->offset = 0;
+
+	switch (data[0]) {
+	case 0xD4:
+		if (offset == 0x19) {
+			lut->sel = data[1];
+			return true;
+		}
+		for (i = 0; i < lut->regs; i++)
+			if (lut->reg[i].offset == offset)
+				break;
+		if (i == K11T_LUT_REGS || len > sizeof(lut->reg[i].data))
+			return false;
+		lut->regs = max(lut->regs, i + 1);
+		lut->reg[i].offset = offset;
+		lut->reg[i].len = len;
+		memcpy(lut->reg[i].data, data, len);
+		return true;
+	case 0xD5:
+	case 0xD6:
+		if (bank >= K11T_LUT_BANKS || offset + len - 1 > K11T_LUT_HALF)
+			return false;
+		memcpy(&lut->bank[bank][data[0] - 0xD5][offset], &data[1], len - 1);
+		lut->size[bank] += len - 1;
+		return true;
+	}
+
+	return false;
 }
 
-static int k11t_lut_flush(struct k11t_lut_msg *m)
+/* Collect the banks, and check that those of a color set are all there */
+static int k11t_lut_parse(struct k11t_lut *lut, unsigned int set)
 {
+	struct panel_package_dsi_cmd_desc *cmds = gcmd.cmds;
+	unsigned int bank, skipped = 0;
+	u8 temp[129];
+	u32 i;
+
+	for (i = 0; i < gcmd.count; i++)
+		skipped += !k11t_lut_store(lut, cmds[i].msg.tx_buf, cmds[i].msg.tx_len);
+
+	for (i = 0; i < ARRAY_SIZE(lut_setting); i++) {
+		temp[0] = lut_setting[i].cmd;
+		memcpy(&temp[1], lut_setting[i].para_list, lut_setting[i].count);
+		skipped += !k11t_lut_store(lut, temp, lut_setting[i].count + 1);
+	}
+	if (skipped)
+		pr_info("%s: skipped %u commands that are not for the 3D LUT\n", __func__,
+			skipped);
+
+	for (bank = set * K11T_LUT_RANGES; bank < (set + 1) * K11T_LUT_RANGES; bank++)
+		if (lut->size[bank] < 2 * K11T_LUT_HALF)
+			return -ENODATA;
+
+	return 0;
+}
+
+static void k11t_lut_add(struct k11t_lut *lut, const u8 *data, size_t len)
+{
+	struct mtk_ddic_dsi_msg *msg = &lut->msg;
+
+	msg->type[msg->tx_cmd_num] = len > 2 ? MIPI_DSI_DCS_LONG_WRITE :
+					       MIPI_DSI_DCS_SHORT_WRITE_PARAM;
+	msg->tx_buf[msg->tx_cmd_num] = data;
+	msg->tx_len[msg->tx_cmd_num] = len;
+	msg->tx_cmd_num++;
+}
+
+static void k11t_lut_add_small(struct k11t_lut *lut, u8 cmd, u8 value)
+{
+	u8 *data = lut->small[lut->msg.tx_cmd_num];
+
+	data[0] = cmd;
+	data[1] = value;
+	k11t_lut_add(lut, data, 2);
+}
+
+/* Start a message on a bank, which also turns the LUT on */
+static void k11t_lut_begin(struct k11t_lut *lut, u8 bank)
+{
+	static const u8 page0[] = { 0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00 };
+
+	memset(&lut->msg, 0, sizeof(lut->msg));
+	k11t_lut_add(lut, page0, sizeof(page0));
+	k11t_lut_add_small(lut, 0x6F, 0x19);
+	k11t_lut_add_small(lut, 0xD4, K11T_LUT_BANK + bank);
+}
+
+/* Turn the LUT off again and send the message in the vertical blanking */
+static int k11t_lut_end(struct k11t_lut *lut, u16 flags)
+{
+	k11t_lut_add_small(lut, 0x6F, 0x19);
+	k11t_lut_add_small(lut, 0xD4, 0x00);
+	lut->msg.flags = flags | MTK_DDIC_DSI_MSG_PACK;
+
+	return mtk_ddic_dsi_wait_te_send_cmd(&lut->msg, true);
+}
+
+static int k11t_lut_write(struct k11t_lut *lut, unsigned int set,
+			  unsigned int size, u16 flags)
+{
+	unsigned int i, bank, half, offset;
 	int ret;
 
-	if (!m->n)
-		return 0;
-	m->msg.tx_cmd_num = m->n;
-	m->msg.flags = MIPI_DSI_MSG_USE_LPM;
-	ret = mtk_ddic_dsi_send_cmd(&m->msg, true);
-	memset(&m->msg, 0, sizeof(m->msg));
-	m->n = 0;
+	k11t_lut_begin(lut, set * K11T_LUT_RANGES);
+	for (i = 0; i < lut->regs; i++) {
+		k11t_lut_add_small(lut, 0x6F, lut->reg[i].offset);
+		k11t_lut_add(lut, lut->reg[i].data, lut->reg[i].len);
+	}
+	ret = k11t_lut_end(lut, flags);
+
+	for (i = 0; i < K11T_LUT_RANGES * 2 * K11T_LUT_HALF && !ret; i += size) {
+		bank = set * K11T_LUT_RANGES + i / (2 * K11T_LUT_HALF);
+		half = i / K11T_LUT_HALF % 2;
+		offset = i % K11T_LUT_HALF;
+
+		k11t_lut_begin(lut, bank);
+		k11t_lut_add_small(lut, 0x6F, offset);
+		lut->data[0] = 0xD5 + half;
+		memcpy(&lut->data[1], &lut->bank[bank][half][offset], size);
+		k11t_lut_add(lut, lut->data, 1 + size);
+		ret = k11t_lut_end(lut, flags);
+	}
+
 	return ret;
 }
 
-static void k11t_lut_add(struct k11t_lut_msg *m, const u8 *data, size_t len)
+/* Compare a few bytes of a bank with what was sent there */
+static int k11t_lut_compare(struct k11t_lut *lut, unsigned int bank,
+			    unsigned int half, unsigned int offset)
 {
-	memcpy(m->buf[m->n], data, len);
-	m->msg.type[m->n] = k11t_lut_type(data, len);
-	m->msg.tx_buf[m->n] = m->buf[m->n];
-	m->msg.tx_len[m->n] = len;
-	m->n++;
-}
-
-/* Keep what goes to the main bank for k11t_lut_check() */
-static void k11t_lut_track(struct k11t_lut_msg *m, const u8 *data, size_t len)
-{
-	if (data[0] == 0x6F) {
-		m->offset = data[1];
-		return;
-	}
-
-	if (data[0] == 0xD4 && m->offset == 0x19) {
-		m->bank = data[1];
-	} else if ((data[0] == 0xD5 || data[0] == 0xD6) && m->bank == K11T_LUT_MAIN &&
-		   m->checks < K11T_LUT_MAIN_WRITES && len >= sizeof(m->check[0].data)) {
-		m->check[m->checks].offset = m->offset;
-		memcpy(m->check[m->checks].data, data, sizeof(m->check[0].data));
-		m->checks++;
-	}
-	m->offset = 0;
-}
-
-/*
- * A frame, the ESD check, a brightness or a refresh rate switch can go out
- * between two messages. Any of them can use up the offset a 6F sets for the
- * write after it, or select another page, and the rest of the bank then goes to
- * the wrong place: start each message with the page, and never end one between
- * a 6F and its write.
- */
-static int k11t_lut_queue(struct k11t_lut_msg *m, const u8 *data, size_t len)
-{
-	int ret;
-
-	if (!len || len > sizeof(m->buf[0]))
-		return -EINVAL;
-	if (data[0] == 0xF0 && len == sizeof(m->page))
-		memcpy(m->page, data, len);
-
-	if (m->n == MAX_TX_CMD_NUM ||
-	    (data[0] == 0x6F && m->n == MAX_TX_CMD_NUM - 1)) {
-		ret = k11t_lut_flush(m);
-		if (ret)
-			return ret;
-	}
-	if (!m->n && m->page[0] && data[0] != 0xF0)
-		k11t_lut_add(m, m->page, sizeof(m->page));
-	k11t_lut_add(m, data, len);
-	k11t_lut_track(m, data, len);
-
-	return 0;
-}
-
-/* Select a bank, which also turns the LUT on, or turn the LUT off with 0 */
-static void k11t_lut_add_bank(struct k11t_lut_msg *m, u8 bank)
-{
-	const u8 offset[] = { 0x6F, 0x19 };
-	const u8 select[] = { 0xD4, bank };
-
-	k11t_lut_add(m, m->page, sizeof(m->page));
-	k11t_lut_add(m, offset, sizeof(offset));
-	k11t_lut_add(m, select, sizeof(select));
-}
-
-/*
- * Sending reports no error when the panel misses a message, and the white and
- * the greys then stay what LK left in the main bank, which is yellow. Read the
- * bank back before it is used.
- */
-static int k11t_lut_check(struct k11t_lut_msg *m)
-{
-	unsigned int i, try;
-	int ret;
-
-	for (i = 0; i < m->checks; i++) {
-		const u8 offset[] = { 0x6F, m->check[i].offset };
-		const u8 *data = m->check[i].data;
-		u8 rx[10];
-
-		/* something else can use up the offset before the read */
-		for (try = 0; try < K11T_LUT_TRIES; try++) {
-			k11t_lut_add_bank(m, K11T_LUT_MAIN);
-			k11t_lut_add(m, offset, sizeof(offset));
-			ret = k11t_lut_flush(m);
-			if (ret)
-				return ret;
-
-			memset(rx, 0, sizeof(rx));
-			m->msg.tx_cmd_num = 1;
-			m->msg.type[0] = MIPI_DSI_DCS_READ;
-			m->msg.tx_buf[0] = data;
-			m->msg.tx_len[0] = 1;
-			m->msg.rx_cmd_num = 1;
-			m->msg.rx_buf[0] = rx;
-			m->msg.rx_len[0] = sizeof(rx);
-			ret = mtk_ddic_dsi_read_cmd(&m->msg);
-			memset(&m->msg, 0, sizeof(m->msg));
-			if (ret)
-				return ret;
-			if (!memcmp(rx, &data[1], sizeof(rx)))
-				break;
-		}
-		if (try == K11T_LUT_TRIES) {
-			pr_err("%s: %02X+%02X is %*ph, not %*ph\n", __func__, data[0], offset[1],
-			       (int)sizeof(rx), rx, (int)sizeof(rx), &data[1]);
-			return -EIO;
-		}
-	}
-
-	return 0;
-}
-
-static int k11t_send_lut(struct k11t_lut_msg *m)
-{
-	struct panel_package_dsi_cmd_desc *cmds = gcmd.cmds;
-	u8 temp[129];
-	u32 i;
-	int ret = 0;
-
-	for (i = 0; i < gcmd.count && !ret; i++) {
-		ret = k11t_lut_queue(m, cmds[i].msg.tx_buf, cmds[i].msg.tx_len);
-		if (!ret && cmds[i].post_wait_ms) {
-			ret = k11t_lut_flush(m);
-			usleep_range(cmds[i].post_wait_ms * 1000,
-				     cmds[i].post_wait_ms * 1000 + 10);
-		}
-	}
-
-	for (i = 0; i < ARRAY_SIZE(lut_setting) && !ret; i++) {
-		temp[0] = lut_setting[i].cmd;
-		memcpy(&temp[1], lut_setting[i].para_list, lut_setting[i].count);
-		ret = k11t_lut_queue(m, temp, lut_setting[i].count + 1);
-	}
-
-	return ret ? ret : k11t_lut_flush(m);
-}
-
-/*
- * Selecting a bank turns the LUT on, so the panel showed each bank while it
- * was written and checked: the first switch to a mode with the LUT after a
- * boot drew garbled colors for most of a second. Keep the panel dark meanwhile.
- */
-static void k11t_lut_display(struct k11t_lut_msg *m, bool on)
-{
-	const u8 cmd = on ? MIPI_DCS_SET_DISPLAY_ON : MIPI_DCS_SET_DISPLAY_OFF;
-
-	m->n = 0;
-	k11t_lut_add(m, &cmd, 1);
-	k11t_lut_flush(m);
-	/* the frame on its way still has the old colors */
-	if (!on)
-		msleep(20);
-}
-
-/* Returns whether the 3D LUT can be turned on */
-static bool k11t_load_lut(void)
-{
-	struct k11t_lut_msg *m;
+	const u8 *data = &lut->bank[bank][half][offset];
+	struct mtk_ddic_dsi_msg *msg = &lut->msg;
+	u8 rx[K11T_LUT_READ];
 	unsigned int try;
 	int ret = 0;
 
-	if (READ_ONCE(k11t_lut_loaded))
-		return true;
+	/* the panel can answer with an error report instead */
+	for (try = 0; try < 3; try++) {
+		memset(rx, 0, sizeof(rx));
+		k11t_lut_begin(lut, bank);
+		k11t_lut_add_small(lut, 0x6F, offset);
+		lut->data[0] = 0xD5 + half;
+		k11t_lut_add(lut, lut->data, 1);
+		msg->type[msg->tx_cmd_num - 1] = MIPI_DSI_DCS_READ;
+		msg->rx_buf[0] = rx;
+		msg->rx_len[0] = sizeof(rx);
+		msg->rx_cmd_num = 1;
+		ret = k11t_lut_end(lut, 0);
+		if (!ret && !memcmp(rx, data, sizeof(rx)))
+			return 0;
+		if (ret == -EINVAL)
+			return ret;
+	}
+
+	pr_err("%s: bank %02X %02X+%02X is %*ph, not %*ph (%d)\n", __func__,
+	       K11T_LUT_BANK + bank, 0xD5 + half, offset,
+	       (int)sizeof(rx), rx, (int)sizeof(rx), data, ret);
+
+	return ret ? ret : -EIO;
+}
+
+/* Check the start of each write and the end of each bank */
+static int k11t_lut_check(struct k11t_lut *lut, unsigned int set, unsigned int size)
+{
+	unsigned int bank, half, offset;
+	int ret;
+
+	for (bank = set * K11T_LUT_RANGES; bank < (set + 1) * K11T_LUT_RANGES; bank++) {
+		for (half = 0; half < 2; half++) {
+			for (offset = 0; offset < K11T_LUT_HALF; offset += size) {
+				ret = k11t_lut_compare(lut, bank, half, offset);
+				if (ret)
+					return ret;
+			}
+			ret = k11t_lut_compare(lut, bank, half,
+					       K11T_LUT_HALF - K11T_LUT_READ);
+			if (ret)
+				return ret;
+		}
+	}
+
+	return 0;
+}
+
+static int k11t_load_lut(unsigned int set)
+{
+	/* the last one is how lcm_prepare() sends the banks */
+	static const struct {
+		unsigned int size;
+		u16 flags;
+	} how[] = {
+		{ K11T_LUT_HALF, 0 },
+		{ K11T_LUT_HALF, 0 },
+		{ 24, MIPI_DSI_MSG_USE_LPM },
+	};
+	struct k11t_lut *lut;
+	unsigned int try;
+	int ret;
 
 	if (!gcmd.count) {
 		pr_err("%s: no calibration package, leaving the 3D LUT off\n", __func__);
-		return false;
+		return -ENODATA;
 	}
 
-	m = vzalloc(sizeof(*m));
-	if (unlikely(!m))
-		return false;
+	lut = vzalloc(sizeof(*lut));
+	if (!lut)
+		return -ENOMEM;
 
-	k11t_lut_display(m, false);
-	for (try = 1; try <= K11T_LUT_TRIES; try++) {
-		memset(m, 0, sizeof(*m));
-		ret = k11t_send_lut(m);
+	ret = k11t_lut_parse(lut, set);
+	if (ret) {
+		pr_err("%s: the calibration package has no complete table, leaving the 3D LUT off\n",
+		       __func__);
+		goto out;
+	}
+
+	for (try = 0; try < ARRAY_SIZE(how); try++) {
+		ret = k11t_lut_write(lut, set, how[try].size, how[try].flags);
 		if (!ret)
-			ret = k11t_lut_check(m);
-		if (!ret)
+			ret = k11t_lut_check(lut, set, how[try].size);
+		/* -EINVAL: the display went off, lcm_prepare() sends all of it */
+		if (!ret || ret == -EINVAL)
 			break;
 		pr_err("%s: loading the 3D LUT failed: %d\n", __func__, ret);
 	}
+	if (!ret)
+		pr_info("%s: loaded banks %02X-%02X of the 3D LUT (try %u)\n", __func__,
+			K11T_LUT_BANK + set * K11T_LUT_RANGES,
+			K11T_LUT_BANK + (set + 1) * K11T_LUT_RANGES - 1, try + 1);
+out:
+	vfree(lut);
 
-	/* light the panel with the LUT off, the color mode turns it on */
-	if (m->page[0]) {
-		m->n = 0;
-		k11t_lut_add_bank(m, 0);
-		k11t_lut_flush(m);
-	}
-	k11t_lut_display(m, true);
-	vfree(m);
-	if (ret)
-		return false;
-
-	WRITE_ONCE(k11t_lut_loaded, true);
-	pr_info("%s: loaded the 3D LUT (%u package commands, try %u)\n", __func__,
-		gcmd.count, try);
-
-	return true;
+	return ret;
 }
 
 /*
@@ -951,6 +989,23 @@ enum k11t_crc {
 };
 
 static int k11t_crc = K11T_CRC_NONE;
+
+static void k11t_lut_load_work(struct work_struct *work);
+static DECLARE_WORK(k11t_lut_work, k11t_lut_load_work);
+
+/*
+ * Returns whether the LUT has the banks of a color mode. If not, load them in
+ * the background, which sets the mode afterwards: it takes some 40 frames, and
+ * at boot init waits for the mode to be set.
+ */
+static bool k11t_lut_ready(enum k11t_crc mode)
+{
+	if (test_bit(mode - K11T_CRC_SRGB, &k11t_lut_loaded))
+		return true;
+	queue_work(system_unbound_wq, &k11t_lut_work);
+
+	return false;
+}
 
 /* set by lcm_prepare() until the color mode is set again */
 #define K11T_CRC_PENDING	0
@@ -991,7 +1046,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 	usleep_range(120 * 1000, 120 * 1000 + 10);
 
 	lcm_power_off(ctx);
-	WRITE_ONCE(k11t_lut_loaded, false);
+	WRITE_ONCE(k11t_lut_loaded, 0);
 
 	ctx->error = 0;
 	ctx->prepared = false;
@@ -1127,7 +1182,8 @@ static int lcm_prepare(struct drm_panel *panel)
 		push_table(ctx, lut_setting, ARRAY_SIZE(lut_setting));
 		push_table(ctx, init_setting, ARRAY_SIZE(init_setting));
 	}
-	WRITE_ONCE(k11t_lut_loaded, gcmd.count && !ctx->bist_mode_enabled);
+	WRITE_ONCE(k11t_lut_loaded, gcmd.count && !ctx->bist_mode_enabled ?
+				    GENMASK(K11T_LUT_SETS - 1, 0) : 0);
 	if (READ_ONCE(k11t_dc))
 		set_bit(K11T_DC_PENDING, &k11t_crc_flags);
 	if (READ_ONCE(k11t_crc) != K11T_CRC_NONE) {
@@ -2012,7 +2068,7 @@ static void panel_set_crc_srgb(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_SRGB);
-	if (!k11t_load_lut()) {
+	if (!k11t_lut_ready(K11T_CRC_SRGB)) {
 		vfree(cmd_msg);
 		return;
 	}
@@ -2039,16 +2095,17 @@ static void panel_set_crc_srgb(struct drm_panel *panel)
 	cmd_msg->tx_buf[2] = page0_enable_tb;
 	cmd_msg->tx_len[2] = 6;
 
+	/* the color set before the LUT: the others can be without banks */
 	cmd_msg->type[3] = 0x15;
-	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_buf[3] = crc_off3_tb;
 	cmd_msg->tx_len[3] = 2;
 
 	cmd_msg->type[4] = 0x15;
-	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_buf[4] = crc_off1_tb;
 	cmd_msg->tx_len[4] = 2;
 
 	cmd_msg->type[5] = 0x15;
-	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_buf[5] = crc_off2_tb;
 	cmd_msg->tx_len[5] = 2;
 
 	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
@@ -2076,7 +2133,7 @@ static void panel_set_crc_p3_d65(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_P3_D65);
-	if (!k11t_load_lut()) {
+	if (!k11t_lut_ready(K11T_CRC_P3_D65)) {
 		vfree(cmd_msg);
 		return;
 	}
@@ -2103,16 +2160,17 @@ static void panel_set_crc_p3_d65(struct drm_panel *panel)
 	cmd_msg->tx_buf[2] = page0_enable_tb;
 	cmd_msg->tx_len[2] = 6;
 
+	/* the color set before the LUT: the others can be without banks */
 	cmd_msg->type[3] = 0x15;
-	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_buf[3] = crc_off3_tb;
 	cmd_msg->tx_len[3] = 2;
 
 	cmd_msg->type[4] = 0x15;
-	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_buf[4] = crc_off1_tb;
 	cmd_msg->tx_len[4] = 2;
 
 	cmd_msg->type[5] = 0x15;
-	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_buf[5] = crc_off2_tb;
 	cmd_msg->tx_len[5] = 2;
 
 	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
@@ -2140,7 +2198,7 @@ static void panel_set_crc_p3(struct drm_panel *panel)
 		vmalloc(sizeof(struct mtk_ddic_dsi_msg));
 
 	WRITE_ONCE(k11t_crc, K11T_CRC_P3);
-	if (!k11t_load_lut()) {
+	if (!k11t_lut_ready(K11T_CRC_P3)) {
 		vfree(cmd_msg);
 		return;
 	}
@@ -2167,16 +2225,17 @@ static void panel_set_crc_p3(struct drm_panel *panel)
 	cmd_msg->tx_buf[2] = page0_enable_tb;
 	cmd_msg->tx_len[2] = 6;
 
+	/* the color set before the LUT: the others can be without banks */
 	cmd_msg->type[3] = 0x15;
-	cmd_msg->tx_buf[3] = crc_off1_tb;
+	cmd_msg->tx_buf[3] = crc_off3_tb;
 	cmd_msg->tx_len[3] = 2;
 
 	cmd_msg->type[4] = 0x15;
-	cmd_msg->tx_buf[4] = crc_off2_tb;
+	cmd_msg->tx_buf[4] = crc_off1_tb;
 	cmd_msg->tx_len[4] = 2;
 
 	cmd_msg->type[5] = 0x15;
-	cmd_msg->tx_buf[5] = crc_off3_tb;
+	cmd_msg->tx_buf[5] = crc_off2_tb;
 	cmd_msg->tx_len[5] = 2;
 
 	ret = mtk_ddic_dsi_wait_te_send_cmd(cmd_msg, false);
@@ -2221,6 +2280,25 @@ static void k11t_crc_apply(void)
 		return;
 	}
 	pr_info("%s: restored color mode (CRC) %d\n", __func__, mode);
+}
+
+static void k11t_lut_load_work(struct work_struct *work)
+{
+	int mode = READ_ONCE(k11t_crc), now;
+
+	if (mode < K11T_CRC_SRGB)
+		return;
+	if (!test_bit(mode - K11T_CRC_SRGB, &k11t_lut_loaded) &&
+	    !k11t_load_lut(mode - K11T_CRC_SRGB))
+		set_bit(mode - K11T_CRC_SRGB, &k11t_lut_loaded);
+
+	/*
+	 * Set the mode requested last, which can be another one by now. Without
+	 * its banks leave the LUT off: the next request loads them again.
+	 */
+	now = READ_ONCE(k11t_crc);
+	if (now != mode || test_bit(mode - K11T_CRC_SRGB, &k11t_lut_loaded))
+		k11t_crc_apply();
 }
 
 static void k11t_dc_restore(void)
@@ -2765,6 +2843,7 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 
 	cancel_delayed_work_sync(&k11t_crc_work);
+	cancel_work_sync(&k11t_lut_work);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 	if (ctx->prepared)
