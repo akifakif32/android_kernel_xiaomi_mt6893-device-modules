@@ -30,6 +30,7 @@
 #include <linux/mfd/mt6397/core.h>
 #include "mt6359p-accdet.h"
 #include "mt6359p.h"
+#include "et7480.h"
 /* grobal variable definitions */
 #define REGISTER_VAL(x)	(x - 1)
 #define HAS_CAP(_c, _x)	(((_c) & (_x)) == (_x))
@@ -100,6 +101,8 @@ struct mt63xx_accdet_data {
 	u32 gpio_hp_deb;
 	u32 gpioirq;
 	u32 accdet_eint_type;
+	/* the Type-C audio switch in front of the headset, if there is one */
+	struct device_node *et7480_node;
 	/* when MICBIAS_DISABLE_TIMER timeout, queue work: dis_micbias_work */
 	struct work_struct delay_init_work;
 	struct workqueue_struct *delay_init_workqueue;
@@ -1706,8 +1709,16 @@ static void eint_work_callback(struct work_struct *work)
 			recover_moisture_setting(accdet->eint_id);
 		else
 			recover_eint_setting(accdet->eint_id);
-	} else if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT))
+	} else if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT) &&
+		   !accdet->et7480_node)
 		enable_irq(accdet->gpioirq);
+}
+
+/* the audio switch reports the headset instead of a GPIO interrupt */
+static void et7480_plug_handler(unsigned int plug_status)
+{
+	accdet->cur_eint_state = plug_status ? EINT_PLUG_IN : EINT_PLUG_OUT;
+	queue_work(accdet->eint_workqueue, &accdet->eint_work);
 }
 
 void accdet_set_debounce(int state, unsigned int debounce)
@@ -1781,6 +1792,10 @@ static inline void check_cable_type(void)
 			if (accdet->eint_sync_flag) {
 				accdet->cable_type = HEADSET_NO_MIC;
 				accdet->accdet_status = HOOK_SWITCH;
+				/* maybe the microphone is on the other pin */
+				if (accdet->et7480_node)
+					et7480_switch_event(accdet->et7480_node,
+							    ET_MIC_GND_SWAP);
 			} else
 				pr_notice("accdet hp has been plug-out\n");
 			mutex_unlock(&accdet->res_lock);
@@ -2380,10 +2395,15 @@ static int accdet_get_dts_data(void)
 	     accdet_dts.mic_vol, accdet_dts.plugout_deb,
 	     accdet_dts.mic_mode, accdet_dts.eint_pol);
 
+	accdet->et7480_node = of_parse_phandle(node, "et7480-i2c-handle", 0);
+
 	ret = of_property_read_u32(node,
 			"headset-use-ap-eint", &tmp);
 	if (ret)
 		tmp = 0;
+	/* behind the audio switch nothing is on the detection pin of the PMIC */
+	if (accdet->et7480_node)
+		tmp = 1;
 	if (tmp == 0)
 		accdet->data->caps |= ACCDET_PMIC_EINT_IRQ;
 	else if (tmp == 1)
@@ -2910,6 +2930,8 @@ void accdet_late_init(unsigned long data)
 		accdet_init();
 		accdet_init_debounce();
 		accdet_init_once();
+		if (accdet->et7480_node)
+			et7480_set_plug_handler(et7480_plug_handler);
 	} else
 		pr_info("%s inited dts fail\n", __func__);
 }
@@ -2979,6 +3001,8 @@ static void delay_init_work_callback(struct work_struct *work)
 	accdet_init();
 	accdet_init_debounce();
 	accdet_init_once();
+	if (accdet->et7480_node)
+		et7480_set_plug_handler(et7480_plug_handler);
 	pr_info("%s() done\n", __func__);
 }
 
@@ -3254,7 +3278,8 @@ static int accdet_probe(struct platform_device *pdev)
 		ret = -1;
 		goto err_create_workqueue;
 	}
-	if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT)) {
+	if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT) &&
+	    !accdet->et7480_node) {
 		accdet->accdet_eint_type = IRQ_TYPE_LEVEL_LOW;
 		ret = ext_eint_setup(pdev);
 		if (ret)
@@ -3288,10 +3313,13 @@ err_chrdevregion:
 
 static void accdet_remove(struct platform_device *pdev)
 {
+	del_timer_sync(&accdet_init_timer);
+	destroy_workqueue(accdet->delay_init_workqueue);
+	if (accdet->et7480_node)
+		et7480_set_plug_handler(NULL);
 	destroy_workqueue(accdet->eint_workqueue);
 	destroy_workqueue(accdet->dis_micbias_workqueue);
 	destroy_workqueue(accdet->accdet_workqueue);
-	destroy_workqueue(accdet->delay_init_workqueue);
 	class_destroy(accdet->accdet_class);
 	unregister_chrdev_region(accdet->accdet_devno, 1);
 	devm_kfree(&pdev->dev, accdet);

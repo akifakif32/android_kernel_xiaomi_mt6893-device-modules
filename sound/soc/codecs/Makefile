@@ -15,6 +15,7 @@ snd-soc-mt6359-objs := mt6359.o
 snd-soc-mt6660-objs := mt6660.o
 snd-soc-mt6359-accdet-objs := mt6359-accdet.o
 snd-soc-mt6359p-accdet-objs := mt6359p-accdet.o
+CFLAGS_mt6359p-accdet.o += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/et7480
 #snd-soc-mt6368-objs := mt6368.o
 #snd-soc-mt6681-objs := mt6681.o
 snd-soc-hdmi-codec-objs := hdmi-codec.o
