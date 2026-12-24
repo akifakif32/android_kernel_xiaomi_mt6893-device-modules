@@ -98,7 +98,7 @@ static struct task_struct *detach_one_task(struct rq *src_rq, int dst_cpu)
 {
 	struct task_struct *p, *best_task = NULL, *backup = NULL;
 	int dst_capacity, src_capacity;
-	unsigned int task_util_src, task_util_dst, margin_src;
+	unsigned int task_util_src, task_util_dst, margin_src, loop = 0;
 	bool latency_sensitive = false, in_many_heavy_tasks;
 	struct root_domain *rd __maybe_unused = cpu_rq(smp_processor_id())->rd;
 
@@ -118,6 +118,18 @@ static struct task_struct *detach_one_task(struct rq *src_rq, int dst_cpu)
 	}
 
 	list_for_each_entry_reverse(p, &src_rq->cfs_tasks, se.group_node) {
+		/*
+		 * The lock of src_rq is held here. When the cached apps are thawed
+		 * at once, thousands of tasks wait on CPU 0: the walks of the idle
+		 * CPUs kept its lock for seconds, so that it couldn't run them.
+		 * Look at as many tasks as sched_balance_rq() does in one go, the
+		 * next walk goes on with the others.
+		 */
+		if (++loop > SCHED_NR_MIGRATE_BREAK) {
+			list_rotate_to_front(p->se.group_node.next, &src_rq->cfs_tasks);
+			break;
+		}
+
 		if (!mtk_can_migrate_task(p, dst_cpu))
 			continue;
 
