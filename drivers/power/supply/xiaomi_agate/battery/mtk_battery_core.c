@@ -57,6 +57,7 @@
 #include <linux/vmalloc.h>
 #include <linux/math64.h>
 #include <linux/alarmtimer.h>
+#include <linux/suspend.h>
 
 #include <mt-plat/aee.h>
 #include <mt-plat/charger_type.h>
@@ -2677,9 +2678,15 @@ int battery_update_routine(void *x)
 		 * an idle phone. MediaTek's 6.12 drivers wait interruptibly.
 		 */
 		wait_event_idle(gm.wait_que,
-			(gm.fg_update_flag > 0)
+			!gm.in_sleep &&
+			((gm.fg_update_flag > 0)
 			|| (gm.tracking_cb_flag > 0)
-			|| (gm.onepercent_cb_flag > 0));
+			|| (gm.onepercent_cb_flag > 0)));
+		mutex_lock(&gm.fg_update_lock);
+		if (gm.in_sleep) {
+			mutex_unlock(&gm.fg_update_lock);
+			continue;
+		}
 		if (gm.fg_update_flag > 0) {
 			gm.fg_update_flag = 0;
 			fg_drv_update_hw_status();
@@ -2696,9 +2703,33 @@ int battery_update_routine(void *x)
 			gm.onepercent_cb_flag = 0;
 			wakeup_fg_algo_cmd(FG_INTR_FG_TIME, 0, 1);
 		}
+		mutex_unlock(&gm.fg_update_lock);
 		if (gm.fix_coverity == 1)
 			return 0;
 	}
+}
+
+/* Same as the pm notifier of MediaTek's 6.12 battery driver */
+static int battery_pm_event(struct notifier_block *nb,
+			    unsigned long pm_event, void *unused)
+{
+	switch (pm_event) {
+	case PM_SUSPEND_PREPARE:
+		if (!mutex_trylock(&gm.fg_update_lock))
+			return NOTIFY_BAD;
+		gm.in_sleep = true;
+		mutex_unlock(&gm.fg_update_lock);
+		break;
+	case PM_POST_SUSPEND:
+		mutex_lock(&gm.fg_update_lock);
+		gm.in_sleep = false;
+		mutex_unlock(&gm.fg_update_lock);
+		wake_up(&gm.wait_que);
+		break;
+	default:
+		break;
+	}
+	return NOTIFY_DONE;
 }
 
 void fg_update_routine_wakeup(void)
@@ -4525,6 +4556,10 @@ void mtk_battery_init(struct platform_device *dev)
 	gauge_coulomb_consumer_init(&gm.soc_minus, &dev->dev, "soc-1%");
 	gm.soc_minus.callback = fg_bat_int2_l_handler;
 
+	mutex_init(&gm.fg_update_lock);
+	gm.pm_nb.notifier_call = battery_pm_event;
+	if (register_pm_notifier(&gm.pm_nb))
+		bm_err("%s: register pm notifier failed\n", __func__);
 	kthread_run(battery_update_routine, NULL, "battery_thread");
 	fg_drv_thread_hrtimer_init();
 

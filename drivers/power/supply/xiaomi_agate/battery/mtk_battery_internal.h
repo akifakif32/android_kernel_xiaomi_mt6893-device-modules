@@ -748,6 +748,10 @@ struct mtk_battery {
 /*linux driver related*/
 	wait_queue_head_t  wait_que;
 	unsigned int fg_update_flag;
+	/* keeps the update routine off the i2c bus while the system sleeps */
+	struct mutex fg_update_lock;
+	struct notifier_block pm_nb;
+	bool in_sleep;
 	unsigned int tracking_cb_flag;
 	unsigned int onepercent_cb_flag;
 	struct hrtimer fg_hrtimer;
