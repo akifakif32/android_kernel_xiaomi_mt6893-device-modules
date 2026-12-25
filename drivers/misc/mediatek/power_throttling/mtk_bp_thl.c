@@ -437,7 +437,7 @@ static void soc_handler(struct work_struct *work)
 	struct power_supply *psy;
 	union power_supply_propval val;
 	int ret, soc, temp, new_lv, soc_thd, temp_thd, soc_stage, temp_stage, chg_state;
-	static int last_soc = MAX_VALUE, last_temp = MAX_VALUE;
+	static int last_soc = MAX_VALUE, last_temp = MAX_VALUE, last_chg_state = -1;
 	bool loop;
 
 	if (!bp_thl_data) {
@@ -475,7 +475,7 @@ static void soc_handler(struct work_struct *work)
 
 	check_md_throttle(soc, chg_state);
 
-	if (soc == last_soc && temp == last_temp) {
+	if (soc == last_soc && temp == last_temp && chg_state == last_chg_state) {
 		pr_info("%s:%d soc and temperature are all the same\n", __func__, __LINE__);
 		return;
 	}
@@ -522,6 +522,9 @@ static void soc_handler(struct work_struct *work)
 		}
 	} while (loop);
 	new_lv = bp_thl_data->throttle_table[soc_stage+temp_stage*(bp_thl_data->soc_max_stage+1)];
+	/* no limit while the battery is charging, like on 4.14 */
+	if (chg_state == POWER_SUPPLY_STATUS_CHARGING)
+		new_lv = BATTERY_PERCENT_LEVEL_0;
 	if (last_soc == MAX_VALUE) {
 		bp_thl_data->bp_thl_lv = new_lv;
 		bp_hpt_notify_only_flag = true;
@@ -535,6 +538,7 @@ static void soc_handler(struct work_struct *work)
 	bp_thl_data->temp_cur_stage = temp_stage;
 	last_temp = temp;
 	last_soc = soc;
+	last_chg_state = chg_state;
 
 	if (bp_md_notify_flag || bp_notify_flag || bp_md_uisoc_notify_flag)
 		wake_up_interruptible(&bp_notify_waiter);
