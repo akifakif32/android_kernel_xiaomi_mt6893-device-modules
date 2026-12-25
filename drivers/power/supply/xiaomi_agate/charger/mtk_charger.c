@@ -76,6 +76,7 @@
 #include "agate_charger_init.h"
 #include "mtk_charger_intf.h"
 #include "mtk_charger_init.h"
+#include "mtk_pdc.h"
 #include "mi_thermal_interface.h"
 
 #include <linux/power/mtk_charger_intf_mi.h>
@@ -2391,6 +2392,18 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 	memset(&pinfo->sc.data, 0, sizeof(struct scd_cmd_param_t_1));
 	pinfo->sc.disable_in_this_plug = false;
 	wakeup_sc_algo_cmd(&pinfo->sc.data, SC_EVENT_PLUG_IN, 0);
+
+	/*
+	 * Nobody withdraws the votes for a PD source: its 3 A took over here
+	 * the next time, before the new source had confirmed its contract,
+	 * and computer ports cut VBUS over and over until a reboot. Start
+	 * every source like the first one after boot.
+	 */
+	vote(info->usb_icl_votable, USBIN_PDC_SETUP_VOTER, false, 0);
+	vote(info->usb_icl_votable, USBIN_PDC_SETCURRENT_VOTER, false, 0);
+	vote(info->usb_icl_votable, USBIN_PM_ENABLE_CP_VOTER, false, 0);
+	vote(info->usb_icl_votable, USBIN_PM_CHECK_CP_ENABLE_VOTER, false, 0);
+	vote(info->fcc_main_votable, FCCMAIN_PDC_SETCURRENT_VOTER, false, 0);
 
 	vote(info->usb_icl_votable, USBIN_CHG_PLUG_INOUT_VOTER, false, 0);
 	vote(info->fcc_main_votable, FCCMAIN_CHG_PLUG_INOUT_VOTER, false, 0);
