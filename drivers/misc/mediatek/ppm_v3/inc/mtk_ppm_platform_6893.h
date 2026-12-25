@@ -47,6 +47,13 @@ extern "C" {
 	(PPM_COBRA_TBL_SRAM_ADDR + PPM_COBRA_TBL_SRAM_SIZE)
 #endif
 
+/*
+ * mtk_cpu_power_throttling limits the clusters for a low battery by the
+ * frequencies in the device tree, no 600 mW budget on top of it.
+ */
+#define DISABLE_BATTERY_PERCENT_PROTECT
+#define DISABLE_LOW_BATTERY_PROTECT
+
 /* other policy settings */
 #define PTPOD_FREQ_IDX		(7)
 #define PWRTHRO_BAT_PER_MW	(600)
