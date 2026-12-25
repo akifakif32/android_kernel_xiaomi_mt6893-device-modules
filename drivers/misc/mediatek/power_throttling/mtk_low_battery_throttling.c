@@ -2250,6 +2250,14 @@ static int low_battery_throttling_probe(struct platform_device *pdev)
 		}
 	}
 
+	/*
+	 * Without that table the throttling is always enabled, but only the
+	 * battery notifier says so and it isn't registered above when the
+	 * device tree has no temperature or aging stages.
+	 */
+	if (!exec_thl_enable_pct)
+		priv->exec_thl_enable = true;
+
 	ret = device_create_file(&(pdev->dev),
 		&dev_attr_low_battery_protect_ut);
 	ret |= device_create_file(&(pdev->dev),
