@@ -101,6 +101,7 @@ enum hvdcp3_type {
  */
 #define JEITA_HYSTERESIS			20
 
+#define PM_WORK_TIME_200MS	200
 #define PM_WORK_TIME_500MS	500
 
 struct flash2_policy {

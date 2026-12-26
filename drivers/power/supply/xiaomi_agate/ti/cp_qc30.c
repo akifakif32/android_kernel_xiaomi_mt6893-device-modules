@@ -1298,6 +1298,22 @@ static void cp_hold_awake(struct cp_qc30_data *chip)
 	}
 }
 
+/*
+ * Until the charge pump runs the battery is not charged, the work only raises
+ * VBUS step by step. The adapter follows a step within 200 ms.
+ */
+static unsigned int cp_qc3_work_time(void)
+{
+	switch (pm_state.state) {
+	case CP_STATE_FLASH2_ENTRY:
+	case CP_STATE_FLASH2_ENTRY_1:
+	case CP_STATE_FLASH2_ENTRY_3:
+		return PM_WORK_TIME_200MS;
+	default:
+		return PM_WORK_TIME_500MS;
+	}
+}
+
 static void cp_workfunc(struct work_struct *work)
 {
 	struct cp_qc30_data *chip = container_of(work, struct cp_qc30_data,
@@ -1312,6 +1328,14 @@ static void cp_workfunc(struct work_struct *work)
 	if (pm_state.bq2597x.charge_mode != SC8551_CHARGE_MODE_DIV2)
 		charger_dev_set_chg_mode(ch3_dev, SC8551_CHARGE_MODE_DIV2);
 
+	/*
+	 * fix QC3 will stay in CP_STATE_STOP_CHARGE and caused not charge issue.
+	 * Done before the state machine, so that a new plug runs CP_STATE_ENTRY once.
+	 */
+	cp_get_usb_present();
+	if (pm_state.usb_present == 1 && usb_present == 0)
+		pm_state.state = CP_STATE_DISCONNECT;
+
 	if ((pm_state.hvdcp3_type == HVDCP3_P_CLASSA_18W) ||
 			(pm_state.hvdcp3_type == HVDCP3_P_CLASSB_27W) ||
 			(pm_state.hvdcp3_type == HVDCP3_CLASSB_27W) ||
@@ -1323,10 +1347,7 @@ static void cp_workfunc(struct work_struct *work)
 	cp_get_usb_present();
 	pr_debug("pm_state.usb_present: %d\n", pm_state.usb_present);
 
-	/* fix QC3 will stay in CP_STATE_STOP_CHARGE and caused not charge issue */
-	if (pm_state.usb_present == 1 && usb_present == 0) {
-		pm_state.state = CP_STATE_ENTRY;
-	} else if (pm_state.usb_present == 0 && usb_present == 1) {
+	if (pm_state.usb_present == 0 && usb_present == 1) {
 		pm_state.state = CP_STATE_DISCONNECT;
 		cp_enable_fc(false);
 	}
@@ -1344,7 +1365,7 @@ static void cp_workfunc(struct work_struct *work)
 	cp_hold_awake(chip);
 	if (pm_state.usb_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
 		schedule_delayed_work(&chip->qc3_pm_work,
-			msecs_to_jiffies(PM_WORK_TIME_500MS));
+			msecs_to_jiffies(cp_qc3_work_time()));
 	else if (pm_state.usb_type == POWER_SUPPLY_TYPE_USB_HVDCP_3_PLUS)
 		schedule_delayed_work(&chip->qc3_pm_work, msecs_to_jiffies(100));
 	else
@@ -1364,7 +1385,8 @@ static int cp_qc30_notifier_call(struct notifier_block *nb,
 	if (strcmp(psy->desc->name, "usb") == 0) {
 		cp_get_usb_type();
 		if (pm_state.usb_type == POWER_SUPPLY_TYPE_USB_HVDCP_3) {
-			schedule_delayed_work(&chip->qc3_pm_work, 3*HZ);
+			schedule_delayed_work(&chip->qc3_pm_work,
+				msecs_to_jiffies(PM_WORK_TIME_500MS));
 			usb_hvdcp3_on = true;
 		} else if (pm_state.usb_type == POWER_SUPPLY_TYPE_USB_HVDCP_3_PLUS) {
 			schedule_delayed_work(&chip->qc3_pm_work, msecs_to_jiffies(100));
