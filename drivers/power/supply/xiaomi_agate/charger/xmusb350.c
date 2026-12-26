@@ -2418,7 +2418,10 @@ static int xmusb350_resume(struct device *dev)
 	mutex_lock(&chip->irq_complete);
 	chip->resume_completed = true;
 	if (chip->irq_waiting) {
+		/* an edge put aside while suspending, enable_irq() does not replay it */
+		chip->irq_waiting = false;
 		mutex_unlock(&chip->irq_complete);
+		schedule_delayed_work(&chip->charger_type_det_work, 0);
 		enable_irq(client->irq);
 	} else {
 		mutex_unlock(&chip->irq_complete);
