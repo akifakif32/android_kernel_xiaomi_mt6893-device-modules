@@ -1603,9 +1603,14 @@ static int panel_doze_disable(struct drm_panel *panel,
 	void *dsi, dcs_write_gce cb, void *handle)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
-	int fps = 60;
+	/*
+	 * The stock driver always left the doze mode at 60 Hz. When the switch
+	 * to 120 Hz came before this, the panel lost it and stayed at 60 Hz
+	 * while everything else counted on 120.
+	 */
+	int fps = ctx->dynamic_fps;
 
-	char fps_tb[] = {0x2F, 0x01};
+	char fps_tb[] = {0x2F, fps != 120 ? 0x01 : gir_status ? 0x04 : 0x02};
 	char page_tb0[] = {0xF0, 0x55, 0xAA, 0x52, 0x08, 0x00};
 	char doze_brightness_cmd1[] = {0xB2, 0x18};
 	char doze_brightness_cmd2[] = {0x65, 0x00};
