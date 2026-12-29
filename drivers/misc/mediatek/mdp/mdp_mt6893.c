@@ -2988,6 +2988,24 @@ static bool mdp_svp_support_meta_data(void)
 	return true;
 }
 
+/*
+ * MT6893's MDP_HDR uses the older register layout, 8 bytes below the one
+ * mdp_common.c assumes: HIST_DATA is at 0x0D8 and LBOX_DET_4 at 0x0FC, as
+ * the 4.19 stock driver read them. With the newer offsets the readback
+ * hands the PQ HDR firmware 57 copies of an unrelated register instead
+ * of the histogram, plus a bogus letterbox result, and the tone curve it
+ * builds from them blacks out the frame.
+ */
+static s32 mdp_get_hdr_hist_data_legacy(void)
+{
+	return MDP_HDR_HIST_DATA_LEGACY;
+}
+
+u32 mdp_plat_hdr_lbox_det_4(void)
+{
+	return MDP_HDR_LBOX_DET_4_LEGACY;
+}
+
 void cmdq_mdp_platform_function_setting(void)
 {
 	struct cmdqMDPFuncStruct *pFunc = cmdq_mdp_get_func();
@@ -3045,6 +3063,7 @@ void cmdq_mdp_platform_function_setting(void)
 	pFunc->mdpComposeReadback = cmdq_mdp_compose_readback;
 	pFunc->getRDMAIndex = mdp_get_rdma_idx;
 	pFunc->mdpSvpSupportMetaData = mdp_svp_support_meta_data;
+	pFunc->getHdrHistData = mdp_get_hdr_hist_data_legacy;
 }
 
 MODULE_LICENSE("GPL");

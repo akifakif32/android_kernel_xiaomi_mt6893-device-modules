@@ -3690,10 +3690,19 @@ static void mdp_readback_aal_virtual(struct cmdqRecStruct *handle,
 
 }
 
-#define MDP_HDR_LBOX_DET_4 0x104
 #define HDR_TONE_MAP_S14 0x0D0
 #define HDR_GAIN_TABLE_2 0x0F0
 #define MDP_HDR_HIST_CNT 57
+
+/*
+ * Offset of the letterbox detection result read back after the 57
+ * histogram words. Newer HDR blocks put it at 0x104; platforms with the
+ * older register layout override this.
+ */
+u32 __weak mdp_plat_hdr_lbox_det_4(void)
+{
+	return MDP_HDR_LBOX_DET_4;
+}
 
 static void mdp_readback_hdr_virtual(struct cmdqRecStruct *handle,
 	u16 engine, phys_addr_t base, dma_addr_t pa, u32 param, u32 pipe)
@@ -3803,7 +3812,7 @@ static void mdp_readback_hdr_virtual(struct cmdqRecStruct *handle,
 	*condi_inst = (u32)CMDQ_REG_SHIFT_ADDR(cmdq_pkt_get_curr_buf_pa(pkt));
 
 	pa = pa + MDP_HDR_HIST_CNT * 4;
-	cmdq_pkt_mem_move(pkt, NULL, base + MDP_HDR_LBOX_DET_4, pa,
+	cmdq_pkt_mem_move(pkt, NULL, base + mdp_plat_hdr_lbox_det_4(), pa,
 		CMDQ_THR_SPR_IDX3);
 
 #if defined(CMDQ_SECURE_PATH_SUPPORT)

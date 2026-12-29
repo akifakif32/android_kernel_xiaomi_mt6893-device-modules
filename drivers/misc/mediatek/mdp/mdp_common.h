@@ -281,6 +281,11 @@ struct mdp_pmqos_record {
 /* MDP hdr hist data addr offset */
 #define MDP_HDR_HIST_DATA 0x0E0
 #define MDP_HDR_HIST_DATA_LEGACY 0x0D8
+/* MDP hdr letterbox detection result offset */
+#define MDP_HDR_LBOX_DET_4 0x104
+#define MDP_HDR_LBOX_DET_4_LEGACY 0x0FC
+
+u32 mdp_plat_hdr_lbox_det_4(void);
 /* MDP common kernel logic */
 
 void cmdq_mdp_fix_command_scenario_for_user_space(
